@@ -180,34 +180,51 @@ export const StockSearchScenarioProjection: React.FC<StockSearchScenarioProjecti
   // Real-Time Live Streaming Price Ingestion & Dynamic Model Re-Projection
   useEffect(() => {
     if (!activeTicker) return;
-    livePriceStreamService.addTickers([activeTicker]);
+    livePriceStreamService.setPrimaryTicker(activeTicker);
     const unsub = livePriceStreamService.subscribeTick((tick) => {
       if (tick.ticker.toUpperCase() === activeTicker.toUpperCase() && tick.price > 0) {
+        const dec = tick.price < 1 ? 4 : (tick.price < 5 ? 3 : 2);
         setData(prev => {
           if (!prev) return prev;
           const oldPrice = prev.currentPrice || tick.price;
           const priceRatio = tick.price / (oldPrice || 1);
 
-          // Dynamically scale scenario model projections based on live market price stream
+          // Dynamically scale scenario overview & Monte Carlo projections based on live market price stream
           const updateScenario = (sc: any) => {
             if (!sc) return sc;
-            const newTarget = parseFloat((sc.projectedTargetPrice * priceRatio).toFixed(2));
-            const newGain = parseFloat((((newTarget - tick.price) / tick.price) * 100).toFixed(2));
+            const newTarget = parseFloat((sc.targetPrice * priceRatio).toFixed(dec));
+            const newReturn = parseFloat((((newTarget - tick.price) / tick.price) * 100).toFixed(2));
             return {
               ...sc,
-              projectedTargetPrice: newTarget,
-              expectedGainPct: newGain
+              targetPrice: newTarget,
+              expectedReturnPct: newReturn
             };
           };
+
+          const mcPrev = prev.monteCarloProjection;
+          const nextMedian = mcPrev?.expectedPriceMedian ? parseFloat((mcPrev.expectedPriceMedian * priceRatio).toFixed(dec)) : tick.price;
+          const nextHigh95 = mcPrev?.targetHigh95 ? parseFloat((mcPrev.targetHigh95 * priceRatio).toFixed(dec)) : tick.price * 1.1;
+          const nextLow95 = mcPrev?.targetLow95 ? parseFloat((mcPrev.targetLow95 * priceRatio).toFixed(dec)) : tick.price * 0.9;
 
           return {
             ...prev,
             currentPrice: tick.price,
-            scenarios: prev.scenarios ? {
-              baseCase: updateScenario(prev.scenarios.baseCase),
-              bullCase: updateScenario(prev.scenarios.bullCase),
-              bearCase: updateScenario(prev.scenarios.bearCase)
-            } : prev.scenarios
+            insiderIntelligence: prev.insiderIntelligence ? {
+              ...prev.insiderIntelligence,
+              currentPrice: tick.price
+            } : prev.insiderIntelligence,
+            monteCarloProjection: mcPrev ? {
+              ...mcPrev,
+              expectedPriceMedian: nextMedian,
+              expectedReturnPct: parseFloat((((nextMedian - tick.price) / tick.price) * 100).toFixed(2)),
+              targetHigh95: nextHigh95,
+              targetLow95: nextLow95
+            } : mcPrev,
+            scenarioOverview: prev.scenarioOverview ? {
+              baseCase: updateScenario(prev.scenarioOverview.baseCase),
+              bullCase: updateScenario(prev.scenarioOverview.bullCase),
+              bearCase: updateScenario(prev.scenarioOverview.bearCase)
+            } : prev.scenarioOverview
           };
         });
         setLastRefreshedTime(`Live ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}`);
@@ -258,12 +275,15 @@ export const StockSearchScenarioProjection: React.FC<StockSearchScenarioProjecti
     return `${sign}$${absVal.toLocaleString()}`;
   };
 
+  const searchRequestSeqRef = React.useRef(0);
+
   const loadTickerProjection = async (ticker: string) => {
     const clean = ticker.trim().toUpperCase();
     if (!clean) return;
     setLoading(true);
     setError(null);
     setSearchResults([]);
+    livePriceStreamService.setPrimaryTicker(clean);
     try {
       const result = await fetchStockProjectionIntelligence(clean);
       setData(result);
@@ -296,10 +316,11 @@ export const StockSearchScenarioProjection: React.FC<StockSearchScenarioProjecti
     }
   };
 
-  // Auto-search any ticker across global exchanges with 0ms instant local match + live backend enrichment
+  // Auto-search any ticker across global exchanges with live multi-API quote hydration (no stale snapshot prices)
   const handleInputChange = async (val: string) => {
     setSearchInput(val);
     const clean = val.trim().toUpperCase();
+    const reqId = ++searchRequestSeqRef.current;
     if (!clean || clean.length < 1) {
       setSearchResults([]);
       setIntelligentSearchInfo(null);
@@ -310,37 +331,43 @@ export const StockSearchScenarioProjection: React.FC<StockSearchScenarioProjecti
     const fuzzy = findNearestRelevantMatch(clean, 8);
     setIntelligentSearchInfo(fuzzy);
 
-    // 1. Instant local match (<1ms)
+    // 1. Instant symbol/name match (<1ms), overlaying only verified live stream ticks (never stale catalog prices)
     const localMatches = EXPANDED_STOCK_DATABASE
       .filter(s => s.ticker.startsWith(clean) || s.ticker.includes(clean) || s.name.toUpperCase().includes(clean))
       .slice(0, 8)
-      .map(s => ({
-        symbol: s.ticker,
-        shortname: s.name,
-        longname: s.name,
-        name: s.name,
-        currentPrice: s.price,
-        price: s.price,
-        change: s.change,
-        changePercent: s.changePercent,
-        exchange: s.ticker.endsWith('.TO') ? 'TSX' : (s.ticker.endsWith('.L') ? 'LSE' : (s.ticker.endsWith('.AS') ? 'AMS' : (s.ticker.endsWith('.T') ? 'TSE' : 'US')))
-      }));
+      .map(s => {
+        const liveTick = livePriceStreamService.getLatestTick(s.ticker);
+        return {
+          symbol: s.ticker,
+          shortname: s.name,
+          longname: s.name,
+          name: s.name,
+          currentPrice: liveTick?.price,
+          price: liveTick?.price,
+          change: liveTick?.change,
+          changePercent: liveTick?.changePercent,
+          exchange: s.ticker.endsWith('.TO') ? 'TSX' : (s.ticker.endsWith('.L') ? 'LSE' : (s.ticker.endsWith('.AS') ? 'AMS' : (s.ticker.endsWith('.T') ? 'TSE' : 'US')))
+        };
+      });
 
     // Convert fuzzy nearest matches from London Strategic Edge
-    const fuzzyItems = fuzzy.nearestMatches.map(m => ({
-      symbol: m.item.ticker,
-      shortname: m.item.name,
-      longname: m.item.name,
-      name: m.item.name,
-      currentPrice: m.item.price,
-      price: m.item.price,
-      change: 0,
-      changePercent: 0,
-      exchange: m.item.exchange,
-      similarityScore: m.similarityScore,
-      matchType: m.matchType,
-      matchReason: m.matchReason
-    }));
+    const fuzzyItems = fuzzy.nearestMatches.map(m => {
+      const liveTick = livePriceStreamService.getLatestTick(m.item.ticker);
+      return {
+        symbol: m.item.ticker,
+        shortname: m.item.name,
+        longname: m.item.name,
+        name: m.item.name,
+        currentPrice: liveTick?.price,
+        price: liveTick?.price,
+        change: liveTick?.change,
+        changePercent: liveTick?.changePercent,
+        exchange: m.item.exchange,
+        similarityScore: m.similarityScore,
+        matchType: m.matchType,
+        matchReason: m.matchReason
+      };
+    });
 
     const initialCombined = [...localMatches];
     const seenInitial = new Set(localMatches.map(m => m.symbol.toUpperCase()));
@@ -353,30 +380,67 @@ export const StockSearchScenarioProjection: React.FC<StockSearchScenarioProjecti
 
     setSearchResults(initialCombined.slice(0, 10));
 
-    // 2. Fetch live global quotes from backend in background to supplement global universe
+    // 2. Fetch live global search quotes & hydrate any remaining local/fuzzy symbols via /api/market/quotes
     try {
       setIsSearching(true);
       const res = await fetch(`/api/stock/search?q=${encodeURIComponent(clean)}`);
+      if (reqId !== searchRequestSeqRef.current) return;
+
+      let merged: any[] = [...initialCombined];
       if (res.ok) {
         const json = await res.json();
         const quotes = json.quotes || json.results || [];
         if (Array.isArray(quotes) && quotes.length > 0) {
           const seen = new Set<string>();
-          const merged: any[] = [];
+          const nextMerged: any[] = [];
           [...quotes, ...initialCombined].forEach(q => {
             const sym = (q.symbol || q.ticker || '').toUpperCase();
             if (sym && !seen.has(sym)) {
               seen.add(sym);
-              merged.push(q);
+              nextMerged.push(q);
             }
           });
-          setSearchResults(merged.slice(0, 10));
+          merged = nextMerged.slice(0, 10);
+          setSearchResults(merged);
+        }
+      }
+
+      // Hydrate any rows still missing live prices (e.g., local fuzzy matches not returned by Yahoo search)
+      const missingSyms = merged
+        .filter(item => !(Number(item.currentPrice ?? item.price) > 0))
+        .map(item => (item.symbol || item.ticker || '').toUpperCase())
+        .filter(Boolean)
+        .slice(0, 10);
+
+      if (missingSyms.length > 0) {
+        const qRes = await fetch(`/api/market/quotes?tickers=${encodeURIComponent(missingSyms.join(','))}`);
+        if (reqId !== searchRequestSeqRef.current) return;
+        if (qRes.ok) {
+          const qJson = await qRes.json();
+          const liveMap = qJson?.quotes || {};
+          setSearchResults(prev => prev.map(item => {
+            const sym = (item.symbol || item.ticker || '').toUpperCase();
+            const lq = liveMap[sym];
+            if (lq && Number(lq.currentPrice ?? lq.price) > 0) {
+              const p = Number(lq.currentPrice ?? lq.price);
+              return {
+                ...item,
+                currentPrice: p,
+                price: p,
+                change: lq.change ?? item.change ?? 0,
+                changePercent: lq.changePercent ?? item.changePercent ?? 0
+              };
+            }
+            return item;
+          }));
         }
       }
     } catch {
       // ignore search error
     } finally {
-      setIsSearching(false);
+      if (reqId === searchRequestSeqRef.current) {
+        setIsSearching(false);
+      }
     }
   };
 
@@ -394,7 +458,8 @@ export const StockSearchScenarioProjection: React.FC<StockSearchScenarioProjecti
     }
   };
 
-  const currentPrice = data?.currentPrice || 150.0;
+  const currentPrice = data?.currentPrice || 0;
+  const priceDecimals = currentPrice > 0 && currentPrice < 1 ? 4 : (currentPrice > 0 && currentPrice < 5 ? 3 : 2);
   const mc = data?.monteCarloProjection;
   const insider = data?.insiderIntelligence;
   const scenarios = data?.scenarioOverview;
@@ -494,6 +559,7 @@ export const StockSearchScenarioProjection: React.FC<StockSearchScenarioProjecti
                       key={`${sym}-${idx}`}
                       onClick={() => {
                         setSearchInput(sym);
+                        setSearchResults([]);
                         loadTickerProjection(sym);
                       }}
                       className="flex items-center justify-between p-2.5 rounded-lg hover:bg-zinc-800/90 cursor-pointer text-xs font-mono transition-colors border border-transparent hover:border-zinc-700/80 group"
@@ -515,9 +581,9 @@ export const StockSearchScenarioProjection: React.FC<StockSearchScenarioProjecti
                         )}
                       </div>
                       <div className="flex items-center gap-2 shrink-0">
-                        {priceVal !== undefined && priceVal !== null ? (
+                        {priceVal !== undefined && priceVal !== null && Number(priceVal) > 0 ? (
                           <span className="font-black text-white text-xs">
-                            {symCurr}{Number(priceVal).toFixed(Number(priceVal) < 5 ? 3 : 2)}
+                            {symCurr}{Number(priceVal).toFixed(Number(priceVal) < 1 ? 4 : (Number(priceVal) < 5 ? 3 : 2))}
                           </span>
                         ) : (
                           <span className="text-zinc-500 text-[11px]">Syncing...</span>
@@ -644,7 +710,7 @@ export const StockSearchScenarioProjection: React.FC<StockSearchScenarioProjecti
                 </button>
               </div>
               <div className="text-2xl font-black text-white font-mono flex items-baseline gap-1.5">
-                <span>{currSym}{data.currentPrice.toFixed(data.currentPrice < 5 ? 3 : 2)}</span>
+                <span>{currSym}{data.currentPrice.toFixed(priceDecimals)}</span>
                 <span className="text-[10px] text-zinc-500 font-sans font-normal">
                   {lastRefreshedTime}
                 </span>
@@ -655,7 +721,7 @@ export const StockSearchScenarioProjection: React.FC<StockSearchScenarioProjecti
             <div className="p-3.5 rounded-xl bg-zinc-900/80 border border-zinc-800 space-y-1">
               <span className="text-[10px] text-zinc-500 uppercase font-bold block">30D Expected Median</span>
               <div className="text-2xl font-black text-emerald-400 font-mono">
-                {currSym}{mc?.expectedPriceMedian ? mc.expectedPriceMedian.toFixed(data.currentPrice < 5 ? 3 : 2) : '---'}
+                {currSym}{mc?.expectedPriceMedian ? mc.expectedPriceMedian.toFixed(priceDecimals) : '---'}
               </div>
               <span className="text-[10px] text-emerald-400 block font-mono">
                 {mc?.expectedReturnPct && mc.expectedReturnPct >= 0 ? '+' : ''}{mc?.expectedReturnPct.toFixed(2)}% Expected
@@ -689,7 +755,7 @@ export const StockSearchScenarioProjection: React.FC<StockSearchScenarioProjecti
               <div className="text-2xl font-black text-rose-400 font-mono">
                 {mc?.var95Pct.toFixed(1)}%
               </div>
-              <span className="text-[10px] text-zinc-400 block">Lower bound: {currSym}{mc?.targetLow95 ? mc.targetLow95.toFixed(data.currentPrice < 5 ? 3 : 2) : '---'}</span>
+              <span className="text-[10px] text-zinc-400 block">Lower bound: {currSym}{mc?.targetLow95 ? mc.targetLow95.toFixed(priceDecimals) : '---'}</span>
             </div>
           </div>
 
@@ -996,7 +1062,7 @@ export const StockSearchScenarioProjection: React.FC<StockSearchScenarioProjecti
                       <span className={`text-xl font-black ${
                         scenarios[activeScenarioTab].expectedReturnPct >= 0 ? 'text-emerald-400' : 'text-rose-400'
                       }`}>
-                        ${scenarios[activeScenarioTab].targetPrice.toFixed(2)}
+                        {currSym}{scenarios[activeScenarioTab].targetPrice.toFixed(priceDecimals)}
                       </span>
                     </div>
                     <div>
@@ -1040,9 +1106,9 @@ export const StockSearchScenarioProjection: React.FC<StockSearchScenarioProjecti
                     Monte Carlo 30-Day Simulated Trajectories:
                   </span>
                   <div className="flex items-center gap-3 font-mono text-[10px]">
-                    <span className="text-emerald-400">Upper 95%: ${mc.targetHigh95.toFixed(2)}</span>
-                    <span className="text-zinc-400">Median: ${mc.expectedPriceMedian.toFixed(2)}</span>
-                    <span className="text-rose-400">Lower 95%: ${mc.targetLow95.toFixed(2)}</span>
+                    <span className="text-emerald-400">Upper 95%: {currSym}{mc.targetHigh95.toFixed(priceDecimals)}</span>
+                    <span className="text-zinc-400">Median: {currSym}{mc.expectedPriceMedian.toFixed(priceDecimals)}</span>
+                    <span className="text-rose-400">Lower 95%: {currSym}{mc.targetLow95.toFixed(priceDecimals)}</span>
                   </div>
                 </div>
 
@@ -1109,7 +1175,7 @@ export const StockSearchScenarioProjection: React.FC<StockSearchScenarioProjecti
                   </svg>
                   
                   <div className="flex items-center justify-between text-[10px] font-mono text-zinc-500 pt-1">
-                    <span>Day 1 (Today: ${data.currentPrice.toFixed(2)})</span>
+                    <span>Day 1 (Today: {currSym}{data.currentPrice.toFixed(priceDecimals)})</span>
                     <span>Day 15 (Mid-Cycle)</span>
                     <span>Day 30 (Projection Target Horizon)</span>
                   </div>
@@ -1215,7 +1281,7 @@ export const StockSearchScenarioProjection: React.FC<StockSearchScenarioProjecti
                               {tx.shares.toLocaleString()}
                             </td>
                             <td className="py-2.5 px-3 text-right text-zinc-300">
-                              ${tx.price.toFixed(2)}
+                              ${tx.price.toFixed(tx.price < 1 ? 4 : (tx.price < 5 ? 3 : 2))}
                             </td>
                             <td className={`py-2.5 px-3 text-right font-bold ${
                               tx.isBuy ? 'text-emerald-400' : 'text-rose-400'

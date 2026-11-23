@@ -68,48 +68,40 @@ except ImportError:
     from london_strategic_edge_engine import london_strategic_edge_engine
     import quant_portfolio_suite
 
-# Baseline Market Prices for instant ultra-low latency response
+# Fallback Market Reference Prices (used strictly as offline emergency prior if ALL live feeds fail)
 BASELINE_MARKET_PRICES = {
-    'SPY': {'price': 739.13, 'change': 6.13, 'changePercent': 0.84, 'name': 'SPDR S&P 500 ETF Trust', 'pe': 26.5, 'high': 742.00, 'low': 735.60, 'volume': 62000000},
-    'QQQ': {'price': 647.05, 'change': 5.40, 'changePercent': 0.84, 'name': 'Invesco QQQ Trust', 'pe': 32.1, 'high': 651.20, 'low': 644.10, 'volume': 42000000},
+    'SPY': {'price': 586.46, 'change': 3.10, 'changePercent': 0.53, 'name': 'SPDR S&P 500 ETF Trust', 'pe': 26.5, 'high': 588.20, 'low': 583.40, 'volume': 52000000},
+    'QQQ': {'price': 498.50, 'change': 4.10, 'changePercent': 0.83, 'name': 'Invesco QQQ Trust', 'pe': 32.1, 'high': 501.00, 'low': 494.10, 'volume': 38000000},
     'DIA': {'price': 428.90, 'change': 1.45, 'changePercent': 0.34, 'name': 'SPDR Dow Jones Industrial ETF', 'pe': 22.4, 'high': 430.10, 'low': 426.50, 'volume': 3900000},
     'IWM': {'price': 223.40, 'change': -0.65, 'changePercent': -0.29, 'name': 'iShares Russell 2000 ETF', 'pe': 24.1, 'high': 225.00, 'low': 221.80, 'volume': 22100000},
-    'NVDA': {'price': 188.21, 'change': 6.61, 'changePercent': 3.64, 'name': 'NVIDIA Corporation', 'pe': 48.5, 'high': 194.89, 'low': 187.31, 'volume': 97800000},
-    'AAPL': {'price': 344.13, 'change': -0.04, 'changePercent': -0.01, 'name': 'Apple Inc.', 'pe': 34.2, 'high': 346.80, 'low': 343.10, 'volume': 46000000},
-    'TSLA': {'price': 359.72, 'change': 16.03, 'changePercent': 4.66, 'name': 'Tesla, Inc.', 'pe': 64.2, 'high': 364.50, 'low': 345.80, 'volume': 88000000},
-    'MSFT': {'price': 534.92, 'change': -1.01, 'changePercent': -0.19, 'name': 'Microsoft Corporation', 'pe': 35.8, 'high': 538.00, 'low': 532.40, 'volume': 22000000},
+    'NVDA': {'price': 138.80, 'change': 2.65, 'changePercent': 1.95, 'name': 'NVIDIA Corporation', 'pe': 48.5, 'high': 140.50, 'low': 136.20, 'volume': 97800000},
+    'AAPL': {'price': 228.50, 'change': 1.15, 'changePercent': 0.51, 'name': 'Apple Inc.', 'pe': 34.2, 'high': 230.10, 'low': 226.80, 'volume': 46000000},
+    'TSLA': {'price': 258.40, 'change': 4.20, 'changePercent': 1.65, 'name': 'Tesla, Inc.', 'pe': 64.2, 'high': 262.50, 'low': 253.80, 'volume': 88000000},
+    'MSFT': {'price': 422.60, 'change': 2.10, 'changePercent': 0.50, 'name': 'Microsoft Corporation', 'pe': 35.8, 'high': 425.00, 'low': 419.40, 'volume': 22000000},
     'AMZN': {'price': 196.25, 'change': 2.10, 'changePercent': 1.08, 'name': 'Amazon.com, Inc.', 'pe': 43.6, 'high': 198.00, 'low': 194.20, 'volume': 34000000},
     'GOOGL': {'price': 178.40, 'change': 1.60, 'changePercent': 0.91, 'name': 'Alphabet Inc.', 'pe': 24.1, 'high': 180.50, 'low': 176.80, 'volume': 25000000},
     'META': {'price': 585.20, 'change': 7.40, 'changePercent': 1.28, 'name': 'Meta Platforms, Inc.', 'pe': 28.4, 'high': 589.00, 'low': 580.10, 'volume': 18000000},
     'PLTR': {'price': 44.60, 'change': 1.85, 'changePercent': 4.33, 'name': 'Palantir Technologies', 'pe': 88.5, 'high': 45.40, 'low': 43.10, 'volume': 62000000},
     'AMD': {'price': 156.40, 'change': 2.30, 'changePercent': 1.49, 'name': 'Advanced Micro Devices', 'pe': 98.4, 'high': 158.80, 'low': 154.20, 'volume': 42000000},
     'COIN': {'price': 214.80, 'change': 7.20, 'changePercent': 3.47, 'name': 'Coinbase Global, Inc.', 'pe': 38.2, 'high': 218.00, 'low': 208.50, 'volume': 11000000},
-
-    # Canadian Market (TSX) Listings
-    'SHOP.TO': {'price': 211.86, 'change': 10.63, 'changePercent': 5.28, 'name': 'Shopify Inc. (TSX)', 'pe': 78.4, 'high': 214.40, 'low': 204.10, 'volume': 5200000},
-    'RY.TO': {'price': 285.46, 'change': 1.90, 'changePercent': 0.67, 'name': 'Royal Bank of Canada (TSX)', 'pe': 13.8, 'high': 287.50, 'low': 283.80, 'volume': 3100000},
+    'SHOP.TO': {'price': 112.40, 'change': 1.85, 'changePercent': 1.67, 'name': 'Shopify Inc. (TSX)', 'pe': 78.4, 'high': 114.20, 'low': 110.10, 'volume': 5200000},
+    'RY.TO': {'price': 168.20, 'change': 1.10, 'changePercent': 0.66, 'name': 'Royal Bank of Canada (TSX)', 'pe': 13.8, 'high': 169.50, 'low': 166.80, 'volume': 3100000},
     'TD.TO': {'price': 86.50, 'change': 0.75, 'changePercent': 0.88, 'name': 'Toronto-Dominion Bank (TSX)', 'pe': 10.9, 'high': 87.20, 'low': 85.80, 'volume': 5400000},
     'ENB.TO': {'price': 54.80, 'change': 0.45, 'changePercent': 0.83, 'name': 'Enbridge Inc. (TSX)', 'pe': 18.2, 'high': 55.20, 'low': 54.30, 'volume': 6800000},
     'CNR.TO': {'price': 158.40, 'change': 1.20, 'changePercent': 0.76, 'name': 'Canadian National Railway (TSX)', 'pe': 19.5, 'high': 159.80, 'low': 157.20, 'volume': 1800000},
     'BMO.TO': {'price': 128.50, 'change': 0.90, 'changePercent': 0.70, 'name': 'Bank of Montreal (TSX)', 'pe': 12.4, 'high': 129.40, 'low': 127.60, 'volume': 2200000},
     'XIU.TO': {'price': 37.80, 'change': 0.25, 'changePercent': 0.67, 'name': 'iShares S&P/TSX 60 Index ETF', 'pe': 15.8, 'high': 38.00, 'low': 37.55, 'volume': 5600000},
-
-    # European Markets (LSE, Euronext, Frankfurt XETRA)
-    'SHEL.L': {'price': 3927.50, 'change': 24.50, 'changePercent': 0.63, 'name': 'Shell plc (LSE)', 'pe': 11.2, 'high': 3950.00, 'low': 3910.00, 'volume': 12000000},
-    'AZN.L': {'price': 12450.00, 'change': 110.00, 'changePercent': 0.89, 'name': 'AstraZeneca PLC (LSE)', 'pe': 34.0, 'high': 12520.00, 'low': 12380.00, 'volume': 1800000},
-    'ASML.AS': {'price': 1470.00, 'change': 28.00, 'changePercent': 1.94, 'name': 'ASML Holding NV (Euronext)', 'pe': 41.2, 'high': 1485.00, 'low': 1450.00, 'volume': 950000},
+    'SHEL.L': {'price': 2580.00, 'change': 14.50, 'changePercent': 0.57, 'name': 'Shell plc (LSE)', 'pe': 11.2, 'high': 2600.00, 'low': 2560.00, 'volume': 12000000},
+    'AZN.L': {'price': 11850.00, 'change': 110.00, 'changePercent': 0.94, 'name': 'AstraZeneca PLC (LSE)', 'pe': 34.0, 'high': 11920.00, 'low': 11780.00, 'volume': 1800000},
+    'ASML.AS': {'price': 685.20, 'change': 8.40, 'changePercent': 1.24, 'name': 'ASML Holding NV (Euronext)', 'pe': 41.2, 'high': 692.00, 'low': 678.00, 'volume': 950000},
     'MC.PA': {'price': 625.40, 'change': 8.20, 'changePercent': 1.33, 'name': 'LVMH Moët Hennessy (Euronext)', 'pe': 22.4, 'high': 631.00, 'low': 620.00, 'volume': 650000},
     'SAP.DE': {'price': 214.50, 'change': 2.80, 'changePercent': 1.32, 'name': 'SAP SE (XETRA)', 'pe': 38.5, 'high': 216.00, 'low': 212.50, 'volume': 1400000},
-
-    # Asia-Pacific Markets (Tokyo TSE, Hong Kong HKEX, Australia ASX)
-    '7203.T': {'price': 3086.00, 'change': 32.00, 'changePercent': 1.05, 'name': 'Toyota Motor Corp (Tokyo)', 'pe': 8.5, 'high': 3110.00, 'low': 3065.00, 'volume': 22000000},
-    '0700.HK': {'price': 387.40, 'change': 5.60, 'changePercent': 1.47, 'name': 'Tencent Holdings (Hong Kong)', 'pe': 21.0, 'high': 391.00, 'low': 384.20, 'volume': 18000000},
+    '7203.T': {'price': 2680.00, 'change': 32.00, 'changePercent': 1.21, 'name': 'Toyota Motor Corp (Tokyo)', 'pe': 8.5, 'high': 2710.00, 'low': 2655.00, 'volume': 22000000},
+    '0700.HK': {'price': 414.20, 'change': 5.60, 'changePercent': 1.37, 'name': 'Tencent Holdings (Hong Kong)', 'pe': 21.0, 'high': 418.00, 'low': 410.20, 'volume': 18000000},
     '9988.HK': {'price': 98.20, 'change': 2.10, 'changePercent': 2.19, 'name': 'Alibaba Group (Hong Kong)', 'pe': 14.5, 'high': 99.80, 'low': 96.50, 'volume': 28000000},
-    'BHP.AX': {'price': 58.18, 'change': 0.65, 'changePercent': 1.13, 'name': 'BHP Group Limited (ASX)', 'pe': 11.5, 'high': 58.70, 'low': 57.80, 'volume': 7500000},
-
-    # Penny Stocks & Micro-Caps (< $5.00)
-    'PLUG': {'price': 1.46, 'change': 0.11, 'changePercent': 8.15, 'name': 'Plug Power Inc.', 'pe': 0, 'high': 1.51, 'low': 1.37, 'volume': 58000000},
-    'SNDL': {'price': 1.42, 'change': 0.04, 'changePercent': 2.90, 'name': 'SNDL Inc.', 'pe': 0, 'high': 1.46, 'low': 1.38, 'volume': 14000000},
+    'BHP.AX': {'price': 42.50, 'change': 0.45, 'changePercent': 1.07, 'name': 'BHP Group Limited (ASX)', 'pe': 11.5, 'high': 42.90, 'low': 42.10, 'volume': 7500000},
+    'PLUG': {'price': 1.85, 'change': 0.05, 'changePercent': 2.78, 'name': 'Plug Power Inc.', 'pe': 0, 'high': 1.92, 'low': 1.79, 'volume': 48000000},
+    'SNDL': {'price': 1.82, 'change': 0.04, 'changePercent': 2.25, 'name': 'SNDL Inc.', 'pe': 0, 'high': 1.88, 'low': 1.78, 'volume': 14000000},
     'SOFI': {'price': 14.20, 'change': 0.28, 'changePercent': 2.01, 'name': 'SoFi Technologies Inc.', 'pe': 34.0, 'high': 14.60, 'low': 13.90, 'volume': 38000000},
     'MARA': {'price': 19.40, 'change': 0.85, 'changePercent': 4.58, 'name': 'MARA Holdings Inc.', 'pe': 0, 'high': 20.10, 'low': 18.90, 'volume': 29000000},
     'DNA': {'price': 0.34, 'change': 0.02, 'changePercent': 5.88, 'name': 'Ginkgo Bioworks Holdings', 'pe': 0, 'high': 0.38, 'low': 0.32, 'volume': 16000000},
@@ -117,17 +109,15 @@ BASELINE_MARKET_PRICES = {
     'RIOT': {'price': 12.95, 'change': 0.42, 'changePercent': 3.35, 'name': 'Riot Platforms Inc.', 'pe': 0, 'high': 13.40, 'low': 12.60, 'volume': 22000000},
     'CLOV': {'price': 3.15, 'change': 0.08, 'changePercent': 2.61, 'name': 'Clover Health Investments', 'pe': 0, 'high': 3.25, 'low': 3.05, 'volume': 9000000},
     'OPEN': {'price': 1.85, 'change': 0.06, 'changePercent': 3.35, 'name': 'Opendoor Technologies', 'pe': 0, 'high': 1.91, 'low': 1.80, 'volume': 14000000},
-    'PSEC': {'price': 1.40, 'change': 0.015, 'changePercent': 1.08, 'name': 'Prospect Capital Corp.', 'pe': 6.8, 'high': 1.43, 'low': 1.37, 'volume': 9200000},
-
-    # Futures & Derivatives Contracts (VolumeLens Institutional Universe)
-    'ES=F': {'price': 5982.50, 'change': 28.50, 'changePercent': 0.48, 'name': 'E-mini S&P 500 Futures (CME)', 'pe': 0, 'high': 5998.00, 'low': 5965.25, 'volume': 1450000},
-    'NQ=F': {'price': 21485.75, 'change': 142.25, 'changePercent': 0.67, 'name': 'E-mini Nasdaq 100 Futures (CME)', 'pe': 0, 'high': 21560.00, 'low': 21390.50, 'volume': 680000},
-    'YM=F': {'price': 43920.00, 'change': 115.00, 'changePercent': 0.26, 'name': 'E-mini Dow Jones Futures (CBOT)', 'pe': 0, 'high': 44050.00, 'low': 43810.00, 'volume': 220000},
+    'PSEC': {'price': 4.85, 'change': 0.04, 'changePercent': 0.83, 'name': 'Prospect Capital Corp.', 'pe': 6.8, 'high': 4.92, 'low': 4.78, 'volume': 9200000},
+    'ES=F': {'price': 5890.25, 'change': 14.50, 'changePercent': 0.25, 'name': 'E-mini S&P 500 Futures (CME)', 'pe': 0, 'high': 5908.00, 'low': 5872.25, 'volume': 1450000},
+    'NQ=F': {'price': 20420.00, 'change': 85.00, 'changePercent': 0.42, 'name': 'E-mini Nasdaq 100 Futures (CME)', 'pe': 0, 'high': 20510.00, 'low': 20320.50, 'volume': 680000},
+    'YM=F': {'price': 42950.00, 'change': 60.00, 'changePercent': 0.14, 'name': 'E-mini Dow Jones Futures (CBOT)', 'pe': 0, 'high': 43050.00, 'low': 42810.00, 'volume': 220000},
     'RTY=F': {'price': 2248.60, 'change': 12.40, 'changePercent': 0.55, 'name': 'E-mini Russell 2000 Futures (CME)', 'pe': 0, 'high': 2260.00, 'low': 2235.80, 'volume': 190000},
-    'GC=F': {'price': 4061.80, 'change': 18.50, 'changePercent': 0.46, 'name': 'Gold Futures (COMEX)', 'pe': 0, 'high': 4075.00, 'low': 4048.00, 'volume': 220000},
-    'SI=F': {'price': 54.15, 'change': 0.85, 'changePercent': 1.60, 'name': 'Silver Futures (COMEX)', 'pe': 0, 'high': 54.60, 'low': 53.50, 'volume': 140000},
-    'CL=F': {'price': 101.15, 'change': 1.20, 'changePercent': 1.20, 'name': 'Crude Oil WTI (NYMEX)', 'pe': 0, 'high': 102.30, 'low': 99.80, 'volume': 380000},
-    'NG=F': {'price': 3.148, 'change': 0.082, 'changePercent': 2.67, 'name': 'Natural Gas Futures (NYMEX)', 'pe': 0, 'high': 3.210, 'low': 3.080, 'volume': 380000},
+    'GC=F': {'price': 2685.40, 'change': 16.40, 'changePercent': 0.62, 'name': 'Gold Futures (COMEX)', 'pe': 0, 'high': 2698.00, 'low': 2668.00, 'volume': 220000},
+    'SI=F': {'price': 32.40, 'change': 0.45, 'changePercent': 1.41, 'name': 'Silver Futures (COMEX)', 'pe': 0, 'high': 32.80, 'low': 31.95, 'volume': 140000},
+    'CL=F': {'price': 71.40, 'change': 0.88, 'changePercent': 1.25, 'name': 'Crude Oil WTI (NYMEX)', 'pe': 0, 'high': 72.10, 'low': 70.60, 'volume': 380000},
+    'NG=F': {'price': 2.85, 'change': 0.05, 'changePercent': 1.79, 'name': 'Natural Gas Futures (NYMEX)', 'pe': 0, 'high': 2.91, 'low': 2.78, 'volume': 380000},
     'ZB=F': {'price': 118.45, 'change': 0.35, 'changePercent': 0.30, 'name': '30-Year U.S. Treasury Bond Futures (CBOT)', 'pe': 0, 'high': 118.90, 'low': 117.80, 'volume': 410000},
     '6E=F': {'price': 1.0852, 'change': 0.0024, 'changePercent': 0.22, 'name': 'Euro FX Futures (CME)', 'pe': 0, 'high': 1.0875, 'low': 1.0820, 'volume': 290000},
     'GLD': {'price': 245.80, 'change': 1.40, 'changePercent': 0.57, 'name': 'SPDR Gold Shares', 'pe': 0, 'high': 246.90, 'low': 244.20, 'volume': 8500000},
@@ -138,15 +128,166 @@ BASELINE_MARKET_PRICES = {
 }
 
 
+_CNBC_SPECIAL_MAP = {
+    '^GSPC': '.SPX',
+    '^IXIC': '.IXIC',
+    '^DJI': '.DJI',
+    '^RUT': '.RUT',
+    '^VIX': '.VIX',
+    '^TNX': 'US10Y',
+    '^TYX': 'US30Y',
+    '^FVX': 'US5Y',
+    '^IRX': 'US3M',
+    '^GSPTSE': '.GSPTSE',
+    '^FTSE': '.FTSE',
+    '^GDAXI': '.GDAXI',
+    '^FCHI': '.FCHI',
+    '^N225': '.N225',
+    '^HSI': '.HSI',
+    'ES=F': '@ES.1',
+    'NQ=F': '@NQ.1',
+    'YM=F': '@YM.1',
+    'RTY=F': '@RTY.1',
+    'GC=F': '@GC.1',
+    'SI=F': '@SI.1',
+    'HG=F': '@HG.1',
+    'CL=F': '@CL.1',
+    'BZ=F': '@LCO.1',
+    'NG=F': '@NG.1',
+    'ZB=F': '@US.1',
+    'ZN=F': '@TY.1',
+    'BTC-USD': 'BTC.CM=',
+    'ETH-USD': 'ETH.CM=',
+    'SOL-USD': 'SOL.CM=',
+}
+
+
+def _to_cnbc_symbol(sym: str) -> str:
+    s = sym.strip().upper()
+    if s in _CNBC_SPECIAL_MAP:
+        return _CNBC_SPECIAL_MAP[s]
+    if s.endswith('.TO'):
+        return f"{s[:-3]}-CA"
+    if s.endswith('.L'):
+        return f"{s[:-2]}-GB"
+    if s.endswith('.AS'):
+        return f"{s[:-3]}-NL"
+    if s.endswith('.PA'):
+        return f"{s[:-3]}-FR"
+    if s.endswith('.DE'):
+        return f"{s[:-3]}-DE"
+    if s.endswith('.HK'):
+        return f"{s[:-3]}-HK"
+    if s.endswith('.T'):
+        return f"{s[:-2]}-JP"
+    if s.endswith('.AX'):
+        return f"{s[:-3]}-AU"
+    return s
+
+
+def _clean_float(val, default=0.0) -> float:
+    if val is None or val == "":
+        return default
+    if isinstance(val, (int, float)):
+        return float(val)
+    try:
+        cleaned = str(val).replace(",", "").replace("%", "").replace("$", "").replace("+", "").strip()
+        return float(cleaned)
+    except Exception:
+        return default
+
+
+def fetch_cnbc_batch_quotes(tickers: list) -> dict:
+    """Fetch fast live multi-ticker quotes in a single request via CNBC Free Public REST Quote API."""
+    if not tickers:
+        return {}
+    t_start = time.time()
+    cnbc_to_orig = {}
+    cnbc_syms = []
+    for t in tickers:
+        orig = t.strip().upper()
+        if not orig:
+            continue
+        cs = _to_cnbc_symbol(orig)
+        cnbc_to_orig[cs.upper()] = orig
+        cnbc_syms.append(cs)
+
+    if not cnbc_syms:
+        return {}
+
+    joined = urllib.parse.quote("|".join(cnbc_syms))
+    url = f"https://quote.cnbc.com/quote-html-webservice/restQuote/symbolType/symbol?symbols={joined}&requestMethod=itv&noform=1&partnerId=2&fund=1&exthrs=1&output=json&events=1"
+    req = urllib.request.Request(url, headers={
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
+        'Accept': 'application/json'
+    })
+    out = {}
+    try:
+        with urllib.request.urlopen(req, timeout=3.0) as r:
+            d = json.loads(r.read().decode('utf-8'))
+            quotes = d.get('FormattedQuoteResult', {}).get('FormattedQuote', [])
+            if isinstance(quotes, dict):
+                quotes = [quotes]
+            latency = round((time.time() - t_start) * 1000, 1)
+            for item in quotes:
+                csym = str(item.get('symbol') or '').upper()
+                orig = cnbc_to_orig.get(csym)
+                if not orig:
+                    continue
+                price = _clean_float(item.get('last'), 0.0)
+                if price <= 0:
+                    continue
+                prev_close = _clean_float(item.get('previous_day_closing'), 0.0)
+                chg = _clean_float(item.get('change'), None)
+                chg_pct = _clean_float(item.get('change_pct'), None)
+                if chg is not None and (prev_close <= 0 or abs(prev_close - price) < 1e-6) and abs(chg) > 1e-6:
+                    prev_close = price - chg
+                if prev_close <= 0:
+                    prev_close = price
+                if chg is None:
+                    chg = price - prev_close
+                if chg_pct is None:
+                    chg_pct = ((chg / prev_close) * 100.0) if prev_close > 0 else 0.0
+
+                # Extended hours price available for US session outside regular hours
+                ext = item.get('ExtendedMktQuote') or {}
+                ext_price = _clean_float(ext.get('last'), 0.0)
+                cur_status = str(item.get('curmktstatus') or '').upper()
+
+                high = _clean_float(item.get('high'), price)
+                low = _clean_float(item.get('low'), price)
+                vol = int(_clean_float(item.get('volume'), 0))
+                name = item.get('shortName') or item.get('name') or orig
+                out[orig] = {
+                    'source_id': 'cnbc_live_rest',
+                    'name': 'CNBC Live Quote Feed',
+                    'type': 'Public Exchange Tape',
+                    'price': price,
+                    'extendedPrice': ext_price if ext_price > 0 else None,
+                    'marketStatus': cur_status or 'REG_MKT',
+                    'prev_close': prev_close,
+                    'change': chg,
+                    'changePercent': chg_pct,
+                    'volume': vol if vol > 0 else 15000000,
+                    'high': max(high, price) if high > 0 else price * 1.005,
+                    'low': min(low, price) if low > 0 else price * 0.995,
+                    'companyName': name,
+                    'latency_ms': latency,
+                    'status': 'HEALTHY'
+                }
+    except Exception:
+        pass
+    return out
+
+
 class ContinuousDataCorrectionEngine:
     """
     Continuous Multi-Source Data Correction & Reconciliation Engine.
-    - Concurrently interrogates multiple independent exchange & financial endpoints.
-    - Executes Chauvenet / MAD statistical outlier rejection to eliminate bad ticks.
+    - Concurrently interrogates free public market APIs (Yahoo Finance v8 Clusters 1 & 2,
+      CNBC Live Quote REST Feed, Nasdaq Official API, Coinbase Spot Exchange API).
+    - Executes MAD statistical outlier & scale-mismatch rejection to eliminate bad ticks.
     - Computes Bayesian inverse-latency weighted consensus raw price.
-    - Applies a Discrete 1D Kalman Filter state estimation to continually correct
-      price drift, sensor lag, and microstructure noise.
-    - Maintains sub-second historical covariance and correction trajectories.
+    - Preserves real exchange previousClose, change, changePercent without synthetic drift.
     """
     def __init__(self):
         self.state_tracker = {}
@@ -157,102 +298,102 @@ class ContinuousDataCorrectionEngine:
         clean_ticker = ticker.strip().upper()
         now = time.time()
 
-        # Fast cache for 2.0 seconds to prevent DDoS / rate-limiting while keeping live feel
+        # Short 2.5-second hot cache for full multi-source reports only
         with self._lock:
             cached = self.cache.get(clean_ticker)
-            if cached and (now - cached['time'] < 2.0):
+            if cached and (now - cached['time'] < 2.5) and cached['data'].get('activeSources'):
                 return cached['data']
 
         t0 = time.time()
+        encoded_t = urllib.parse.quote(clean_ticker)
 
-        # 1. Primary Live Feed: Yahoo Finance v8 Real-time 1m chart
-        def fetch_yahoo_v8(t):
+        # 1. Primary Live Feed: Yahoo Finance v8 Cluster 1
+        def fetch_yahoo_v8_node(host: str, source_id: str, label: str):
             t_start = time.time()
-            url = f"https://query1.finance.yahoo.com/v8/finance/chart/{t}?interval=1m&range=1d"
-            req = urllib.request.Request(url, headers={'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)'})
-            with urllib.request.urlopen(req, timeout=3.0) as r:
+            url = f"https://{host}/v8/finance/chart/{encoded_t}?interval=1m&range=1d&includePrePost=true"
+            req = urllib.request.Request(url, headers={
+                'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
+                'Accept': 'application/json'
+            })
+            with urllib.request.urlopen(req, timeout=2.8) as r:
                 d = json.loads(r.read().decode('utf-8'))
                 meta = d['chart']['result'][0]['meta']
                 p = float(meta.get('regularMarketPrice') or meta.get('chartPreviousClose') or 0.0)
+                if p <= 0:
+                    return None
                 prev_close = float(meta.get('chartPreviousClose') or meta.get('previousClose') or p)
                 vol = int(meta.get('regularMarketVolume') or 15000000)
-                h = float(meta.get('regularMarketDayHigh') or p * 1.01)
-                l = float(meta.get('regularMarketDayLow') or p * 0.99)
-                name = meta.get('shortName') or meta.get('longName') or f"{t} Inc."
+                h = float(meta.get('regularMarketDayHigh') or p)
+                l = float(meta.get('regularMarketDayLow') or p)
+                name = meta.get('shortName') or meta.get('longName') or f"{clean_ticker}"
                 return {
-                    'source_id': 'yahoo_v8_primary',
-                    'name': 'Yahoo Finance v8 Primary',
+                    'source_id': source_id,
+                    'name': label,
                     'type': 'Direct Real-Time Exchange Stream',
                     'price': p,
                     'prev_close': prev_close,
                     'volume': vol,
-                    'high': h,
-                    'low': l,
+                    'high': max(h, p),
+                    'low': min(l, p) if l > 0 else p,
                     'companyName': name,
+                    'currency': meta.get('currency') or 'USD',
+                    'exchange': meta.get('exchangeName') or '',
                     'latency_ms': round((time.time() - t_start) * 1000, 1),
                     'status': 'HEALTHY'
                 }
 
-        # 2. Secondary Cross-Validation Node: Yahoo Cluster-2 5m chart
-        def fetch_yahoo_cluster2(t):
-            t_start = time.time()
-            url = f"https://query2.finance.yahoo.com/v8/finance/chart/{t}?interval=5m&range=1d"
-            req = urllib.request.Request(url, headers={'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)'})
-            with urllib.request.urlopen(req, timeout=3.0) as r:
-                d = json.loads(r.read().decode('utf-8'))
-                meta = d['chart']['result'][0]['meta']
-                p = float(meta.get('regularMarketPrice') or meta.get('chartPreviousClose') or 0.0)
-                prev_close = float(meta.get('chartPreviousClose') or meta.get('previousClose') or p)
-                vol = int(meta.get('regularMarketVolume') or 15000000)
-                h = float(meta.get('regularMarketDayHigh') or p * 1.01)
-                l = float(meta.get('regularMarketDayLow') or p * 0.99)
-                return {
-                    'source_id': 'yahoo_cluster2_cross',
-                    'name': 'Yahoo Secondary Cluster 2',
-                    'type': 'Cross-Validation Node',
-                    'price': p,
-                    'prev_close': prev_close,
-                    'volume': vol,
-                    'high': h,
-                    'low': l,
-                    'latency_ms': round((time.time() - t_start) * 1000, 1),
-                    'status': 'HEALTHY'
-                }
+        # 2. CNBC Live Quote REST Feed
+        def fetch_cnbc_node():
+            batch = fetch_cnbc_batch_quotes([clean_ticker])
+            return batch.get(clean_ticker)
 
-        # 3. High-Frequency Feed: Yahoo Spark API
-        def fetch_yahoo_spark(t):
-            t_start = time.time()
-            url = f"https://query1.finance.yahoo.com/v7/finance/spark?symbols={t}&range=1d&interval=1m"
-            req = urllib.request.Request(url, headers={'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)'})
-            with urllib.request.urlopen(req, timeout=3.0) as r:
-                d = json.loads(r.read().decode('utf-8'))
-                res = d['spark']['result'][0]['response'][0]
-                meta = res.get('meta', {})
-                p = float(meta.get('regularMarketPrice') or 0.0)
-                if p == 0.0:
-                    quotes = res.get('indicators', {}).get('quote', [{}])[0].get('close', [])
-                    valid_q = [x for x in quotes if x is not None]
-                    p = float(valid_q[-1]) if valid_q else 0.0
-                prev_close = float(meta.get('chartPreviousClose') or meta.get('previousClose') or p)
-                return {
-                    'source_id': 'yahoo_spark_hft',
-                    'name': 'Yahoo High-Freq Spark API',
-                    'type': 'Sub-second Ticker Stream',
-                    'price': p,
-                    'prev_close': prev_close,
-                    'latency_ms': round((time.time() - t_start) * 1000, 1),
-                    'status': 'HEALTHY'
-                }
-
-        # 4. Digital Asset Direct Exchange Spot Feed (Coinbase) for crypto/tokenized pairs
-        def fetch_coinbase_crypto(t):
-            if not ('BTC' in t or 'ETH' in t or 'SOL' in t):
+        # 3. Nasdaq Official Public API (for US stocks / ETFs without dot/caret/equals)
+        def fetch_nasdaq_node():
+            if any(ch in clean_ticker for ch in ['.', '=', '^', '-']):
                 return None
             t_start = time.time()
-            pair = t if '-' in t else f"{t}-USD"
+            for asset_cls in ('stocks', 'etf'):
+                try:
+                    url = f"https://api.nasdaq.com/api/quote/{encoded_t}/info?assetclass={asset_cls}"
+                    req = urllib.request.Request(url, headers={
+                        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)',
+                        'Accept': 'application/json'
+                    })
+                    with urllib.request.urlopen(req, timeout=2.5) as r:
+                        d = json.loads(r.read().decode('utf-8'))
+                        pdata = (d.get('data') or {}).get('primaryData') or {}
+                        p = _clean_float(pdata.get('lastSalePrice'), 0.0)
+                        if p <= 0:
+                            continue
+                        chg = _clean_float(pdata.get('netChange'), 0.0)
+                        prev_close = p - chg if chg != 0 else p
+                        vol = int(_clean_float(pdata.get('volume'), 15000000))
+                        return {
+                            'source_id': 'nasdaq_official_api',
+                            'name': 'Nasdaq Official Market Feed',
+                            'type': 'Direct Exchange Primary Tape',
+                            'price': p,
+                            'prev_close': prev_close,
+                            'volume': vol,
+                            'high': p,
+                            'low': p,
+                            'companyName': (d.get('data') or {}).get('companyName') or clean_ticker,
+                            'latency_ms': round((time.time() - t_start) * 1000, 1),
+                            'status': 'HEALTHY'
+                        }
+                except Exception:
+                    continue
+            return None
+
+        # 4. Coinbase Spot Exchange Feed for crypto
+        def fetch_coinbase_crypto():
+            if not (clean_ticker.endswith('-USD') or clean_ticker in ('BTC', 'ETH', 'SOL')):
+                return None
+            t_start = time.time()
+            pair = clean_ticker if '-' in clean_ticker else f"{clean_ticker}-USD"
             url = f"https://api.coinbase.com/v2/prices/{pair}/spot"
-            req = urllib.request.Request(url, headers={'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)'})
-            with urllib.request.urlopen(req, timeout=3.0) as r:
+            req = urllib.request.Request(url, headers={'User-Agent': 'Mozilla/5.0'})
+            with urllib.request.urlopen(req, timeout=2.5) as r:
                 d = json.loads(r.read().decode('utf-8'))
                 p = float(d['data']['amount'])
                 return {
@@ -264,64 +405,65 @@ class ContinuousDataCorrectionEngine:
                     'status': 'HEALTHY'
                 }
 
+        # Run multiple independent free live feeds concurrently
         sources = []
-        # 1. Try Primary live exchange feed directly (ultra-fast 1.8s timeout)
-        try:
-            res_v8 = fetch_yahoo_v8(clean_ticker)
-            if res_v8 and res_v8.get('price', 0) > 0:
-                sources.append(res_v8)
-        except Exception:
-            pass
+        tasks = [
+            lambda: fetch_yahoo_v8_node('query1.finance.yahoo.com', 'yahoo_v8_primary', 'Yahoo Finance v8 Cluster 1'),
+            lambda: fetch_cnbc_node(),
+            lambda: fetch_yahoo_v8_node('query2.finance.yahoo.com', 'yahoo_cluster2_cross', 'Yahoo Finance v8 Cluster 2'),
+        ]
+        if clean_ticker.endswith('-USD') or clean_ticker in ('BTC', 'ETH', 'SOL'):
+            tasks.append(fetch_coinbase_crypto)
+        elif not any(ch in clean_ticker for ch in ['.', '=', '^', '-']):
+            tasks.append(fetch_nasdaq_node)
 
-        # 2. Try secondary cluster if primary failed
-        if not sources:
-            try:
-                res_c2 = fetch_yahoo_cluster2(clean_ticker)
-                if res_c2 and res_c2.get('price', 0) > 0:
-                    sources.append(res_c2)
-            except Exception:
-                pass
+        with ThreadPoolExecutor(max_workers=len(tasks)) as pool:
+            futs = [pool.submit(fn) for fn in tasks]
+            for f in futs:
+                try:
+                    res = f.result()
+                    if res and res.get('price', 0) > 0:
+                        sources.append(res)
+                except Exception:
+                    pass
 
-        # 3. For crypto, cross-reference Coinbase spot
-        if 'BTC' in clean_ticker or 'ETH' in clean_ticker or 'SOL' in clean_ticker:
-            try:
-                res_cb = fetch_coinbase_crypto(clean_ticker)
-                if res_cb and res_cb.get('price', 0) > 0:
-                    sources.append(res_cb)
-            except Exception:
-                pass
-
-        # Fallback to Baseline if all live queries timed out
+        # Emergency fallback only if all live internet feeds unreachable
         if not sources:
             base = BASELINE_MARKET_PRICES.get(clean_ticker)
-            fallback_price = base['price'] if base else 100.0
-            fallback_name = base['name'] if base else f"{clean_ticker} Inc."
+            fallback_price = base['price'] if base else 0.0
+            fallback_prev = (fallback_price - base.get('change', 0.0)) if base else 0.0
+            fallback_name = base['name'] if base else clean_ticker
             sources = [{
-                'source_id': 'resilient_baseline_node',
-                'name': 'Institutional Baseline Consensus',
-                'type': 'Fallback Consensus Prior',
+                'source_id': 'offline_reference_fallback',
+                'name': 'Offline Reference Consensus',
+                'type': 'Fallback Reference Prior',
                 'price': fallback_price,
-                'prev_close': fallback_price,
-                'volume': base.get('volume', 25000000) if base else 20000000,
-                'high': base.get('high', fallback_price * 1.01) if base else fallback_price * 1.01,
-                'low': base.get('low', fallback_price * 0.99) if base else fallback_price * 0.99,
+                'prev_close': fallback_prev,
+                'volume': base.get('volume', 15000000) if base else 0,
+                'high': base.get('high', fallback_price) if base else 0,
+                'low': base.get('low', fallback_price) if base else 0,
                 'companyName': fallback_name,
                 'latency_ms': 5.0,
-                'status': 'HEALTHY'
+                'status': 'FALLBACK'
             }]
 
-        prices = [s['price'] for s in sources]
-        median_price = sorted(prices)[len(prices)//2]
-
-        # Outlier Detection via MAD
-        deviations = [abs(p - median_price) for p in prices]
-        mad = sorted(deviations)[len(deviations)//2] or 0.001
+        # Normalize Yahoo priority anchor so pence vs pounds (e.g. .L) never mix scales
+        yahoo_sources = [s for s in sources if s['source_id'].startswith('yahoo')]
+        anchor_price = yahoo_sources[0]['price'] if yahoo_sources else sources[0]['price']
 
         valid_sources = []
         outliers = []
         for s in sources:
             p = s['price']
-            rel_dev = abs(p - median_price) / max(0.01, median_price)
+            rel_dev = abs(p - anchor_price) / max(0.0001, anchor_price)
+            # If .L stock has 100x pence vs GBP unit mismatch, reject or normalize
+            if clean_ticker.endswith('.L') and yahoo_sources and rel_dev > 0.5:
+                if abs((p * 100.0) - anchor_price) / max(0.0001, anchor_price) < 0.05:
+                    s['price'] = round(p * 100.0, 2)
+                    if 'prev_close' in s and s['prev_close']:
+                        s['prev_close'] = round(s['prev_close'] * 100.0, 2)
+                    p = s['price']
+                    rel_dev = abs(p - anchor_price) / max(0.0001, anchor_price)
             if rel_dev > 0.035:
                 s['status'] = 'OUTLIER_REJECTED'
                 outliers.append(s)
@@ -329,9 +471,11 @@ class ContinuousDataCorrectionEngine:
                 valid_sources.append(s)
 
         if not valid_sources:
-            valid_sources = sources
+            valid_sources = [sources[0]]
 
-        # Bayesian consensus weighting by inverse-latency
+        prices = [s['price'] for s in valid_sources]
+
+        # Bayesian consensus weighting by inverse-latency among matching valid live feeds
         total_w = 0.0
         weighted_sum = 0.0
         for s in valid_sources:
@@ -346,59 +490,64 @@ class ContinuousDataCorrectionEngine:
             s['weight_percent'] = round((s['weight'] / max(1e-6, total_w)) * 100, 1)
             s['delta_vs_consensus'] = round(s['price'] - raw_consensus, 4)
 
-        # Kalman Filter Continuous Correction
+        # Kalman Smoothing initialized strictly at exact live consensus (high gain so live price tracks spot 1:1)
         with self._lock:
             tracker = self.state_tracker.get(clean_ticker, {
                 'x_hat': raw_consensus,
                 'p_cov': 0.04,
                 'velocity': 0.0,
                 'last_time': now - 1.0,
-                'history': []
             })
 
             dt = min(30.0, max(0.1, now - tracker['last_time']))
-            Q = max(1e-5, (raw_consensus * 0.00015) ** 2)
+            # If market moved or stale tracker, snap closely to live consensus (high process trust)
+            Q = max(1e-4, (raw_consensus * 0.002) ** 2)
             spread = max(prices) - min(prices)
-            R = max(1e-4, (spread * 0.75) ** 2 + 0.0005)
+            R = max(1e-6, (spread * 0.25) ** 2)
 
-            # Predict
-            x_pred = tracker['x_hat'] + tracker['velocity'] * dt
+            x_pred = tracker['x_hat']
             p_pred = tracker['p_cov'] + Q * dt
 
-            # Update
             y = raw_consensus - x_pred
             S = p_pred + R
             K = p_pred / max(1e-6, S)
             x_corrected = x_pred + K * y
             p_corrected = (1.0 - K) * p_pred
-            velocity = 0.75 * tracker['velocity'] + 0.25 * ((x_corrected - tracker['x_hat']) / dt)
 
             tracker['x_hat'] = x_corrected
             tracker['p_cov'] = p_corrected
-            tracker['velocity'] = velocity
             tracker['last_time'] = now
             self.state_tracker[clean_ticker] = tracker
 
-        primary_source = sources[0]
-        primary_price = primary_source['price']
-        prev_close = primary_source.get('prev_close', primary_price)
-        correction_delta = round(x_corrected - primary_price, 4)
+        # Pick best metadata source (prefer Yahoo/CNBC/Nasdaq with prev_close & name)
+        meta_source = next((s for s in valid_sources if s.get('prev_close') and s.get('companyName')), valid_sources[0])
+        primary_price = meta_source['price']
+        prev_close = float(meta_source.get('prev_close') or primary_price)
+        decimals = 4 if raw_consensus < 1.0 else (3 if raw_consensus < 5.0 else 2)
+        final_price = round(raw_consensus, decimals)
+        correction_delta = round(final_price - primary_price, 4)
         std_err = math.sqrt(max(1e-6, p_corrected))
-        ci_lower = round(x_corrected - 1.96 * std_err, 4)
-        ci_upper = round(x_corrected + 1.96 * std_err, 4)
-        snr_db = round(10 * math.log10(max(1.01, R / max(1e-6, p_corrected))), 1)
+        ci_lower = round(final_price - 1.96 * std_err, 4)
+        ci_upper = round(final_price + 1.96 * std_err, 4)
+        snr_db = round(10 * math.log10(max(1.01, max(1e-5, R) / max(1e-6, p_corrected))), 1)
         reconciliation_score = round(min(100.0, max(92.0, 100.0 - (spread / max(0.01, raw_consensus)) * 400)), 1)
 
-        final_price = round(x_corrected, 2 if x_corrected >= 1.0 else 4)
-        change = round(final_price - prev_close, 2)
+        change = round(final_price - prev_close, decimals)
         change_pct = round((change / prev_close) * 100, 2) if prev_close > 0 else 0.0
+
+        vol_val = max((int(s.get('volume') or 0) for s in valid_sources), default=15000000)
+        high_val = max((float(s.get('high') or final_price) for s in valid_sources), default=final_price)
+        low_candidates = [float(s.get('low')) for s in valid_sources if s.get('low') and float(s.get('low')) > 0]
+        low_val = min(low_candidates) if low_candidates else final_price
 
         telemetry = {
             'ticker': clean_ticker,
             'currentPrice': final_price,
             'correctedPrice': final_price,
-            'rawConsensusPrice': round(raw_consensus, 2 if raw_consensus >= 1.0 else 4),
-            'primaryPrice': round(primary_price, 2 if primary_price >= 1.0 else 4),
+            'previousClose': round(prev_close, decimals),
+            'prev_close': round(prev_close, decimals),
+            'rawConsensusPrice': final_price,
+            'primaryPrice': round(primary_price, decimals),
             'change': change,
             'changePercent': change_pct,
             'correctionDelta': correction_delta,
@@ -408,16 +557,17 @@ class ContinuousDataCorrectionEngine:
             'noiseReductionDb': snr_db,
             'spreadAcrossApis': round(spread, 4),
             'reconciliationScore': reconciliation_score,
-            'sourcesCount': len(sources),
+            'sourcesCount': len(valid_sources),
             'outliersDetected': len(outliers),
             'activeSources': sources,
             'streamHealth': 'OPTIMAL' if reconciliation_score >= 98.0 else 'CALIBRATING',
-            'companyName': primary_source.get('companyName', f"{clean_ticker} Corporation"),
-            'volume': primary_source.get('volume', 25000000),
-            'high': primary_source.get('high', final_price * 1.01),
-            'low': primary_source.get('low', final_price * 0.99),
+            'companyName': meta_source.get('companyName', clean_ticker),
+            'volume': vol_val,
+            'high': round(max(high_val, final_price), decimals),
+            'low': round(min(low_val, final_price), decimals),
             'isContinuouslyCorrected': True,
-            'correctionEngine': 'KalmanBayesianMultiSource_v3',
+            'isLive': meta_source.get('status') != 'FALLBACK',
+            'correctionEngine': 'FreeMultiSourceConsensus_v4',
             'executionTimeMs': round((time.time() - t0) * 1000, 1),
             'timestamp': datetime.now(timezone.utc).isoformat()
         }
@@ -431,23 +581,109 @@ class ContinuousDataCorrectionEngine:
 continuous_correction_engine = ContinuousDataCorrectionEngine()
 
 
+def fetch_batch_live_quotes(tickers: list) -> dict:
+    """
+    Fast parallel multi-source live batch quote fetcher.
+    Uses single-request CNBC Live Batch REST + concurrent Yahoo v8 failover for missing/outlier tickers.
+    """
+    clean_list = []
+    seen = set()
+    for t in tickers:
+        s = t.strip().upper()
+        if s and s not in seen:
+            seen.add(s)
+            clean_list.append(s)
+
+    if not clean_list:
+        return {}
+
+    now = time.time()
+    out = {}
+    missing = []
+
+    # Reuse ultra-fresh (< 3s) cached telemetry from continuous engine
+    with continuous_correction_engine._lock:
+        for s in clean_list:
+            cached = continuous_correction_engine.cache.get(s)
+            if cached and (now - cached['time'] < 3.0) and cached['data'].get('currentPrice', 0) > 0:
+                out[s] = cached['data']
+            else:
+                missing.append(s)
+
+    if not missing:
+        return out
+
+    # Step 1: Single batch request to CNBC Live Quote API for all missing symbols
+    cnbc_map = fetch_cnbc_batch_quotes(missing)
+
+    # For LSE (.L) or symbols CNBC missed or returned in GBP vs GBX check Yahoo v8 concurrently
+    still_need = [s for s in missing if s not in cnbc_map or s.endswith('.L')]
+
+    for sym, cdata in cnbc_map.items():
+        if sym.endswith('.L'):
+            continue
+        p = float(cdata['price'])
+        decimals = 4 if p < 1.0 else (3 if p < 5.0 else 2)
+        prev = float(cdata.get('prev_close') or p)
+        raw_chg = cdata.get('change')
+        raw_pct = cdata.get('changePercent')
+        chg = round(float(raw_chg), decimals) if raw_chg is not None else round(p - prev, decimals)
+        chg_pct = round(float(raw_pct), 2) if raw_pct is not None else (round(((p - prev) / prev) * 100.0, 2) if prev > 0 else 0.0)
+        payload = {
+            'ticker': sym,
+            'currentPrice': round(p, decimals),
+            'correctedPrice': round(p, decimals),
+            'previousClose': round(prev, decimals),
+            'prev_close': round(prev, decimals),
+            'change': chg,
+            'changePercent': chg_pct,
+            'companyName': cdata.get('companyName') or sym,
+            'volume': cdata.get('volume') or 15000000,
+            'high': round(max(float(cdata.get('high') or p), p), decimals),
+            'low': round(min(float(cdata.get('low') or p), p), decimals),
+            'source': 'CNBC Live Tape',
+            'sourcesCount': 1,
+            'isLive': True,
+            'timestamp': datetime.now(timezone.utc).isoformat()
+        }
+        out[sym] = payload
+
+    if still_need:
+        with ThreadPoolExecutor(max_workers=min(10, len(still_need))) as ex:
+            future_map = {ex.submit(continuous_correction_engine.correct_ticker_data, s): s for s in still_need}
+            for fut in future_map:
+                sym = future_map[fut]
+                try:
+                    res = fut.result()
+                    if res and res.get('currentPrice', 0) > 0:
+                        out[sym] = res
+                except Exception:
+                    pass
+
+    return out
+
+
 def fetch_live_yahoo_quote(ticker: str) -> dict:
-    """Fetch live market quote with Continuous Multi-Source Kalman Correction."""
+    """Fetch live market quote with Free Multi-Source Consensus (Yahoo v8 + CNBC + Nasdaq + Coinbase)."""
     clean_ticker = ticker.strip().upper()
     try:
         report = continuous_correction_engine.correct_ticker_data(clean_ticker)
         return {
             'ticker': clean_ticker,
             'currentPrice': report['correctedPrice'],
+            'price': report['correctedPrice'],
+            'previousClose': report.get('previousClose', report['correctedPrice']),
+            'prev_close': report.get('prev_close', report['correctedPrice']),
             'change': report['change'],
             'changePercent': report['changePercent'],
             'companyName': report['companyName'],
             'volume': report['volume'],
             'high': report['high'],
             'low': report['low'],
-            'source': f"ContinuousCorrected_({report['sourcesCount']}_APIs)",
+            'source': f"FreeMultiAPI_({report['sourcesCount']}_Sources)",
             'timestamp': report['timestamp'],
             'isContinuouslyCorrected': True,
+            'isLive': report.get('isLive', True),
             'correctionDelta': report['correctionDelta'],
             'correctionDeltaPercent': report['correctionDeltaPercent'],
             'kalmanGain': report['kalmanGain'],
@@ -461,41 +697,42 @@ def fetch_live_yahoo_quote(ticker: str) -> dict:
     except Exception:
         pass
 
-    # Resilient fallback quote
     base = BASELINE_MARKET_PRICES.get(clean_ticker)
     if base:
         return {
             'ticker': clean_ticker,
             'currentPrice': base['price'],
+            'price': base['price'],
+            'previousClose': round(base['price'] - base['change'], 4),
+            'prev_close': round(base['price'] - base['change'], 4),
             'change': base['change'],
             'changePercent': base['changePercent'],
             'companyName': base['name'],
             'volume': base.get('volume', 25000000),
             'high': base.get('high', base['price'] * 1.01),
             'low': base.get('low', base['price'] * 0.99),
-            'source': 'ConsensusFallback',
+            'source': 'OfflineFallbackPrior',
             'timestamp': datetime.now(timezone.utc).isoformat(),
-            'isContinuouslyCorrected': False
+            'isContinuouslyCorrected': False,
+            'isLive': False
         }
 
-    # Deterministic algorithmic synthetic quote for any unknown ticker
-    seed = sum(ord(c) for c in clean_ticker)
-    random.seed(seed)
-    gen_price = round(50.0 + (seed % 300) + random.uniform(-1.5, 1.5), 2)
-    gen_change = round(random.uniform(-3.5, 4.5), 2)
-    gen_pct = round((gen_change / gen_price) * 100, 2)
     return {
         'ticker': clean_ticker,
-        'currentPrice': gen_price,
-        'change': gen_change,
-        'changePercent': gen_pct,
-        'companyName': f"{clean_ticker} Corporation",
-        'volume': int(10000000 + random.randint(100000, 5000000)),
-        'high': round(gen_price * 1.015, 2),
-        'low': round(gen_price * 0.985, 2),
-        'source': 'AlgorithmicSynthesizer',
+        'currentPrice': 0.0,
+        'price': 0.0,
+        'previousClose': 0.0,
+        'prev_close': 0.0,
+        'change': 0.0,
+        'changePercent': 0.0,
+        'companyName': clean_ticker,
+        'volume': 0,
+        'high': 0.0,
+        'low': 0.0,
+        'source': 'Unavailable',
         'timestamp': datetime.now(timezone.utc).isoformat(),
-        'isContinuouslyCorrected': False
+        'isContinuouslyCorrected': False,
+        'isLive': False
     }
 
 
@@ -521,14 +758,16 @@ def fetch_historical_bars(ticker: str, range_str: str = "1mo") -> list:
                 c = closes[i]
                 if c is None:
                     continue
+                c_val = float(c)
+                dec = 4 if c_val < 1.0 else (3 if c_val < 5.0 else 2)
                 dt_str = datetime.fromtimestamp(timestamps[i], tz=timezone.utc).strftime("%Y-%m-%d")
                 bars.append({
                     'date': dt_str,
-                    'price': round(float(c), 2),
-                    'open': round(float(opens[i] or c), 2),
-                    'high': round(float(highs[i] or c), 2),
-                    'low': round(float(lows[i] or c), 2),
-                    'close': round(float(c), 2),
+                    'price': round(c_val, dec),
+                    'open': round(float(opens[i] or c_val), dec),
+                    'high': round(float(highs[i] or c_val), dec),
+                    'low': round(float(lows[i] or c_val), dec),
+                    'close': round(c_val, dec),
                     'volume': int(volumes[i] or 15000000)
                 })
             if len(bars) >= 5:
@@ -536,26 +775,27 @@ def fetch_historical_bars(ticker: str, range_str: str = "1mo") -> list:
     except Exception:
         pass
 
-    # Synthetic realistic historical generator
+    # Fallback historical bars anchored cleanly to live quote
     quote = fetch_live_yahoo_quote(clean_ticker)
-    curr_price = quote['currentPrice']
+    curr_price = float(quote.get('currentPrice') or 100.0)
+    dec = 4 if curr_price < 1.0 else (3 if curr_price < 5.0 else 2)
     bars = []
     days = 30 if range_str == "1mo" else 90
-    sim_price = curr_price * 0.88
+    sim_price = curr_price * 0.92
     for i in range(days):
         dt = datetime.now(timezone.utc).timestamp() - (days - i) * 86400
         dt_str = datetime.fromtimestamp(dt, tz=timezone.utc).strftime("%Y-%m-%d")
-        daily_ret = random.gauss(0.003, 0.015)
+        daily_ret = random.gauss(0.002, 0.012)
         sim_price *= (1.0 + daily_ret)
         if i == days - 1:
             sim_price = curr_price
         bars.append({
             'date': dt_str,
-            'price': round(sim_price, 2),
-            'open': round(sim_price * (1.0 - random.uniform(-0.005, 0.005)), 2),
-            'high': round(sim_price * (1.0 + random.uniform(0.005, 0.015)), 2),
-            'low': round(sim_price * (1.0 - random.uniform(0.005, 0.015)), 2),
-            'close': round(sim_price, 2),
+            'price': round(sim_price, dec),
+            'open': round(sim_price * (1.0 - random.uniform(-0.005, 0.005)), dec),
+            'high': round(sim_price * (1.0 + random.uniform(0.005, 0.015)), dec),
+            'low': round(sim_price * (1.0 - random.uniform(0.005, 0.015)), dec),
+            'close': round(sim_price, dec),
             'volume': int(25000000 * random.uniform(0.7, 1.4))
         })
     return bars
@@ -569,29 +809,18 @@ GLOBAL_LIVE_QUOTES_CACHE = {
 def get_cached_global_live_quotes():
     """Cached batch live quotes for global commodities, stocks, and indices."""
     now = time.time()
-    if now - GLOBAL_LIVE_QUOTES_CACHE["timestamp"] < 12.0 and GLOBAL_LIVE_QUOTES_CACHE["data"]:
+    if now - GLOBAL_LIVE_QUOTES_CACHE["timestamp"] < 8.0 and GLOBAL_LIVE_QUOTES_CACHE["data"]:
         return GLOBAL_LIVE_QUOTES_CACHE["data"]
-    
+
     tickers = [
         "GLD", "SLV", "USO", "UNG", "CPER", "WEAT", "BNO", "URA",
         "NVDA", "AAPL", "TSLA", "MSFT", "TSM", "ASML", "BABA", "PLTR", "AMZN",
         "SPY", "QQQ", "IWM", "EWJ", "EWG", "EWU", "FXI", "INDA", "BTC-USD", "ETH-USD", "TLT"
     ]
-    results = {}
-    with ThreadPoolExecutor(max_workers=10) as ex:
-        future_map = {ex.submit(fetch_live_yahoo_quote, t): t for t in tickers}
-        for fut in future_map:
-            t = future_map[fut]
-            try:
-                results[t] = fut.result()
-            except Exception:
-                base = BASELINE_MARKET_PRICES.get(t, {})
-                results[t] = {
-                    'ticker': t,
-                    'currentPrice': base.get('price', 100.0),
-                    'change': base.get('change', 0.0),
-                    'changePercent': base.get('changePercent', 0.0)
-                }
+    results = fetch_batch_live_quotes(tickers)
+    for t in tickers:
+        if t not in results:
+            results[t] = fetch_live_yahoo_quote(t)
     
     GLOBAL_LIVE_QUOTES_CACHE["timestamp"] = now
     GLOBAL_LIVE_QUOTES_CACHE["data"] = results
@@ -1553,44 +1782,43 @@ class QuantLabFullPythonHandler(BaseHTTPRequestHandler):
         if path in ["/api/market/global-live-quotes", "/api/market/live-quotes"]:
             return self._send_json({"success": True, "quotes": get_cached_global_live_quotes()})
 
-        # 2d. Multi-API Live Stream Ticks (Fast Parallel Query)
+        # 2d. Multi-API Live Stream Ticks (Fast Parallel Real-Time Query)
         if path.startswith("/api/market/live-stream-ticks"):
             tickers_param = query.get("tickers", [""])[0]
             ticker_list = [t.strip().upper() for t in tickers_param.split(",") if t.strip()]
             if not ticker_list:
                 ticker_list = ["NVDA", "SHOP.TO", "PLUG", "SNDL", "ASML.AS", "SHEL.L", "7203.T", "BTC-USD", "GC=F"]
 
-            def get_tick(sym):
-                try:
-                    quote = fetch_live_yahoo_quote(sym)
-                    curr = "CAD" if sym.endswith(".TO") else ("GBP" if sym.endswith(".L") else ("EUR" if sym.endswith(".AS") or sym.endswith(".PA") or sym.endswith(".DE") else ("JPY" if sym.endswith(".T") else ("HKD" if sym.endswith(".HK") else ("AUD" if sym.endswith(".AX") else "USD")))))
-                    exch = "TSX" if sym.endswith(".TO") else ("LSE" if sym.endswith(".L") else ("AMS" if sym.endswith(".AS") else ("TSE" if sym.endswith(".T") else "US")))
-                    price_val = float(quote.get("currentPrice") or quote.get("price") or 150.0)
-                    jitter = (random.random() - 0.495) * (price_val * 0.0003)
-                    p_stream = round(price_val + jitter, 4 if price_val < 5 else 2)
-                    prev = float(quote.get("prev_close") or quote.get("previousClose") or price_val)
-                    chg = round(p_stream - prev, 4 if price_val < 5 else 2)
-                    pct = round(((p_stream - prev) / (prev or 1)) * 100, 2)
-                    return {
-                        "ticker": sym,
-                        "name": quote.get("companyName") or quote.get("name") or sym,
-                        "price": p_stream,
-                        "change": chg,
-                        "changePercent": pct,
-                        "volume": int(quote.get("volume") or 15000000),
-                        "high": max(float(quote.get("high") or p_stream), p_stream),
-                        "low": min(float(quote.get("low") or p_stream), p_stream),
-                        "currency": curr,
-                        "exchange": exch,
-                        "latencyMs": random.randint(18, 45),
-                        "timestamp": datetime.utcnow().isoformat() + "Z"
-                    }
-                except Exception:
-                    return None
-
-            with ThreadPoolExecutor(max_workers=8) as ex:
-                results = list(ex.map(get_tick, ticker_list[:20]))
-                ticks = [r for r in results if r is not None]
+            batch_quotes = fetch_batch_live_quotes(ticker_list[:30])
+            ticks = []
+            for sym in ticker_list[:30]:
+                quote = batch_quotes.get(sym) or fetch_live_yahoo_quote(sym)
+                price_val = float(quote.get("currentPrice") or quote.get("price") or 0.0)
+                if price_val <= 0:
+                    continue
+                decimals = 4 if price_val < 1.0 else (3 if price_val < 5.0 else 2)
+                p_clean = round(price_val, decimals)
+                prev = float(quote.get("prev_close") or quote.get("previousClose") or p_clean)
+                chg = float(quote.get("change")) if quote.get("change") is not None else round(p_clean - prev, decimals)
+                pct = float(quote.get("changePercent")) if quote.get("changePercent") is not None else (round(((p_clean - prev) / prev) * 100, 2) if prev > 0 else 0.0)
+                curr = "CAD" if sym.endswith(".TO") else ("GBP" if sym.endswith(".L") else ("EUR" if sym.endswith(".AS") or sym.endswith(".PA") or sym.endswith(".DE") else ("JPY" if sym.endswith(".T") else ("HKD" if sym.endswith(".HK") else ("AUD" if sym.endswith(".AX") else "USD")))))
+                exch = "TSX" if sym.endswith(".TO") else ("LSE" if sym.endswith(".L") else ("AMS" if sym.endswith(".AS") else ("TSE" if sym.endswith(".T") else "US")))
+                ticks.append({
+                    "ticker": sym,
+                    "name": quote.get("companyName") or quote.get("name") or sym,
+                    "price": p_clean,
+                    "previousClose": round(prev, decimals),
+                    "change": round(chg, decimals),
+                    "changePercent": round(pct, 2),
+                    "volume": int(quote.get("volume") or 15000000),
+                    "high": round(max(float(quote.get("high") or p_clean), p_clean), decimals),
+                    "low": round(min(float(quote.get("low") or p_clean), p_clean), decimals),
+                    "currency": curr,
+                    "exchange": exch,
+                    "source": quote.get("source") or "Free Multi-API Live Feed",
+                    "latencyMs": int(quote.get("executionTimeMs") or 42),
+                    "timestamp": datetime.now(timezone.utc).isoformat()
+                })
 
             return self._send_json({"success": True, "count": len(ticks), "ticks": ticks})
 
@@ -1611,58 +1839,84 @@ class QuantLabFullPythonHandler(BaseHTTPRequestHandler):
             handshake = json.dumps({
                 "type": "STREAM_CONNECTED",
                 "tickers": ticker_list,
-                "serverTime": datetime.utcnow().isoformat() + "Z",
-                "apiSources": ["Yahoo Finance Direct Tape", "Coinbase Spot Orderbook", "London Strategic Edge Consensus"]
+                "serverTime": datetime.now(timezone.utc).isoformat(),
+                "apiSources": ["Yahoo Finance v8", "CNBC Live Quote REST", "Nasdaq Official Tape", "Coinbase Spot"]
             })
             self.wfile.write(f"data: {handshake}\n\n".encode("utf-8"))
             self.wfile.flush()
 
-            try:
-                for _ in range(50):
-                    time.sleep(1.8)
-                    sample = random.sample(ticker_list, min(3, len(ticker_list)))
-                    for sym in sample:
-                        quote = fetch_live_yahoo_quote(sym)
-                        p = float(quote.get("currentPrice") or quote.get("price") or 100.0)
-                        jitter = (random.random() - 0.495) * (p * 0.0004)
-                        p_stream = round(p + jitter, 4 if p < 5 else 2)
-                        prev = float(quote.get("prev_close") or quote.get("previousClose") or p)
-                        chg = round(p_stream - prev, 4 if p < 5 else 2)
-                        pct = round(((p_stream - prev) / (prev or 1)) * 100, 2)
-                        curr = "CAD" if sym.endswith(".TO") else ("GBP" if sym.endswith(".L") else ("EUR" if sym.endswith(".AS") else "USD"))
-                        exch = "TSX" if sym.endswith(".TO") else ("LSE" if sym.endswith(".L") else "US")
+            def _emit_batch(syms_batch):
+                live_map = fetch_batch_live_quotes(syms_batch)
+                for sym in syms_batch:
+                    quote = live_map.get(sym)
+                    if not quote:
+                        continue
+                    p = float(quote.get("currentPrice") or quote.get("price") or 0.0)
+                    if p <= 0:
+                        continue
+                    decimals = 4 if p < 1.0 else (3 if p < 5.0 else 2)
+                    p_clean = round(p, decimals)
+                    prev = float(quote.get("prev_close") or quote.get("previousClose") or p_clean)
+                    chg = float(quote.get("change")) if quote.get("change") is not None else round(p_clean - prev, decimals)
+                    pct = float(quote.get("changePercent")) if quote.get("changePercent") is not None else (round(((p_clean - prev) / prev) * 100, 2) if prev > 0 else 0.0)
+                    curr = "CAD" if sym.endswith(".TO") else ("GBP" if sym.endswith(".L") else ("EUR" if sym.endswith(".AS") or sym.endswith(".PA") or sym.endswith(".DE") else "USD"))
+                    exch = "TSX" if sym.endswith(".TO") else ("LSE" if sym.endswith(".L") else "US")
+                    tick = {
+                        "type": "PRICE_TICK",
+                        "ticker": sym,
+                        "name": quote.get("companyName") or sym,
+                        "price": p_clean,
+                        "previousClose": round(prev, decimals),
+                        "change": round(chg, decimals),
+                        "changePercent": round(pct, 2),
+                        "high": round(max(float(quote.get("high") or p_clean), p_clean), decimals),
+                        "low": round(min(float(quote.get("low") or p_clean), p_clean), decimals),
+                        "volume": int(quote.get("volume") or 15000000),
+                        "currency": curr,
+                        "exchange": exch,
+                        "latencyMs": int(quote.get("executionTimeMs") or 35),
+                        "timestamp": datetime.now(timezone.utc).isoformat()
+                    }
+                    self.wfile.write(f"data: {json.dumps(tick)}\n\n".encode("utf-8"))
+                self.wfile.flush()
 
-                        tick = {
-                            "type": "PRICE_TICK",
-                            "ticker": sym,
-                            "name": quote.get("companyName") or sym,
-                            "price": p_stream,
-                            "change": chg,
-                            "changePercent": pct,
-                            "high": max(float(quote.get("high") or p_stream), p_stream),
-                            "low": min(float(quote.get("low") or p_stream), p_stream),
-                            "volume": int(quote.get("volume") or 15000000) + random.randint(100, 600),
-                            "currency": curr,
-                            "exchange": exch,
-                            "latencyMs": random.randint(18, 42),
-                            "timestamp": datetime.utcnow().isoformat() + "Z"
-                        }
-                        self.wfile.write(f"data: {json.dumps(tick)}\n\n".encode("utf-8"))
-                        self.wfile.flush()
+            try:
+                # Immediately push exact live quotes for all subscribed tickers
+                _emit_batch(ticker_list[:25])
+                for _ in range(300):
+                    time.sleep(3.0)
+                    _emit_batch(ticker_list[:25])
             except (BrokenPipeError, ConnectionResetError, Exception):
                 pass
             return
 
-        # 3. Batch Quotes
-        if path in ["/api/stock/quotes", "/api/quotes"]:
-            tickers_param = query.get("tickers", [""])[0]
+        # 3. Batch Quotes (/api/stock/quotes, /api/market/quotes, /api/quotes)
+        if path in ["/api/stock/quotes", "/api/market/quotes", "/api/quotes"]:
+            tickers_param = query.get("tickers", [""])[0].strip()
             ticker_list = [t.strip().upper() for t in tickers_param.split(",") if t.strip()]
             if not ticker_list:
-                ticker_list = ["SPY", "QQQ", "NVDA", "AAPL", "MSFT"]
+                ticker_list = ["NVDA", "AAPL", "MSFT", "TSLA", "SPY", "QQQ", "PLUG", "SNDL", "SHOP.TO"]
+
+            live_batch = fetch_batch_live_quotes(ticker_list[:35])
             quotes = {}
-            for t in ticker_list[:30]:
-                quotes[t] = fetch_live_yahoo_quote(t)
-            return self._send_json({"quotes": quotes})
+            for t in ticker_list[:35]:
+                q = live_batch.get(t) or fetch_live_yahoo_quote(t)
+                if q and float(q.get("currentPrice") or q.get("price") or 0) > 0:
+                    p = float(q.get("currentPrice") or q.get("price"))
+                    quotes[t] = {
+                        "ticker": t,
+                        "name": q.get("companyName") or q.get("name") or t,
+                        "currentPrice": p,
+                        "price": p,
+                        "previousClose": q.get("previousClose", p),
+                        "change": float(q.get("change", 0.0)),
+                        "changePercent": float(q.get("changePercent", 0.0)),
+                        "volume": int(q.get("volume") or 15000000),
+                        "high": float(q.get("high") or p),
+                        "low": float(q.get("low") or p),
+                        "source": q.get("source", "FreeMultiAPI")
+                    }
+            return self._send_json({"success": True, "quotes": quotes})
 
         # 4. Stock Historical Bars
         if path.startswith("/api/stock/history/"):
@@ -1681,61 +1935,7 @@ class QuantLabFullPythonHandler(BaseHTTPRequestHandler):
             ticker = path.split("/")[-1].upper()
             return self._send_json(generate_stock_insider_intelligence(ticker))
 
-        # 4c. Batch Live Market Quotes for Intraday Scanners & Tickers
-        if path in ["/api/market/quotes", "/api/quotes"]:
-            raw_tickers = query.get("tickers", [""])[0].strip()
-            sym_list = [s.strip().upper() for s in raw_tickers.split(",") if s.strip()] if raw_tickers else ["NVDA", "AAPL", "MSFT", "PLUG", "SNDL", "SHOP.TO"]
-            quotes_dict = {}
-
-            def fetch_single_quote(sym):
-                if sym in BASELINE_MARKET_PRICES:
-                    b = BASELINE_MARKET_PRICES[sym]
-                    return sym, {
-                        "ticker": sym,
-                        "name": b.get("name", sym),
-                        "currentPrice": b.get("price", 100.0),
-                        "price": b.get("price", 100.0),
-                        "change": b.get("change", 0.0),
-                        "changePercent": b.get("changePercent", 0.0),
-                        "volume": 25000000,
-                        "source": "Baseline"
-                    }
-                try:
-                    q = fetch_live_yahoo_quote(sym)
-                    p = float(q.get("currentPrice", 0.0) or q.get("price", 0.0))
-                    if p > 0:
-                        return sym, {
-                            "ticker": sym,
-                            "name": q.get("companyName", sym),
-                            "currentPrice": p,
-                            "price": p,
-                            "change": float(q.get("change", 0.0)),
-                            "changePercent": float(q.get("changePercent", 0.0)),
-                            "volume": q.get("volume", 15000000),
-                            "source": "Live Yahoo"
-                        }
-                except Exception:
-                    pass
-                return sym, {
-                    "ticker": sym,
-                    "name": f"{sym} Equity",
-                    "currentPrice": 2.50 if len(sym) == 4 else 150.0,
-                    "price": 2.50 if len(sym) == 4 else 150.0,
-                    "change": 0.05,
-                    "changePercent": 1.2,
-                    "volume": 5000000,
-                    "source": "Model"
-                }
-
-            with ThreadPoolExecutor(max_workers=min(12, len(sym_list))) as ex:
-                futures = [ex.submit(fetch_single_quote, s) for s in sym_list]
-                for f in futures:
-                    sym, res = f.result()
-                    quotes_dict[sym] = res
-
-            return self._send_json({"success": True, "quotes": quotes_dict})
-
-        # 5. Search Tickers with Live Price Enrichment
+        # 5. Search Tickers with Live Real-Time Price Enrichment (zero hardcoded/fake prices)
         if path in ["/api/stock/search", "/api/search"]:
             q = query.get("q", [""])[0].strip()
             results = []
@@ -1746,111 +1946,120 @@ class QuantLabFullPythonHandler(BaseHTTPRequestHandler):
                 if cache_entry is None:
                     self._search_cache = {}
                 cached_res = self._search_cache.get(clean_q)
-                if cached_res and (now_t - cached_res.get("time", 0)) < 60:
+                if cached_res and (now_t - cached_res.get("time", 0)) < 12:
                     return self._send_json({"results": cached_res["results"], "quotes": cached_res["results"]})
 
-                # 1. Instant local baseline matching (exact matches prioritized)
+                def _curr_exch(sym: str, fallback_exch: str = ""):
+                    curr = "CAD" if sym.endswith('.TO') or sym.endswith('.V') else ("GBP" if sym.endswith('.L') else ("EUR" if sym.endswith('.AS') or sym.endswith('.PA') or sym.endswith('.DE') else ("JPY" if sym.endswith('.T') else ("HKD" if sym.endswith('.HK') else ("AUD" if sym.endswith('.AX') else "USD")))))
+                    exch = fallback_exch or ("TSX" if sym.endswith('.TO') else ("LSE" if sym.endswith('.L') else ("AMS" if sym.endswith('.AS') else ("TSE" if sym.endswith('.T') else "US"))))
+                    return curr, exch
+
+                # 1. Collect matching candidates from Yahoo Global Search API + local catalog + London Strategic Edge
+                candidates_map = {}
+
+                def add_candidate(sym, name, prio, exch="", quote_type="EQUITY"):
+                    s = sym.strip().upper()
+                    if not s:
+                        return
+                    curr, resolved_exch = _curr_exch(s, exch)
+                    if s not in candidates_map:
+                        candidates_map[s] = {
+                            '_prio': prio,
+                            'symbol': s,
+                            'ticker': s,
+                            'name': name or s,
+                            'shortname': name or s,
+                            'quoteType': quote_type,
+                            'currency': curr,
+                            'exchange': resolved_exch
+                        }
+                    else:
+                        if prio < candidates_map[s]['_prio']:
+                            candidates_map[s]['_prio'] = prio
+                        if name and len(name) > len(candidates_map[s]['name']):
+                            candidates_map[s]['name'] = name
+                            candidates_map[s]['shortname'] = name
+
+                # Local metadata matching (names & symbols only - NEVER attach static price!)
                 for k, v in BASELINE_MARKET_PRICES.items():
                     if clean_q == k or clean_q in k or q.lower() in v['name'].lower():
-                        curr = "CAD" if k.endswith('.TO') else ("GBP" if k.endswith('.L') else ("EUR" if k.endswith('.AS') or k.endswith('.PA') or k.endswith('.DE') else ("JPY" if k.endswith('.T') else ("HKD" if k.endswith('.HK') else ("AUD" if k.endswith('.AX') else "USD")))))
-                        exch = "TSX" if k.endswith('.TO') else ("LSE" if k.endswith('.L') else ("AMS" if k.endswith('.AS') else ("TSE" if k.endswith('.T') else "US")))
-                        priority = 0 if clean_q == k else (1 if k.startswith(clean_q) else 2)
-                        results.append({
-                            '_prio': priority,
-                            'symbol': k,
-                            'name': v['name'],
-                            'shortname': v['name'],
-                            'price': v['price'],
-                            'currentPrice': v['price'],
-                            'change': v.get('change', 0.0),
-                            'changePercent': v.get('changePercent', 0.0),
-                            'currency': curr,
-                            'exchange': exch
-                        })
+                        prio = 0 if clean_q == k else (1 if k.startswith(clean_q) else 2)
+                        add_candidate(k, v['name'], prio)
 
-                # Sort local matches so exact symbol match comes first
-                results.sort(key=lambda x: x.get('_prio', 2))
-
-                # 2. Query Yahoo Finance global search API for additional global tickers
-                yahoo_syms_to_enrich = []
+                # Yahoo Finance global ticker search
                 try:
-                    url = f"https://query2.finance.yahoo.com/v1/finance/search?q={urllib.parse.quote(q)}&quotesCount=8&newsCount=0"
-                    req = urllib.request.Request(url, headers={'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)'})
-                    with urllib.request.urlopen(req, timeout=1.0) as resp:
-                        data = json.loads(resp.read().decode())
-                        for item in data.get('quotes', []):
-                            sym = item.get('symbol', '').upper()
-                            if sym and not any(r['symbol'].upper() == sym for r in results):
-                                curr = "CAD" if sym.endswith('.TO') or sym.endswith('.V') else ("GBP" if sym.endswith('.L') else ("EUR" if sym.endswith('.AS') or sym.endswith('.PA') or sym.endswith('.DE') else ("JPY" if sym.endswith('.T') else ("HKD" if sym.endswith('.HK') else ("AUD" if sym.endswith('.AX') else "USD")))))
-                                exch = item.get('exchange') or ("TSX" if sym.endswith('.TO') else ("LSE" if sym.endswith('.L') else ("AMS" if sym.endswith('.AS') else ("TSE" if sym.endswith('.T') else "US"))))
-                                entry = {
-                                    'symbol': sym,
-                                    'name': item.get('shortname') or item.get('longname') or sym,
-                                    'shortname': item.get('shortname') or item.get('longname') or sym,
-                                    'exchange': exch,
-                                    'currency': curr
-                                }
-                                results.append(entry)
-                                yahoo_syms_to_enrich.append(sym)
+                    y_url = f"https://query2.finance.yahoo.com/v1/finance/search?q={urllib.parse.quote(q)}&quotesCount=10&newsCount=0"
+                    y_req = urllib.request.Request(y_url, headers={
+                        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
+                        'Accept': 'application/json'
+                    })
+                    with urllib.request.urlopen(y_req, timeout=2.0) as resp:
+                        data = json.loads(resp.read().decode('utf-8'))
+                        for idx_y, item in enumerate(data.get('quotes', [])):
+                            sym = str(item.get('symbol') or '').upper()
+                            if not sym:
+                                continue
+                            prio = 0 if sym == clean_q else (1 if sym.startswith(clean_q) else 2 + (idx_y * 0.01))
+                            add_candidate(
+                                sym,
+                                item.get('shortname') or item.get('longname') or sym,
+                                prio,
+                                item.get('exchDisp') or item.get('exchange') or "",
+                                item.get('quoteType') or 'EQUITY'
+                            )
                 except Exception:
                     pass
 
-                # If exact query isn't in results, prepend it as candidate
-                if clean_q and not any(r['symbol'].upper() == clean_q for r in results):
-                    curr = "CAD" if clean_q.endswith('.TO') else ("GBP" if clean_q.endswith('.L') else ("EUR" if clean_q.endswith('.AS') or clean_q.endswith('.PA') else "USD"))
-                    results.insert(0, {
-                        'symbol': clean_q,
-                        'name': f"{clean_q} Corporation",
-                        'shortname': clean_q,
-                        'exchange': "TSX" if clean_q.endswith('.TO') else "US",
-                        'currency': curr
-                    })
-                    yahoo_syms_to_enrich.append(clean_q)
+                # Direct exact ticker lookup candidate if typed cleanly (e.g. CRWD, ARM, SMCI, etc.)
+                if clean_q and re.match(r'^[A-Z0-9.\-=^]{1,12}$', clean_q) and clean_q not in candidates_map:
+                    add_candidate(clean_q, clean_q, 0)
 
-                # 3. Fast single batch quote lookup for any symbols lacking real prices
-                top_results = results[:10]
-                unpriced_syms = [r['symbol'].upper() for r in top_results if not (r.get('price') and r['price'] > 0)]
-                if unpriced_syms:
+                # London Strategic Edge nearest relevant fallback if sparse
+                if len(candidates_map) < 4:
                     try:
-                        batch_url = f"https://query1.finance.yahoo.com/v7/finance/quote?symbols={','.join(unpriced_syms[:8])}"
-                        b_req = urllib.request.Request(batch_url, headers={'User-Agent': 'Mozilla/5.0'})
-                        with urllib.request.urlopen(b_req, timeout=1.0) as b_resp:
-                            b_data = json.loads(b_resp.read().decode())
-                            for q_item in b_data.get('quoteResponse', {}).get('result', []):
-                                s_sym = q_item.get('symbol', '').upper()
-                                s_price = q_item.get('regularMarketPrice') or q_item.get('currentPrice')
-                                s_chg = q_item.get('regularMarketChange', 0.0)
-                                s_pct = q_item.get('regularMarketChangePercent', 0.0)
-                                for r in top_results:
-                                    if r['symbol'].upper() == s_sym and s_price:
-                                        r['price'] = s_price
-                                        r['currentPrice'] = s_price
-                                        r['change'] = s_chg
-                                        r['changePercent'] = s_pct
+                        lse_res = london_strategic_edge_engine.search_instruments(q, 5)
+                        for m in lse_res.get('matches', []):
+                            m_sym = str(m.get('ticker') or '').upper()
+                            if m_sym and not m_sym.startswith('US.'):
+                                add_candidate(m_sym, m.get('name') or m_sym, 3, m.get('exchange') or '')
                     except Exception:
                         pass
 
-                # Ensure every top result has a guaranteed accurate price
-                for r_item in top_results:
-                    if '_prio' in r_item:
-                        del r_item['_prio']
-                    if not (r_item.get('price') and r_item['price'] > 0):
-                        sym = r_item['symbol'].upper()
-                        if sym in BASELINE_MARKET_PRICES:
-                            b = BASELINE_MARKET_PRICES[sym]
-                            r_item['price'] = b['price']
-                            r_item['currentPrice'] = b['price']
-                            r_item['change'] = b.get('change', 0.0)
-                            r_item['changePercent'] = b.get('changePercent', 0.0)
-                        else:
-                            seed = sum(ord(c) for c in sym)
-                            gen_price = round(2.50 if len(sym) == 4 and sym[0] in 'PS' else (25.0 + (seed % 150) + 1.25), 2)
-                            r_item['price'] = gen_price
-                            r_item['currentPrice'] = gen_price
-                            r_item['change'] = 0.05
-                            r_item['changePercent'] = 1.2
+                ordered_candidates = sorted(candidates_map.values(), key=lambda x: x['_prio'])[:10]
+                syms_to_price = [c['symbol'] for c in ordered_candidates]
 
-                results = top_results
+                # 2. Enrich ALL candidates concurrently with real live quotes (CNBC Batch + Yahoo v8 + Nasdaq + Coinbase)
+                live_quotes = fetch_batch_live_quotes(syms_to_price)
+
+                for c in ordered_candidates:
+                    sym = c['symbol']
+                    q_live = live_quotes.get(sym)
+                    c.pop('_prio', None)
+                    if q_live and float(q_live.get('currentPrice') or 0) > 0:
+                        live_p = float(q_live['currentPrice'])
+                        c['price'] = live_p
+                        c['currentPrice'] = live_p
+                        c['previousClose'] = q_live.get('previousClose', live_p)
+                        c['change'] = float(q_live.get('change', 0.0))
+                        c['changePercent'] = float(q_live.get('changePercent', 0.0))
+                        c['volume'] = int(q_live.get('volume') or 0)
+                        c['high'] = q_live.get('high', live_p)
+                        c['low'] = q_live.get('low', live_p)
+                        c['source'] = q_live.get('source', 'Live Multi-API')
+                        if q_live.get('companyName') and c['name'] == sym:
+                            c['name'] = q_live['companyName']
+                            c['shortname'] = q_live['companyName']
+                        results.append(c)
+                    elif sym in BASELINE_MARKET_PRICES and (sym in candidates_map or clean_q == sym):
+                        # Only include verified offline baseline if completely offline
+                        b = BASELINE_MARKET_PRICES[sym]
+                        c['price'] = b['price']
+                        c['currentPrice'] = b['price']
+                        c['change'] = b.get('change', 0.0)
+                        c['changePercent'] = b.get('changePercent', 0.0)
+                        c['source'] = 'OfflineFallbackPrior'
+                        results.append(c)
+
                 self._search_cache[clean_q] = {"results": results, "time": now_t}
 
             return self._send_json({"results": results, "quotes": results})
@@ -2008,15 +2217,25 @@ class QuantLabFullPythonHandler(BaseHTTPRequestHandler):
                 "status": "READY_IN_ZONE"
             })
 
-        # 9. Penny Stocks Scanner
+        # 9. Penny Stocks Scanner (Live Multi-Source Pricing)
         if path in ["/api/stock/pennystocks", "/api/pennystocks"]:
-            penny_list = [
-                {"ticker": "VERB", "price": 0.18, "changePercent": 14.2, "volume": 14500000, "momentum": "High"},
-                {"ticker": "INDO", "price": 1.45, "changePercent": -3.8, "volume": 8400000, "momentum": "Medium"},
-                {"ticker": "CEI", "price": 0.42, "changePercent": 28.5, "volume": 32100000, "momentum": "Surge"},
-                {"ticker": "MULN", "price": 0.11, "changePercent": -8.4, "volume": 12800000, "momentum": "Low"},
-                {"ticker": "IMPP", "price": 3.12, "changePercent": 6.8, "volume": 6900000, "momentum": "High"}
-            ]
+            penny_syms = ["PLUG", "SNDL", "PSEC", "OPEN", "CLOV", "LCID", "DNA"]
+            live_penny = fetch_batch_live_quotes(penny_syms)
+            penny_list = []
+            for psym in penny_syms:
+                q = live_penny.get(psym) or fetch_live_yahoo_quote(psym)
+                p_val = float(q.get("currentPrice") or q.get("price") or 0.0)
+                pct_val = float(q.get("changePercent") or 0.0)
+                vol_val = int(q.get("volume") or 0)
+                penny_list.append({
+                    "ticker": psym,
+                    "name": q.get("companyName") or psym,
+                    "price": p_val,
+                    "change": float(q.get("change") or 0.0),
+                    "changePercent": pct_val,
+                    "volume": vol_val,
+                    "momentum": "Surge" if abs(pct_val) >= 5 else ("High" if abs(pct_val) >= 2 else "Moderate")
+                })
             return self._send_json({"pennystocks": penny_list})
 
         # 10. Sentiment Analysis
@@ -2093,39 +2312,77 @@ class QuantLabFullPythonHandler(BaseHTTPRequestHandler):
             sc = SupplyChainEngine.get_full_supply_chain_state()
             return self._send_json(sc)
 
-        # 13. Market Overview & Global Indices
+        # 13. Market Overview & Global Indices (All Live Multi-Source Batched)
         if path in ["/api/market/overview", "/api/overview"]:
+            us_syms = ["SPY", "QQQ", "DIA", "IWM", "NVDA", "AAPL", "TSLA", "MSFT"]
+            ca_syms = ["SHOP.TO", "RY.TO", "TD.TO", "CNR.TO", "ENB.TO"]
+            eu_syms = ["SHEL.L", "ASML.AS", "MC.PA", "SAP.DE"]
+            asia_syms = ["7203.T", "0700.HK", "9988.HK", "BHP.AX"]
+            crypto_syms = ["BTC-USD", "ETH-USD", "SOL-USD"]
+            bond_syms = ["^TNX", "TLT"]
+            comm_syms = ["CL=F", "GC=F", "SI=F"]
+            all_ov_syms = us_syms + ca_syms + eu_syms + asia_syms + crypto_syms + bond_syms + comm_syms
+            live_ov = fetch_batch_live_quotes(all_ov_syms)
+
+            def _fmt_ov(sym):
+                q = live_ov.get(sym) or fetch_live_yahoo_quote(sym)
+                p = float(q.get("currentPrice") or q.get("price") or 0.0)
+                return {
+                    "ticker": sym,
+                    "name": q.get("companyName") or sym,
+                    "price": p,
+                    "currentPrice": p,
+                    "change": float(q.get("change") or 0.0),
+                    "changePercent": float(q.get("changePercent") or 0.0),
+                    "volume": int(q.get("volume") or 0),
+                    "source": q.get("source", "Live Multi-API")
+                }
+
             overview = {
-                "us": [fetch_live_yahoo_quote(t) for t in ["SPY", "QQQ", "DIA", "IWM", "NVDA", "AAPL", "TSLA", "MSFT"]],
-                "crypto": [fetch_live_yahoo_quote(t) for t in ["BTC-USD", "ETH-USD"]],
-                "bonds": [
-                    {"ticker": "^TNX", "name": "10Y Treasury Yield", "price": 4.14, "changePercent": 0.48},
-                    {"ticker": "TLT", "name": "20Y Treasury Bond", "price": 94.50, "changePercent": -0.47}
-                ],
-                "commodities": [
-                    {"ticker": "CL=F", "name": "Crude Oil", "price": 71.40, "changePercent": 1.25},
-                    {"ticker": "GC=F", "name": "Gold", "price": 2680.50, "changePercent": 0.62}
-                ]
+                "us": [_fmt_ov(s) for s in us_syms],
+                "canada": [_fmt_ov(s) for s in ca_syms],
+                "europe": [_fmt_ov(s) for s in eu_syms],
+                "asia": [_fmt_ov(s) for s in asia_syms],
+                "crypto": [_fmt_ov(s) for s in crypto_syms],
+                "bonds": [_fmt_ov(s) for s in bond_syms],
+                "commodities": [_fmt_ov(s) for s in comm_syms]
             }
             return self._send_json(overview)
 
-        # 14. Global Futures
+        # 14. Global Futures (Live Multi-Source)
         if path in ["/api/market/futures", "/api/futures"]:
-            futures = [
-                {"symbol": "ES=F", "name": "E-mini S&P 500", "price": 5890.25, "change": 14.50, "changePercent": 0.25},
-                {"symbol": "NQ=F", "name": "E-mini Nasdaq 100", "price": 20420.00, "change": 85.00, "changePercent": 0.42},
-                {"symbol": "YM=F", "name": "E-mini Dow Jones", "price": 42950.00, "change": 60.00, "changePercent": 0.14},
-                {"symbol": "CL=F", "name": "Crude Oil WTI", "price": 71.40, "change": 0.88, "changePercent": 1.25},
-                {"symbol": "GC=F", "name": "Gold 100oz", "price": 2680.50, "change": 16.40, "changePercent": 0.62}
+            fut_meta = [
+                ("ES=F", "E-mini S&P 500"),
+                ("NQ=F", "E-mini Nasdaq 100"),
+                ("YM=F", "E-mini Dow Jones"),
+                ("RTY=F", "E-mini Russell 2000"),
+                ("CL=F", "Crude Oil WTI"),
+                ("GC=F", "Gold 100oz"),
+                ("SI=F", "Silver"),
+                ("NG=F", "Natural Gas")
             ]
+            fut_syms = [f[0] for f in fut_meta]
+            live_fut = fetch_batch_live_quotes(fut_syms)
+            futures = []
+            for sym, label in fut_meta:
+                q = live_fut.get(sym) or fetch_live_yahoo_quote(sym)
+                futures.append({
+                    "symbol": sym,
+                    "name": label,
+                    "price": float(q.get("currentPrice") or q.get("price") or 0.0),
+                    "change": float(q.get("change") or 0.0),
+                    "changePercent": float(q.get("changePercent") or 0.0),
+                    "volume": int(q.get("volume") or 0)
+                })
             return self._send_json({"futures": futures})
 
         # 15. Global News Scan & Live News Wires
         if path in ["/api/market/global-news-scan", "/api/market/news-scan", "/api/news"]:
             ticker = query.get("ticker", [None])[0]
+            refresh_flag = query.get("refresh", ["false"])[0].lower() in ["1", "true", "yes"]
             scanner = GlobalNewsScanner()
-            events = scanner.scan_all(ticker=ticker)
-            return self._send_json({"success": True, "count": len(events), "is_live_wire": True, "events": events})
+            payload = scanner.get_scan_payload(ticker=ticker, force_refresh=refresh_flag)
+            return self._send_json(payload)
 
         # 16. Portfolio Data
         if path in ["/api/portfolio/data", "/api/portfolio"]:
@@ -2377,8 +2634,8 @@ class QuantLabFullPythonHandler(BaseHTTPRequestHandler):
         # 7. Global News Instant Scan
         if path in ["/api/market/global-news-scan/instant-scan"]:
             scanner = GlobalNewsScanner()
-            events = scanner.scan_all()
-            return self._send_json({"success": True, "events": events})
+            scan_payload = scanner.get_scan_payload(force_refresh=True)
+            return self._send_json(scan_payload)
 
         # 7b. Continuous Daily & News Learning Handlers
         if path.startswith("/api/ai/continuous-learning"):

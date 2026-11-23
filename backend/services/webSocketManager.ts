@@ -65,7 +65,7 @@ export class WebSocketManager {
       });
     });
 
-    // 1. High-frequency broadcast loop with Live Preventions (1.5 seconds)
+    // 1. Live WebSocket broadcast loop (3.0 seconds) emitting exact synced prices
     this.broadcastInterval = setInterval(() => {
       const activeTickers = new Set<string>();
       this.subscriptions.forEach(subs => subs.forEach(t => activeTickers.add(t)));
@@ -104,9 +104,9 @@ export class WebSocketManager {
           });
         }
       }
-    }, 1500);
+    }, 3000);
 
-    // 2. Background consensus sync (every 20 seconds)
+    // 2. Real multi-source live sync (every 5 seconds)
     this.syncInterval = setInterval(async () => {
       const activeTickers = new Set<string>();
       this.subscriptions.forEach(subs => subs.forEach(t => activeTickers.add(t)));
@@ -114,7 +114,7 @@ export class WebSocketManager {
       if (activeTickers.size > 0) {
         await getAccurateBatchQuotes(Array.from(activeTickers));
       }
-    }, 20000);
+    }, 5000);
   }
 
   public close() {

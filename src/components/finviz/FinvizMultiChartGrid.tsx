@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import {
   Grid,
   Maximize2,
@@ -104,10 +104,39 @@ export const FinvizMultiChartGrid: React.FC<FinvizMultiChartGridProps> = ({
   const [activeBasketKey, setActiveBasketKey] = useState<string>('semis');
   const [customTickers, setCustomTickers] = useState<string[]>(PRESET_BASKETS['semis'].tickers);
   const [searchAdd, setSearchAdd] = useState<string>('');
+  const [liveGridQuotes, setLiveGridQuotes] = useState<Record<string, { price: number; changePercent: number; name?: string; volume?: number }>>({});
 
   const displayedTickers = useMemo(() => {
     return customTickers.slice(0, gridSize);
   }, [customTickers, gridSize]);
+
+  useEffect(() => {
+    if (displayedTickers.length === 0) return;
+    let cancelled = false;
+    fetch(`/api/market/quotes?tickers=${encodeURIComponent(displayedTickers.join(','))}`)
+      .then(r => (r.ok ? r.json() : null))
+      .then(json => {
+        if (!cancelled && json?.quotes) {
+          const patch: Record<string, { price: number; changePercent: number; name?: string; volume?: number }> = {};
+          for (const [sym, q] of Object.entries<any>(json.quotes)) {
+            const p = Number(q?.currentPrice ?? q?.price);
+            if (p > 0) {
+              patch[sym.toUpperCase()] = {
+                price: p,
+                changePercent: Number(q?.changePercent ?? 0),
+                name: q?.name,
+                volume: q?.volume
+              };
+            }
+          }
+          if (Object.keys(patch).length > 0) {
+            setLiveGridQuotes(prev => ({ ...prev, ...patch }));
+          }
+        }
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [displayedTickers]);
 
   const handleSelectBasket = (key: string) => {
     setActiveBasketKey(key);
@@ -221,17 +250,34 @@ export const FinvizMultiChartGrid: React.FC<FinvizMultiChartGridProps> = ({
       {/* Grid of Miniature Charts */}
       <div className={cn("grid gap-4", gridClass)}>
         {displayedTickers.map((ticker) => {
-          const stock = FINVIZ_STOCKS.find(s => s.ticker === ticker) || {
-            ticker,
-            name: ticker,
-            price: 150.0,
-            change: 1.25,
-            volume: 15400000,
-            marketCap: 450000000000,
-            pe: 28.4
+          const sym = ticker.toUpperCase();
+          const baseStock = FINVIZ_STOCKS.find(s => s.ticker.toUpperCase() === sym);
+          const liveGrid = liveGridQuotes[sym];
+          const liveAll = allData?.[sym];
+          const resolvedPrice =
+            (liveAll?.currentPrice && liveAll.currentPrice > 0 ? liveAll.currentPrice : undefined) ??
+            liveGrid?.price ??
+            baseStock?.price ??
+            0;
+          const resolvedChg =
+            liveAll?.changePercent ??
+            liveGrid?.changePercent ??
+            (baseStock as any)?.changePercent ??
+            (baseStock as any)?.change ??
+            0;
+          const stock = {
+            ticker: sym,
+            name: liveGrid?.name || liveAll?.companyName || baseStock?.name || sym,
+            price: resolvedPrice,
+            change: resolvedChg,
+            changePercent: resolvedChg,
+            volume: liveGrid?.volume || baseStock?.volume || 15400000,
+            marketCap: baseStock?.marketCap || 0,
+            pe: baseStock?.pe || 0
           };
-          const changeVal = (stock as any).change ?? (stock as any).changePercent ?? 0;
+          const changeVal = resolvedChg;
           const isUp = changeVal >= 0;
+          const dec = resolvedPrice > 0 && resolvedPrice < 1 ? 4 : (resolvedPrice > 0 && resolvedPrice < 5 ? 3 : 2);
           const chartData = getTileChartData(ticker, stock, allData);
 
           return (
@@ -252,7 +298,7 @@ export const FinvizMultiChartGrid: React.FC<FinvizMultiChartGridProps> = ({
                   </div>
                   <div className="flex items-center gap-2 mt-0.5">
                     <span className="text-base font-bold font-mono text-white">
-                      ${stock.price?.toFixed(2) || '150.00'}
+                      {resolvedPrice > 0 ? `$${resolvedPrice.toFixed(dec)}` : 'Syncing...'}
                     </span>
                     <span
                       className={cn(

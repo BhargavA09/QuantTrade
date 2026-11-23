@@ -117,7 +117,7 @@ const BASELINE_VAULT_QUOTES: Record<string, Partial<VaultQuote>> = {
 class OfflineMarketVaultService {
   private networkHealth: NetworkHealthState;
   private listeners: VaultListener[] = [];
-  private STORAGE_PREFIX = 'quant_market_vault_v3_';
+  private STORAGE_PREFIX = 'quant_market_vault_v4_';
 
   constructor() {
     const isOnline = typeof navigator !== 'undefined' ? navigator.onLine : true;
@@ -142,7 +142,7 @@ class OfflineMarketVaultService {
   }
 
   /**
-   * Automatically clears legacy v2 cached entries with outdated baseline prices
+   * Automatically clears legacy v2 & v3 cached entries with outdated baseline prices
    */
   private purgeStaleLegacyVaults() {
     if (typeof window === 'undefined' || !window.localStorage) return;
@@ -150,7 +150,7 @@ class OfflineMarketVaultService {
       const keysToRemove: string[] = [];
       for (let i = 0; i < localStorage.length; i++) {
         const k = localStorage.key(i);
-        if (k && k.startsWith('quant_market_vault_v2_')) {
+        if (k && (k.startsWith('quant_market_vault_v2_') || k.startsWith('quant_market_vault_v3_'))) {
           keysToRemove.push(k);
         }
       }

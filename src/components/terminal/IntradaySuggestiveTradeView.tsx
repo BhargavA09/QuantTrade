@@ -57,12 +57,22 @@ export const IntradaySuggestiveTradeView: React.FC<IntradaySuggestiveTradeViewPr
   );
   const [isStreamActive, setIsStreamActive] = useState<boolean>(true);
   const [flashingTickers, setFlashingTickers] = useState<Record<string, 'UP' | 'DOWN'>>({});
+  const [dynamicLivePrices, setDynamicLivePrices] = useState<Record<string, number>>({});
 
-  // Real-time live data stream synchronization
+  // Real-time live data stream synchronization + immediate t=0 quote hydration
   useEffect(() => {
+    let cancelled = false;
+
     // 1. Subscribe to live price stream ticks
     const unsubTicks = livePriceStreamService.subscribeTick((tick: LivePriceTick) => {
       intradayStrategyEngine.updateLiveTick(tick);
+      if (tick.price > 0) {
+        setDynamicLivePrices(prev => {
+          const sym = tick.ticker.toUpperCase();
+          if (prev[sym] === tick.price) return prev;
+          return { ...prev, [sym]: tick.price };
+        });
+      }
       if (tick.direction === 'UP' || tick.direction === 'DOWN') {
         const dir: 'UP' | 'DOWN' = tick.direction;
         setFlashingTickers(prev => ({ ...prev, [tick.ticker]: dir }));
@@ -82,19 +92,77 @@ export const IntradaySuggestiveTradeView: React.FC<IntradaySuggestiveTradeViewPr
       setLastRefreshed(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }));
     });
 
-    // 3. Register all active universe tickers with the live streaming engine
+    // 3. Register all active universe tickers and fetch immediate batch quotes on mount
     const coreUniverse = [
-      'NVDA', 'AAPL', 'MSFT', 'TSLA', 'PLUG', 'SNDL', 'PSEC', 'SOFI', 'MARA', 'DNA', 'SHOP.TO', 'PLTR', 'SPY', 'QQQ', 'BTC-USD', 'GC=F'
+      'NVDA', 'AAPL', 'MSFT', 'TSLA', 'PLUG', 'SNDL', 'PSEC', 'SOFI', 'MARA', 'DNA', 'SHOP.TO', 'RY.TO', 'TD.TO', 'PLTR', 'ASML.AS', 'SHEL.L'
     ];
     livePriceStreamService.addTickers(coreUniverse);
 
+    fetch(`/api/market/quotes?tickers=${encodeURIComponent(coreUniverse.join(','))}`)
+      .then(res => (res.ok ? res.json() : null))
+      .then(json => {
+        if (!cancelled && json?.quotes) {
+          intradayStrategyEngine.updateQuotes(json.quotes);
+          setRecommendations(intradayStrategyEngine.getEverydayBuyRecommendations());
+          setLastRefreshed(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }));
+        }
+      })
+      .catch(() => {});
+
     return () => {
+      cancelled = true;
       unsubTicks();
       unsubEngine();
     };
   }, []);
 
-  const refreshData = () => {
+  // Debounced live quote hydration whenever user searches any unmonitored ticker
+  useEffect(() => {
+    const q = searchQuery.trim().toUpperCase();
+    if (!q) return;
+
+    const fuzzy = findNearestRelevantMatch(q, 3);
+    const targetTicker = (fuzzy.resolvedTicker || q).trim().toUpperCase();
+    if (!targetTicker) return;
+
+    let cancelled = false;
+    const timer = setTimeout(async () => {
+      livePriceStreamService.setPrimaryTicker(targetTicker);
+      try {
+        const res = await fetch(`/api/market/quotes?tickers=${encodeURIComponent(targetTicker)}`);
+        if (!cancelled && res.ok) {
+          const json = await res.json();
+          const lq = json?.quotes?.[targetTicker];
+          const p = Number(lq?.currentPrice ?? lq?.price);
+          if (p > 0) {
+            intradayStrategyEngine.updateQuotes(json.quotes);
+            setDynamicLivePrices(prev => ({ ...prev, [targetTicker]: p }));
+          }
+        }
+      } catch {
+        // ignore
+      }
+    }, 150);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [searchQuery]);
+
+  const refreshData = async () => {
+    const coreUniverse = [
+      'NVDA', 'AAPL', 'MSFT', 'TSLA', 'PLUG', 'SNDL', 'PSEC', 'SOFI', 'MARA', 'DNA', 'SHOP.TO', 'RY.TO', 'TD.TO', 'PLTR', 'ASML.AS', 'SHEL.L'
+    ];
+    try {
+      const res = await fetch(`/api/market/quotes?tickers=${encodeURIComponent(coreUniverse.join(','))}`);
+      if (res.ok) {
+        const json = await res.json();
+        if (json?.quotes) {
+          intradayStrategyEngine.updateQuotes(json.quotes);
+        }
+      }
+    } catch {}
     setRecommendations(intradayStrategyEngine.getEverydayBuyRecommendations());
     setDigest(intradayStrategyEngine.getEverydayMarketResearchDigest());
     setLastRefreshed(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }));
@@ -107,8 +175,8 @@ export const IntradaySuggestiveTradeView: React.FC<IntradaySuggestiveTradeViewPr
   };
 
   const handleCopyPlan = (rec: IntradayStockRecommendation) => {
-    const symCurr = rec.ticker.endsWith('.TO') ? 'C$' : (rec.ticker.endsWith('.L') ? '£' : '$');
-    const dec = rec.currentPrice < 1 ? 4 : 2;
+    const symCurr = rec.ticker.endsWith('.TO') || rec.ticker.endsWith('.V') ? 'C$' : (rec.ticker.endsWith('.L') ? '£' : (rec.ticker.endsWith('.AS') || rec.ticker.endsWith('.PA') || rec.ticker.endsWith('.DE') ? '€' : '$'));
+    const dec = rec.currentPrice > 0 && rec.currentPrice < 1 ? 4 : (rec.currentPrice > 0 && rec.currentPrice < 5 ? 3 : 2);
 
     const planText = [
       `🎯 INTRADAY SUGGESTED TRADE PLAN · ${rec.ticker} (${rec.name})`,
@@ -147,7 +215,8 @@ export const IntradaySuggestiveTradeView: React.FC<IntradaySuggestiveTradeViewPr
         `Intraday Suggestion: ${rec.recommendation}`
       );
 
-      const msg = `🚀 Executed BUY order on ${rec.ticker} @ $${rec.suggestedBuyEntry.toFixed(rec.currentPrice < 1 ? 4 : 2)}! Out Price Cap set at $${rec.outPriceCap.toFixed(2)}`;
+      const dec = rec.currentPrice > 0 && rec.currentPrice < 1 ? 4 : (rec.currentPrice > 0 && rec.currentPrice < 5 ? 3 : 2);
+      const msg = `🚀 Executed BUY order on ${rec.ticker} @ $${rec.suggestedBuyEntry.toFixed(dec)}! Out Price Cap set at $${rec.outPriceCap.toFixed(dec)}`;
       showToast(msg);
       if (onTradeExecuted) onTradeExecuted(msg);
     } catch (err: any) {
@@ -174,11 +243,11 @@ export const IntradaySuggestiveTradeView: React.FC<IntradaySuggestiveTradeViewPr
         topSymbols.has(r.ticker)
       );
 
-      // If no recommendation matched or the top matched ticker isn't in the preset list, dynamically synthesize one for the searched stock!
+      // If no recommendation matched or the top matched ticker isn't in the preset list, dynamically synthesize one using live price
       if (matchedList.length === 0 || (!matchedList.some(r => r.ticker === fuzzy.resolvedTicker) && fuzzy.resolvedTicker)) {
-        const targetTicker = fuzzy.resolvedTicker || q;
-        const dynamicRec = intradayStrategyEngine.getIntradayRecommendationForStock(targetTicker);
-        livePriceStreamService.addTickers([targetTicker]);
+        const targetTicker = (fuzzy.resolvedTicker || q).trim().toUpperCase();
+        const liveP = dynamicLivePrices[targetTicker] ?? livePriceStreamService.getLatestTick(targetTicker)?.price;
+        const dynamicRec = intradayStrategyEngine.getIntradayRecommendationForStock(targetTicker, liveP);
         if (!matchedList.some(r => r.ticker === dynamicRec.ticker)) {
           return [dynamicRec, ...matchedList];
         }
@@ -187,7 +256,7 @@ export const IntradaySuggestiveTradeView: React.FC<IntradaySuggestiveTradeViewPr
       return matchedList;
     }
     return list;
-  }, [recommendations, activeCategory, searchQuery]);
+  }, [recommendations, activeCategory, searchQuery, dynamicLivePrices]);
 
   return (
     <div className="space-y-6">
@@ -340,8 +409,9 @@ export const IntradaySuggestiveTradeView: React.FC<IntradaySuggestiveTradeViewPr
       ) : (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
           {filteredRecommendations.map((rec) => {
-            const symCurr = rec.ticker.endsWith('.TO') ? 'C$' : (rec.ticker.endsWith('.L') ? '£' : '$');
-            const dec = rec.currentPrice < 1 ? 4 : 2;
+            const symCurr = rec.ticker.endsWith('.TO') || rec.ticker.endsWith('.V') ? 'C$' : (rec.ticker.endsWith('.L') ? '£' : (rec.ticker.endsWith('.AS') || rec.ticker.endsWith('.PA') || rec.ticker.endsWith('.DE') ? '€' : '$'));
+            const dec = rec.currentPrice > 0 && rec.currentPrice < 1 ? 4 : (rec.currentPrice > 0 && rec.currentPrice < 5 ? 3 : 2);
+            const hasLivePrice = rec.currentPrice > 0;
             const isResearchExpanded = expandedResearchTicker === rec.ticker;
             const flash = flashingTickers[rec.ticker];
 
@@ -412,15 +482,15 @@ export const IntradaySuggestiveTradeView: React.FC<IntradaySuggestiveTradeViewPr
                       <div className={`text-xl font-black transition-colors ${
                         flash === 'UP' ? 'text-emerald-400' : (flash === 'DOWN' ? 'text-rose-400' : 'text-white')
                       }`}>
-                        {symCurr}{rec.suggestedBuyEntry.toFixed(dec)}
+                        {hasLivePrice ? `${symCurr}${rec.suggestedBuyEntry.toFixed(dec)}` : 'Syncing...'}
                       </div>
                       <div className="text-[10px] text-zinc-400">
-                        Buy Zone: <strong className="text-emerald-300">{symCurr}{rec.suggestedBuyZone.min.toFixed(dec)} - {symCurr}{rec.suggestedBuyZone.max.toFixed(dec)}</strong>
+                        Buy Zone: <strong className="text-emerald-300">{hasLivePrice ? `${symCurr}${rec.suggestedBuyZone.min.toFixed(dec)} - ${symCurr}${rec.suggestedBuyZone.max.toFixed(dec)}` : 'Live Stream...'}</strong>
                       </div>
                       <div className={`text-[10px] transition-colors ${
                         flash === 'UP' ? 'text-emerald-400 font-bold' : (flash === 'DOWN' ? 'text-rose-400 font-bold' : 'text-zinc-400')
                       }`}>
-                        Spot: {symCurr}{rec.currentPrice.toFixed(dec)} ({rec.changePercent >= 0 ? '+' : ''}{rec.changePercent.toFixed(2)}%)
+                        {hasLivePrice ? `Spot: ${symCurr}${rec.currentPrice.toFixed(dec)} (${rec.changePercent >= 0 ? '+' : ''}${rec.changePercent.toFixed(2)}%)` : 'Fetching live exchange quote...'}
                       </div>
                     </div>
 
@@ -431,13 +501,13 @@ export const IntradaySuggestiveTradeView: React.FC<IntradaySuggestiveTradeViewPr
                         <span>Out Price Cap</span>
                       </div>
                       <div className="text-xl font-black text-cyan-400">
-                        {symCurr}{rec.outPriceCap.toFixed(dec)}
+                        {hasLivePrice ? `${symCurr}${rec.outPriceCap.toFixed(dec)}` : 'Syncing...'}
                       </div>
                       <div className="text-[10px] text-emerald-400 font-bold">
                         Target Return: +{rec.outPriceCapGainPct.toFixed(1)}%
                       </div>
                       <div className="text-[10px] text-zinc-500">
-                        Scalp Trim 50%: {symCurr}{rec.scalpTrimCap.toFixed(dec)}
+                        Scalp Trim 50%: {hasLivePrice ? `${symCurr}${rec.scalpTrimCap.toFixed(dec)}` : '---'}
                       </div>
                     </div>
                   </div>
@@ -446,7 +516,7 @@ export const IntradaySuggestiveTradeView: React.FC<IntradaySuggestiveTradeViewPr
                   <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 text-xs font-mono p-2.5 rounded-xl bg-zinc-900/60 border border-zinc-800/60">
                     <div>
                       <span className="text-[9px] text-zinc-500 block uppercase">Hard Stop-Loss</span>
-                      <span className="text-rose-400 font-bold">{symCurr}{rec.hardStopLoss.toFixed(dec)}</span>
+                      <span className="text-rose-400 font-bold">{hasLivePrice ? `${symCurr}${rec.hardStopLoss.toFixed(dec)}` : '---'}</span>
                       <span className="text-[9px] text-zinc-500 block">R:R {rec.riskRewardRatio}</span>
                     </div>
 

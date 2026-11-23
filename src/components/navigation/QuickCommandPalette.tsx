@@ -118,9 +118,9 @@ export const QuickCommandPalette: React.FC<QuickCommandPaletteProps> = ({
     {
       id: 'nav-news',
       category: 'NAVIGATION',
-      title: 'News Catalysts & SEC Insiders',
-      subtitle: 'Official SEC Form 4 insider flow & market events',
-      icon: <Newspaper className="w-4 h-4 text-indigo-400" />,
+      title: 'Global News & Stock Noise Filter',
+      subtitle: 'Live Bloomberg, Gov & Central Bank wires + Market Noise vs. Catalyst view',
+      icon: <Newspaper className="w-4 h-4 text-emerald-400" />,
       action: () => { onNavigateTab('news'); onClose(); }
     },
     {

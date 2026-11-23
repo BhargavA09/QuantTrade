@@ -21,6 +21,16 @@ import {
   searchDatabase 
 } from '../data/expandedStockDatabase';
 import { cn } from '../utils/cn';
+import { livePriceStreamService } from '../services/api/livePriceStreamService';
+
+const getCurrSym = (sym: string): string => {
+  if (sym.endsWith('.TO') || sym.endsWith('.V')) return 'C$';
+  if (sym.endsWith('.L')) return '£';
+  if (sym.endsWith('.AS') || sym.endsWith('.PA') || sym.endsWith('.DE')) return '€';
+  if (sym.endsWith('.T')) return '¥';
+  if (sym.endsWith('.HK')) return 'HK$';
+  return '$';
+};
 
 interface StockSelectorModalProps {
   isOpen: boolean;
@@ -42,11 +52,47 @@ export default function StockSelectorModal({
   const [customTicker, setCustomTicker] = useState('');
   const [serverResults, setServerResults] = useState<any[]>([]);
   const [isSearchingServer, setIsSearchingServer] = useState(false);
+  const [liveModalQuotes, setLiveModalQuotes] = useState<Record<string, { price: number; changePercent: number }>>({});
 
   // Local filtered stocks from expanded 120+ asset database
   const filteredLocalStocks = useMemo(() => {
     return searchDatabase(searchQuery, selectedSector);
   }, [searchQuery, selectedSector]);
+
+  // Hydrate visible stocks in modal with real live quotes whenever modal opens or filter changes
+  useEffect(() => {
+    if (!isOpen) return;
+    let cancelled = false;
+    const visibleSymbols = filteredLocalStocks.slice(0, 14).map(s => s.ticker.toUpperCase());
+    if (visibleSymbols.length === 0) return;
+
+    const fetchVisibleQuotes = async () => {
+      try {
+        const res = await fetch(`/api/market/quotes?tickers=${encodeURIComponent(visibleSymbols.join(','))}`);
+        if (cancelled || !res.ok) return;
+        const json = await res.json();
+        const qObj = json?.quotes || {};
+        const patch: Record<string, { price: number; changePercent: number }> = {};
+        for (const [sym, val] of Object.entries<any>(qObj)) {
+          const p = Number(val?.currentPrice ?? val?.price);
+          if (p > 0) {
+            patch[sym.toUpperCase()] = {
+              price: p,
+              changePercent: Number(val?.changePercent ?? 0)
+            };
+          }
+        }
+        if (Object.keys(patch).length > 0) {
+          setLiveModalQuotes(prev => ({ ...prev, ...patch }));
+        }
+      } catch {
+        // ignore
+      }
+    };
+
+    fetchVisibleQuotes();
+    return () => { cancelled = true; };
+  }, [isOpen, filteredLocalStocks]);
 
   // Debounced server search for universal reach across all global tickers (NYSE, NASDAQ, AMEX, TSX, Crypto)
   useEffect(() => {
@@ -57,23 +103,40 @@ export default function StockSelectorModal({
       return;
     }
 
+    let cancelled = false;
     const timer = setTimeout(async () => {
       setIsSearchingServer(true);
       try {
         const res = await fetch(`/api/stock/search?q=${encodeURIComponent(q)}`);
-        if (res.ok) {
+        if (!cancelled && res.ok) {
           const json = await res.json();
           const quotes = Array.isArray(json?.quotes) ? json.quotes : [];
           setServerResults(quotes);
+          const patch: Record<string, { price: number; changePercent: number }> = {};
+          quotes.forEach((it: any) => {
+            const sym = (it.symbol || it.ticker || '').toUpperCase();
+            const p = Number(it.currentPrice ?? it.price);
+            if (sym && p > 0) {
+              patch[sym] = { price: p, changePercent: Number(it.changePercent ?? 0) };
+            }
+          });
+          if (Object.keys(patch).length > 0) {
+            setLiveModalQuotes(prev => ({ ...prev, ...patch }));
+          }
         }
       } catch (err) {
         console.warn("Global ticker search notice:", err);
       } finally {
-        setIsSearchingServer(false);
+        if (!cancelled) {
+          setIsSearchingServer(false);
+        }
       }
-    }, 250);
+    }, 220);
 
-    return () => clearTimeout(timer);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
   }, [searchQuery]);
 
   if (!isOpen) return null;
@@ -205,9 +268,15 @@ export default function StockSelectorModal({
                 </div>
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
                   {serverResults.slice(0, 6).map((item: any) => {
-                    const sym = item.symbol;
-                    const isLocal = filteredLocalStocks.some(s => s.ticker === sym);
+                    const sym = (item.symbol || item.ticker || '').toUpperCase();
+                    const isLocal = filteredLocalStocks.some(s => s.ticker.toUpperCase() === sym);
                     if (isLocal) return null; // Deduplicate
+
+                    const modalLive = liveModalQuotes[sym];
+                    const liveTick = livePriceStreamService.getLatestTick(sym);
+                    const rawPrice = Number(item.currentPrice ?? item.price ?? modalLive?.price ?? liveTick?.price ?? 0);
+                    const rawChg = Number(item.changePercent ?? modalLive?.changePercent ?? liveTick?.changePercent ?? 0);
+                    const dec = rawPrice > 0 && rawPrice < 1 ? 4 : (rawPrice > 0 && rawPrice < 5 ? 3 : 2);
 
                     return (
                       <div
@@ -221,16 +290,29 @@ export default function StockSelectorModal({
                               {sym}
                             </span>
                             <span className="text-[10px] px-1.5 py-0.5 rounded bg-zinc-800 text-zinc-400">
-                              {item.quoteType || 'EQUITY'}
+                              {item.exchange || item.quoteType || 'EQUITY'}
                             </span>
                           </div>
                           <p className="text-xs text-zinc-400 truncate mt-0.5">
-                            {item.shortname || item.longname || sym}
+                            {item.shortname || item.longname || item.name || sym}
                           </p>
                         </div>
-                        <span className="text-xs text-zinc-400 group-hover:text-emerald-400 flex items-center gap-0.5">
-                          Load <ArrowRight size={12} />
-                        </span>
+                        <div className="text-right shrink-0">
+                          {rawPrice > 0 ? (
+                            <>
+                              <div className="text-xs font-bold text-white font-mono">
+                                {getCurrSym(sym)}{rawPrice.toFixed(dec)}
+                              </div>
+                              <div className={cn("text-[10px] font-semibold font-mono", rawChg >= 0 ? "text-emerald-400" : "text-rose-400")}>
+                                {rawChg >= 0 ? '+' : ''}{rawChg.toFixed(2)}%
+                              </div>
+                            </>
+                          ) : (
+                            <span className="text-xs text-zinc-400 group-hover:text-emerald-400 flex items-center gap-0.5">
+                              Load <ArrowRight size={12} />
+                            </span>
+                          )}
+                        </div>
                       </div>
                     );
                   })}
@@ -263,11 +345,23 @@ export default function StockSelectorModal({
             ) : (
               <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
                 {filteredLocalStocks.map((stock: DetailedStockItem) => {
-                  const isActive = stock.ticker === activeTicker;
-                  const live = allData ? allData[stock.ticker] : null;
-                  const displayPrice = live?.currentPrice && live.currentPrice > 0 ? live.currentPrice : stock.price;
-                  const displayChangePct = live?.changePercent !== undefined ? live.changePercent : stock.changePercent;
+                  const sym = stock.ticker.toUpperCase();
+                  const isActive = sym === activeTicker.toUpperCase();
+                  const live = allData ? allData[sym] : null;
+                  const modalLive = liveModalQuotes[sym];
+                  const liveTick = livePriceStreamService.getLatestTick(sym);
+                  const displayPrice =
+                    (live?.currentPrice && live.currentPrice > 0 ? live.currentPrice : undefined) ??
+                    modalLive?.price ??
+                    liveTick?.price ??
+                    stock.price;
+                  const displayChangePct =
+                    live?.changePercent ??
+                    modalLive?.changePercent ??
+                    liveTick?.changePercent ??
+                    stock.changePercent;
                   const isPositive = displayChangePct >= 0;
+                  const dec = displayPrice < 1 ? 4 : (displayPrice < 5 ? 3 : 2);
 
                   return (
                     <div
@@ -301,7 +395,7 @@ export default function StockSelectorModal({
 
                           <div className="text-right">
                             <div className="text-sm font-bold text-white font-mono">
-                              ${displayPrice.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                              {getCurrSym(sym)}{displayPrice.toLocaleString(undefined, { minimumFractionDigits: dec, maximumFractionDigits: dec })}
                             </div>
                             <div className={cn(
                               "text-xs font-semibold flex items-center justify-end gap-0.5",

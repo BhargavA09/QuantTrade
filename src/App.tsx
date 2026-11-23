@@ -198,7 +198,7 @@ export default function App() {
                 }`}
               >
                 <Newspaper className="w-3.5 h-3.5" />
-                News Catalysts
+                Global News
               </button>
 
               <button

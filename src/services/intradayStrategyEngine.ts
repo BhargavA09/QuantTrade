@@ -546,7 +546,7 @@ class IntradayStrategyEngineService {
     for (const item of MONITORED_INTRADAY_UNIVERSE) {
       this.liveQuotes[item.ticker] = {
         price: item.basePrice,
-        changePercent: (Math.random() - 0.45) * 4.5,
+        changePercent: 0,
         volume: item.baseVol
       };
     }
@@ -573,14 +573,17 @@ class IntradayStrategyEngineService {
   /**
    * Updates live market quotes with freshly fetched prices from API
    */
-  public updateQuotes(quotes: Record<string, { currentPrice: number; price?: number; changePercent?: number; volume?: any }>) {
+  public updateQuotes(quotes: Record<string, { currentPrice?: number; price?: number; changePercent?: number; volume?: any }>) {
     for (const [ticker, q] of Object.entries(quotes)) {
+      const sym = ticker.trim().toUpperCase();
       const p = q.currentPrice || q.price;
-      if (p && p > 0) {
-        this.liveQuotes[ticker] = {
+      if (sym && p && p > 0) {
+        this.liveQuotes[sym] = {
           price: p,
-          changePercent: q.changePercent ?? (this.liveQuotes[ticker]?.changePercent || 1.2),
-          volume: typeof q.volume === 'number' ? `${(q.volume / 1e6).toFixed(1)}M` : (q.volume || this.liveQuotes[ticker]?.volume || '15M')
+          changePercent: q.changePercent ?? (this.liveQuotes[sym]?.changePercent ?? 0),
+          volume: typeof q.volume === 'number'
+            ? (q.volume > 1e6 ? `${(q.volume / 1e6).toFixed(1)}M` : `${q.volume}`)
+            : (q.volume || this.liveQuotes[sym]?.volume || '15M')
         };
       }
     }
@@ -597,12 +600,12 @@ class IntradayStrategyEngineService {
     const timeStr = this.lastCalibrationTime;
 
     return MONITORED_INTRADAY_UNIVERSE.map((item, idx) => {
-      const live = this.liveQuotes[item.ticker] || { price: item.basePrice, changePercent: 1.5, volume: item.baseVol };
+      const live = this.liveQuotes[item.ticker] || { price: item.basePrice, changePercent: 0, volume: item.baseVol };
       const curPrice = live.price;
       const isPenny = curPrice < 5;
 
-      // Calculate precision based on asset price (penny stocks need 3-4 decimals or cents)
-      const decimals = isPenny ? (curPrice < 1 ? 4 : 2) : 2;
+      // Calculate precision based on asset price (penny stocks need 3-4 decimals)
+      const decimals = curPrice < 1 ? 4 : (curPrice < 5 ? 3 : 2);
 
       // Dynamic volatility multiplier
       const volPct = isPenny ? 0.045 : (curPrice > 100 ? 0.015 : 0.025);
@@ -715,7 +718,7 @@ class IntradayStrategyEngineService {
     return setups.map((setup) => {
       const curP = setup.currentPrice;
       const isPenny = curP < 5;
-      const decimals = isPenny ? (curP < 1 ? 4 : 2) : 2;
+      const decimals = curP < 1 ? 4 : (curP < 5 ? 3 : 2);
 
       // Recommended Buy Entry & Buy Zone
       const buyEntry = setup.suggestiveEntry;
@@ -806,53 +809,58 @@ class IntradayStrategyEngineService {
     const found = all.find(r => r.ticker === clean);
 
     if (found) {
-      if (livePrice && livePrice > 0 && Math.abs(livePrice - found.currentPrice) > 0.01) {
+      if (livePrice && livePrice > 0 && Math.abs(livePrice - found.currentPrice) > 0.0001) {
         const ratio = livePrice / found.currentPrice;
+        const dec = livePrice < 1.0 ? 4 : (livePrice < 5.0 ? 3 : 2);
         return {
           ...found,
           currentPrice: livePrice,
-          suggestedBuyEntry: parseFloat((found.suggestedBuyEntry * ratio).toFixed(2)),
+          suggestedBuyEntry: parseFloat((found.suggestedBuyEntry * ratio).toFixed(dec)),
           suggestedBuyZone: {
-            min: parseFloat((found.suggestedBuyZone.min * ratio).toFixed(2)),
-            max: parseFloat((found.suggestedBuyZone.max * ratio).toFixed(2)),
-            optimal: parseFloat((found.suggestedBuyEntry * ratio).toFixed(2))
+            min: parseFloat((found.suggestedBuyZone.min * ratio).toFixed(dec)),
+            max: parseFloat((found.suggestedBuyZone.max * ratio).toFixed(dec)),
+            optimal: parseFloat((found.suggestedBuyEntry * ratio).toFixed(dec))
           },
-          outPriceCap: parseFloat((found.outPriceCap * ratio).toFixed(2)),
-          scalpTrimCap: parseFloat((found.scalpTrimCap * ratio).toFixed(2)),
-          hardStopLoss: parseFloat((found.hardStopLoss * ratio).toFixed(2))
+          outPriceCap: parseFloat((found.outPriceCap * ratio).toFixed(dec)),
+          scalpTrimCap: parseFloat((found.scalpTrimCap * ratio).toFixed(dec)),
+          hardStopLoss: parseFloat((found.hardStopLoss * ratio).toFixed(dec))
         };
       }
       return found;
     }
 
-    // Dynamic generation for any unmonitored ticker
-    const price = livePrice && livePrice > 0 ? livePrice : 50.0;
-    const isPenny = price < 5.0;
-    const decimals = isPenny ? (price < 1.0 ? 4 : 2) : 2;
+    // Dynamic generation for any unmonitored ticker using liveQuotes cache or supplied livePrice
+    const cachedLive = this.liveQuotes[clean];
+    const price = (livePrice && livePrice > 0)
+      ? livePrice
+      : (cachedLive?.price && cachedLive.price > 0 ? cachedLive.price : 0);
+    const chgPct = cachedLive?.changePercent ?? 0;
+    const isPenny = price > 0 && price < 5.0;
+    const decimals = price > 0 && price < 1.0 ? 4 : (isPenny ? 3 : 2);
     const isTSX = clean.endsWith('.TO') || clean.endsWith('.V');
-    const isGlobal = clean.endsWith('.L') || clean.endsWith('.AS') || clean.endsWith('.DE');
+    const isGlobal = clean.endsWith('.L') || clean.endsWith('.AS') || clean.endsWith('.DE') || clean.endsWith('.T') || clean.endsWith('.HK');
     const category: IntradayStockRecommendation['category'] = isPenny ? 'PENNY' : (isTSX ? 'CANADIAN_TSX' : (isGlobal ? 'GLOBAL' : 'LARGE_CAP'));
 
-    const buyEntry = parseFloat((price * 1.008).toFixed(decimals));
-    const buyZoneMin = parseFloat((buyEntry * 0.988).toFixed(decimals));
-    const buyZoneMax = parseFloat((buyEntry * 1.015).toFixed(decimals));
+    const buyEntry = price > 0 ? parseFloat((price * 1.004).toFixed(decimals)) : 0;
+    const buyZoneMin = buyEntry > 0 ? parseFloat((buyEntry * 0.988).toFixed(decimals)) : 0;
+    const buyZoneMax = buyEntry > 0 ? parseFloat((buyEntry * 1.012).toFixed(decimals)) : 0;
 
     const capMultiplier = isPenny ? 1.15 : 1.042;
-    const outPriceCap = parseFloat((buyEntry * capMultiplier).toFixed(decimals));
-    const outPriceCapGainPct = parseFloat((((outPriceCap - buyEntry) / buyEntry) * 100).toFixed(1));
-    const scalpTrimCap = parseFloat((buyEntry * (isPenny ? 1.075 : 1.022)).toFixed(decimals));
-    const stopLoss = parseFloat((buyEntry * (isPenny ? 0.955 : 0.985)).toFixed(decimals));
+    const outPriceCap = buyEntry > 0 ? parseFloat((buyEntry * capMultiplier).toFixed(decimals)) : 0;
+    const outPriceCapGainPct = buyEntry > 0 ? parseFloat((((outPriceCap - buyEntry) / buyEntry) * 100).toFixed(1)) : 0;
+    const scalpTrimCap = buyEntry > 0 ? parseFloat((buyEntry * (isPenny ? 1.075 : 1.022)).toFixed(decimals)) : 0;
+    const stopLoss = buyEntry > 0 ? parseFloat((buyEntry * (isPenny ? 0.955 : 0.985)).toFixed(decimals)) : 0;
 
     const score = isPenny ? 88 : 91;
 
     return {
       ticker: clean,
-      name: `${clean} Corp`,
+      name: `${clean} Equity`,
       category,
-      exchange: isTSX ? 'TSX' : 'US Markets',
+      exchange: isTSX ? 'TSX' : (clean.endsWith('.L') ? 'LSE' : 'US Markets'),
       currentPrice: price,
-      changePercent: 1.25,
-      volume: '18.4M',
+      changePercent: chgPct,
+      volume: cachedLive?.volume || 'Live Tape',
       recommendation: isPenny ? 'BUY_ON_PULLBACK' : 'STRONG_BUY',
       recommendationScore: score,
       actionTag: 'ALGORITHMIC BUY TRIGGER',

@@ -48,6 +48,7 @@ class LivePriceStreamService {
     'NVDA', 'SHOP.TO', 'PLUG', 'SNDL', 'PSEC', 'SOFI', 'MARA', 'DNA', 'TSLA', 'AAPL', 'MSFT', 'PLTR', 'SPY', 'QQQ', 'BTC-USD', 'GC=F'
   ]);
   private lastPrices: Map<string, number> = new Map();
+  private latestTicks: Map<string, LivePriceTick> = new Map();
   private isConnected: boolean = false;
   private pollInterval: any = null;
   private reconnectTimer: any = null;
@@ -56,6 +57,10 @@ class LivePriceStreamService {
 
   constructor() {
     this.startStreaming();
+  }
+
+  public getLatestTick(ticker: string): LivePriceTick | undefined {
+    return this.latestTicks.get(ticker.trim().toUpperCase());
   }
 
   public subscribeTick(listener: TickListener): () => void {
@@ -73,20 +78,33 @@ class LivePriceStreamService {
     };
   }
 
+  private promoteTickersToFront(tickersToPromote: string[]): boolean {
+    const cleanList = tickersToPromote
+      .map(t => t.trim().toUpperCase())
+      .filter(Boolean);
+    if (cleanList.length === 0) return false;
+
+    const currentFront = Array.from(this.subscribedTickers).slice(0, 28);
+    const hasNew = cleanList.some(t => !currentFront.includes(t));
+
+    const nextSet = new Set<string>([...cleanList, ...Array.from(this.subscribedTickers)]);
+    // Keep Set bounded to 60 MRU tickers so SSE / polling stays fast and current
+    this.subscribedTickers = new Set(Array.from(nextSet).slice(0, 60));
+    return hasNew;
+  }
+
   public addTickers(tickers: string[]) {
-    let changed = false;
-    tickers.forEach(t => {
-      const clean = t.trim().toUpperCase();
-      if (clean && !this.subscribedTickers.has(clean)) {
-        this.subscribedTickers.add(clean);
-        changed = true;
-        if (this.ws && this.ws.readyState === WebSocket.OPEN) {
-          this.ws.send(JSON.stringify({ type: 'SUBSCRIBE', ticker: clean }));
-        }
+    const cleanList = tickers.map(t => t.trim().toUpperCase()).filter(Boolean);
+    const hasNew = this.promoteTickersToFront(cleanList);
+
+    cleanList.forEach(clean => {
+      if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+        this.ws.send(JSON.stringify({ type: 'SUBSCRIBE', ticker: clean }));
       }
     });
 
-    if (changed) {
+    if (hasNew) {
+      this.fetchImmediateTick(cleanList.slice(0, 25).join(','));
       this.restartStream();
     }
   }
@@ -94,16 +112,19 @@ class LivePriceStreamService {
   public setPrimaryTicker(ticker: string) {
     const clean = ticker.trim().toUpperCase();
     if (!clean) return;
-    this.subscribedTickers.add(clean);
+    const hasNew = this.promoteTickersToFront([clean]);
     if (this.ws && this.ws.readyState === WebSocket.OPEN) {
       this.ws.send(JSON.stringify({ type: 'SUBSCRIBE', ticker: clean }));
     }
     this.fetchImmediateTick(clean);
+    if (hasNew) {
+      this.restartStream();
+    }
   }
 
-  private async fetchImmediateTick(ticker: string) {
+  private async fetchImmediateTick(tickerCsv: string) {
     try {
-      const res = await fetch(`/api/market/live-stream-ticks?tickers=${encodeURIComponent(ticker)}`);
+      const res = await fetch(`/api/market/live-stream-ticks?tickers=${encodeURIComponent(tickerCsv)}`);
       if (res.ok) {
         const json = await res.json();
         if (json.ticks && json.ticks.length > 0) {
@@ -128,7 +149,7 @@ class LivePriceStreamService {
       this.ws.onopen = () => {
         this.isConnected = true;
         this.notifyStatus();
-        this.subscribedTickers.forEach(t => {
+        Array.from(this.subscribedTickers).slice(0, 30).forEach(t => {
           this.ws?.send(JSON.stringify({ type: 'SUBSCRIBE', ticker: t }));
         });
       };
@@ -171,7 +192,7 @@ class LivePriceStreamService {
     // Connect WebSocket
     this.initWebSocket();
 
-    const tickerParam = Array.from(this.subscribedTickers).slice(0, 15).join(',');
+    const tickerParam = Array.from(this.subscribedTickers).slice(0, 28).join(',');
     const streamUrl = `/api/market/stream?tickers=${encodeURIComponent(tickerParam)}`;
 
     try {
@@ -217,7 +238,7 @@ class LivePriceStreamService {
 
     this.pollInterval = setInterval(async () => {
       try {
-        const tickerParam = Array.from(this.subscribedTickers).slice(0, 12).join(',');
+        const tickerParam = Array.from(this.subscribedTickers).slice(0, 28).join(',');
         const res = await fetch(`/api/market/live-stream-ticks?tickers=${encodeURIComponent(tickerParam)}`);
         if (res.ok) {
           const json = await res.json();
@@ -230,7 +251,7 @@ class LivePriceStreamService {
         this.isConnected = false;
       }
       this.notifyStatus();
-    }, 1800);
+    }, 2500);
 
     // Attempt to reconnect SSE every 25 seconds
     if (!this.reconnectTimer) {
@@ -272,6 +293,7 @@ class LivePriceStreamService {
       ...tick,
       direction
     };
+    this.latestTicks.set(sym, fullTick);
 
     // Update offline vault
     offlineMarketVaultService.saveLiveAssetData(sym, {

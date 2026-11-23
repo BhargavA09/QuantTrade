@@ -43,9 +43,9 @@ export const MarketProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [allData, setAllData] = useState<Record<string, StockData>>(() => {
     try {
       const cacheVersion = localStorage.getItem('logistics_alpha_cache_version');
-      if (cacheVersion !== 'v3_calibrated_market') {
+      if (cacheVersion !== 'v4_live_multi_source') {
         localStorage.removeItem('logistics_alpha_all_data');
-        localStorage.setItem('logistics_alpha_cache_version', 'v3_calibrated_market');
+        localStorage.setItem('logistics_alpha_cache_version', 'v4_live_multi_source');
         return {};
       }
       const saved = localStorage.getItem('logistics_alpha_all_data');

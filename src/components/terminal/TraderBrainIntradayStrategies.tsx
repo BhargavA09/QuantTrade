@@ -465,6 +465,7 @@ export const TraderBrainIntradayStrategies: React.FC<TraderBrainIntradayStrategi
           {/* Recommendations Cards Grid */}
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
             {filteredRecommendations.map((rec) => {
+              const currSym = rec.ticker.endsWith('.TO') || rec.ticker.endsWith('.V') ? 'C$' : (rec.ticker.endsWith('.L') ? '£' : (rec.ticker.endsWith('.AS') || rec.ticker.endsWith('.PA') || rec.ticker.endsWith('.DE') ? '€' : '$'));
               const decimals = rec.currentPrice < 1.0 ? 4 : (rec.currentPrice < 5.0 ? 3 : 2);
               const isPositive = rec.changePercent >= 0;
 
@@ -501,7 +502,7 @@ export const TraderBrainIntradayStrategies: React.FC<TraderBrainIntradayStrategi
                     {/* Price and Recommendation Badge */}
                     <div className="text-right space-y-1">
                       <div className="text-xl font-black text-white font-mono flex items-center justify-end gap-1.5">
-                        <span>${rec.currentPrice.toFixed(decimals)}</span>
+                        <span>{currSym}{rec.currentPrice.toFixed(decimals)}</span>
                         <span className={`text-xs font-bold font-mono ${isPositive ? 'text-emerald-400' : 'text-rose-400'}`}>
                           {isPositive ? '+' : ''}{rec.changePercent.toFixed(2)}%
                         </span>
@@ -531,10 +532,10 @@ export const TraderBrainIntradayStrategies: React.FC<TraderBrainIntradayStrategi
                         Suggested Buy
                       </div>
                       <div className="text-base font-black text-white font-mono">
-                        ${rec.suggestedBuyEntry.toFixed(decimals)}
+                        {currSym}{rec.suggestedBuyEntry.toFixed(decimals)}
                       </div>
                       <div className="text-[9px] text-zinc-500 font-mono truncate">
-                        Zone: ${rec.suggestedBuyZone.min} - ${rec.suggestedBuyZone.max}
+                        Zone: {currSym}{rec.suggestedBuyZone.min.toFixed(decimals)} - {currSym}{rec.suggestedBuyZone.max.toFixed(decimals)}
                       </div>
                     </div>
 
@@ -545,7 +546,7 @@ export const TraderBrainIntradayStrategies: React.FC<TraderBrainIntradayStrategi
                         <span className="text-[8px] bg-amber-500/20 px-1 rounded text-amber-200">EXIT</span>
                       </div>
                       <div className="text-base font-black text-amber-400 font-mono">
-                        ${rec.outPriceCap.toFixed(decimals)}
+                        {currSym}{rec.outPriceCap.toFixed(decimals)}
                       </div>
                       <div className="text-[9px] text-emerald-400 font-bold font-mono">
                         +{rec.outPriceCapGainPct}% Max Gain Cap
@@ -558,7 +559,7 @@ export const TraderBrainIntradayStrategies: React.FC<TraderBrainIntradayStrategi
                         Scalp Trim Cap
                       </div>
                       <div className="text-base font-black text-emerald-400 font-mono">
-                        ${rec.scalpTrimCap.toFixed(decimals)}
+                        {currSym}{rec.scalpTrimCap.toFixed(decimals)}
                       </div>
                       <div className="text-[9px] text-zinc-500 font-mono">
                         Take 50% Off &amp; Trail
@@ -571,7 +572,7 @@ export const TraderBrainIntradayStrategies: React.FC<TraderBrainIntradayStrategi
                         Hard Stop Floor
                       </div>
                       <div className="text-base font-black text-rose-400 font-mono">
-                        ${rec.hardStopLoss.toFixed(decimals)}
+                        {currSym}{rec.hardStopLoss.toFixed(decimals)}
                       </div>
                       <div className="text-[9px] text-zinc-500 font-mono">
                         R:R {rec.riskRewardRatio}
@@ -758,7 +759,8 @@ export const TraderBrainIntradayStrategies: React.FC<TraderBrainIntradayStrategi
             {filteredSetups.map((setup) => {
               const isLong = setup.bias === 'LONG';
               const isPenny = setup.category === 'PENNY';
-              const currencyPrefix = setup.ticker.endsWith('.TO') ? 'C$' : (setup.ticker.endsWith('.L') ? 'p' : (setup.ticker.endsWith('.AS') ? '€' : '$'));
+              const currencyPrefix = setup.ticker.endsWith('.TO') || setup.ticker.endsWith('.V') ? 'C$' : (setup.ticker.endsWith('.L') ? '£' : (setup.ticker.endsWith('.AS') || setup.ticker.endsWith('.PA') || setup.ticker.endsWith('.DE') ? '€' : '$'));
+              const setupDec = setup.currentPrice < 1 ? 4 : (setup.currentPrice < 5 ? 3 : 2);
 
               return (
                 <div
@@ -806,7 +808,7 @@ export const TraderBrainIntradayStrategies: React.FC<TraderBrainIntradayStrategi
                     {/* Live Market Price Pill */}
                     <div className="text-right shrink-0">
                       <div className="text-lg font-black font-mono text-white">
-                        {currencyPrefix}{setup.currentPrice.toFixed(setup.currentPrice < 1 ? 4 : 2)}
+                        {currencyPrefix}{setup.currentPrice.toFixed(setupDec)}
                       </div>
                       <div className={`text-xs font-mono font-bold flex items-center justify-end gap-1 ${setup.changePercent >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
                         {setup.changePercent >= 0 ? <TrendingUp className="w-3 h-3" /> : <TrendingDown className="w-3 h-3" />}
@@ -823,7 +825,7 @@ export const TraderBrainIntradayStrategies: React.FC<TraderBrainIntradayStrategi
                         Suggestive Entry
                       </span>
                       <div className="text-sm font-black text-amber-400">
-                        {currencyPrefix}{setup.suggestiveEntry.toFixed(setup.currentPrice < 1 ? 4 : 2)}
+                        {currencyPrefix}{setup.suggestiveEntry.toFixed(setupDec)}
                       </div>
                       <span className="text-[10px] text-zinc-400 block">
                         {setup.distanceToEntryPct >= 0 ? '+' : ''}{setup.distanceToEntryPct.toFixed(2)}% away
@@ -836,7 +838,7 @@ export const TraderBrainIntradayStrategies: React.FC<TraderBrainIntradayStrategi
                         Target 1 (Scalp 50%)
                       </span>
                       <div className="text-sm font-black text-emerald-400">
-                        {currencyPrefix}{setup.suggestiveTarget1.toFixed(setup.currentPrice < 1 ? 4 : 2)}
+                        {currencyPrefix}{setup.suggestiveTarget1.toFixed(setupDec)}
                       </div>
                       <span className="text-[10px] text-emerald-500 font-bold block">
                         +{Math.abs(((setup.suggestiveTarget1 - setup.suggestiveEntry) / setup.suggestiveEntry) * 100).toFixed(1)}% gain
@@ -849,7 +851,7 @@ export const TraderBrainIntradayStrategies: React.FC<TraderBrainIntradayStrategi
                         Target 2 (Runner)
                       </span>
                       <div className="text-sm font-black text-emerald-300">
-                        {currencyPrefix}{setup.suggestiveTarget2.toFixed(setup.currentPrice < 1 ? 4 : 2)}
+                        {currencyPrefix}{setup.suggestiveTarget2.toFixed(setupDec)}
                       </div>
                       <span className="text-[10px] text-emerald-400 font-bold block">
                         +{Math.abs(((setup.suggestiveTarget2 - setup.suggestiveEntry) / setup.suggestiveEntry) * 100).toFixed(1)}% gain
@@ -862,7 +864,7 @@ export const TraderBrainIntradayStrategies: React.FC<TraderBrainIntradayStrategi
                         Invalidation / SL
                       </span>
                       <div className="text-sm font-black text-rose-400">
-                        {currencyPrefix}{setup.suggestiveStopLoss.toFixed(setup.currentPrice < 1 ? 4 : 2)}
+                        {currencyPrefix}{setup.suggestiveStopLoss.toFixed(setupDec)}
                       </div>
                       <span className="text-[10px] text-rose-500 font-bold block">
                         -{Math.abs(((setup.suggestiveEntry - setup.suggestiveStopLoss) / setup.suggestiveEntry) * 100).toFixed(1)}% risk

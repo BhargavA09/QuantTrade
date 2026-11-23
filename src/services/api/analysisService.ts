@@ -369,10 +369,18 @@ export const fetchGlobalLiveQuotes = async (): Promise<Record<string, any>> => {
   }
 };
 
+export type NewsSourceGroup = 'BLOOMBERG' | 'GOV_CENTRAL_BANK' | 'FINANCIAL_WIRE' | 'GLOBAL_REGIONAL';
+
+export type NewsSignalClass = 'MARKET_NOISE' | 'SECTOR_NOISE' | 'CATALYST_SIGNAL';
+
 export interface LiveNewsEvent {
   id: string;
   title: string;
+  summary?: string;
   source: string;
+  feed_name?: string;
+  source_group?: NewsSourceGroup;
+  source_type?: string;
   link?: string;
   pubDate?: string;
   timestamp: string;
@@ -386,46 +394,132 @@ export interface LiveNewsEvent {
   suggested_action: string;
   market_thesis: string;
   volatility_impact: number;
+  signal_class?: NewsSignalClass;
+  noise_score?: number;
+  signal_score?: number;
+  is_noise?: boolean;
+  impact_horizon?: string;
+  noise_verdict?: string;
+}
+
+export interface GlobalNewsNoiseSummary {
+  total_headlines: number;
+  noise_count: number;
+  catalyst_count: number;
+  noise_ratio_pct: number;
+  signal_ratio_pct: number;
+  by_source_group: Record<string, number>;
+  by_region: Record<string, number>;
+  core_principle: string;
+}
+
+export interface GlobalNewsStreamPayload {
+  success: boolean;
+  count: number;
+  is_live_wire: boolean;
+  sources_active: string[];
+  noise_summary: GlobalNewsNoiseSummary;
+  events: LiveNewsEvent[];
+}
+
+function deduplicateLiveNewsEvents(rawEvents: LiveNewsEvent[]): LiveNewsEvent[] {
+  const seenTitles = new Set<string>();
+  const seenIds = new Set<string>();
+  const uniqueEvents: LiveNewsEvent[] = [];
+
+  rawEvents.forEach((evt, idx) => {
+    const normTitle = (evt.title || '').trim().toLowerCase();
+    if (normTitle && seenTitles.has(normTitle)) {
+      return;
+    }
+    if (normTitle) seenTitles.add(normTitle);
+
+    let cleanId = evt.id || `LIVE-NEWS-${Date.now()}-${idx}`;
+    if (seenIds.has(cleanId)) {
+      cleanId = `${cleanId}-${idx}`;
+    }
+    seenIds.add(cleanId);
+
+    uniqueEvents.push({
+      ...evt,
+      id: cleanId
+    });
+  });
+
+  return uniqueEvents;
 }
 
 /**
- * Fetches real-time live financial news headlines from live news wires (Yahoo Finance & Google News).
+ * Fetches full live global financial & government news stream with Stock Noise vs. Catalyst classification.
+ */
+export const fetchGlobalNewsStreamData = async (params?: {
+  ticker?: string;
+  refresh?: boolean;
+}): Promise<GlobalNewsStreamPayload> => {
+  try {
+    const search = new URLSearchParams();
+    if (params?.ticker) search.set('ticker', params.ticker);
+    if (params?.refresh) search.set('refresh', 'true');
+    const qs = search.toString();
+    const url = qs ? `/api/news?${qs}` : `/api/news`;
+
+    const res = await defaultApiClient.fetchWithRetry<GlobalNewsStreamPayload>(url, {
+      timeoutMs: 12000,
+      maxRetries: 1
+    });
+    const uniqueEvents = deduplicateLiveNewsEvents(res?.events || []);
+    const total = uniqueEvents.length;
+    const noiseCount = uniqueEvents.filter((e) => e.is_noise !== false && (e.noise_score ?? 75) >= 60).length;
+    const catalystCount = Math.max(0, total - noiseCount);
+    const noisePct = total > 0 ? Math.round((noiseCount / total) * 100) : 80;
+
+    return {
+      success: Boolean(res?.success),
+      count: total,
+      is_live_wire: Boolean(res?.is_live_wire ?? total > 0),
+      sources_active: res?.sources_active || [],
+      noise_summary: res?.noise_summary || {
+        total_headlines: total,
+        noise_count: noiseCount,
+        catalyst_count: catalystCount,
+        noise_ratio_pct: noisePct,
+        signal_ratio_pct: 100 - noisePct,
+        by_source_group: {},
+        by_region: {},
+        core_principle:
+          'Daily headlines are mostly short-term volatility noise; only policy, regulatory, or fundamental shifts move intrinsic stock value.'
+      },
+      events: uniqueEvents
+    };
+  } catch (err) {
+    console.warn("fetchGlobalNewsStreamData error:", err);
+    return {
+      success: false,
+      count: 0,
+      is_live_wire: false,
+      sources_active: [],
+      noise_summary: {
+        total_headlines: 0,
+        noise_count: 0,
+        catalyst_count: 0,
+        noise_ratio_pct: 0,
+        signal_ratio_pct: 0,
+        by_source_group: {},
+        by_region: {},
+        core_principle:
+          'Daily headlines are mostly short-term volatility noise; only policy, regulatory, or fundamental shifts move intrinsic stock value.'
+      },
+      events: []
+    };
+  }
+};
+
+/**
+ * Fetches real-time live financial news headlines from live news wires (Bloomberg, Gov/Central Banks, Financial Wires).
  */
 export const fetchLiveMarketNews = async (ticker?: string): Promise<LiveNewsEvent[]> => {
-  try {
-    const url = ticker ? `/api/news?ticker=${encodeURIComponent(ticker)}` : `/api/news`;
-    const res = await defaultApiClient.fetchWithRetry<{ success: boolean; count: number; events: LiveNewsEvent[] }>(url);
-    const rawEvents = res?.events || [];
-    
-    // Deduplicate and ensure globally unique IDs
-    const seenTitles = new Set<string>();
-    const seenIds = new Set<string>();
-    const uniqueEvents: LiveNewsEvent[] = [];
-
-    rawEvents.forEach((evt, idx) => {
-      const normTitle = (evt.title || '').trim().toLowerCase();
-      if (normTitle && seenTitles.has(normTitle)) {
-        return; // skip duplicate title
-      }
-      if (normTitle) seenTitles.add(normTitle);
-
-      let cleanId = evt.id || `LIVE-NEWS-${Date.now()}-${idx}`;
-      if (seenIds.has(cleanId)) {
-        cleanId = `${cleanId}-${idx}`;
-      }
-      seenIds.add(cleanId);
-
-      uniqueEvents.push({
-        ...evt,
-        id: cleanId
-      });
-    });
-
-    return uniqueEvents;
-  } catch (err) {
-    console.warn("fetchLiveMarketNews error:", err);
-    return [];
-  }
+  const payload = await fetchGlobalNewsStreamData({ ticker });
+  return payload.events;
 };
 
 export interface CorrectionSourceItem {

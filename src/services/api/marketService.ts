@@ -178,7 +178,10 @@ export const searchTicker = async (
  */
 export const fetchPennyStocks = async (): Promise<any[]> => {
   try {
-    return await defaultApiClient.fetchWithRetry<any[]>('/api/stock/pennystocks');
+    const res = await defaultApiClient.fetchWithRetry<any>('/api/stock/pennystocks');
+    if (Array.isArray(res)) return res;
+    if (res && Array.isArray(res.pennystocks)) return res.pennystocks;
+    return [];
   } catch (error) {
     console.warn("Penny stocks fetch fallback used:", error);
     return [];
