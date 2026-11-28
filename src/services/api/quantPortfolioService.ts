@@ -6,16 +6,27 @@
 
 export interface MomentumBacktestResult {
   success: boolean;
+  status?: string;
+  isRealMarketData?: boolean;
+  dataSource?: string;
+  barsAnalyzed?: number;
+  error?: string;
   ticker: string;
+  signalType?: string;
   lookbackDays: number;
+  longWindowDays?: number;
   totalReturnPct: number;
   benchmarkReturnPct: number;
+  buyHoldReturnPct?: number;
   alpha: number;
   sharpeRatio: number;
   sortinoRatio: number;
+  calmarRatio?: number;
+  profitFactor?: number;
   maxDrawdownPct: number;
   winRate: number;
   totalTrades: number;
+  openPosition?: boolean;
   trades: Array<{
     id: string;
     date: string;
@@ -40,6 +51,15 @@ export interface MomentumBacktestResult {
 
 export interface MonteCarloRiskResult {
   success: boolean;
+  isCalibratedFromMarket?: boolean;
+  dataSource?: string;
+  calibratedParams?: {
+    spotPrice: number;
+    annualVol: number;
+    annualDrift: number;
+    jumpLambda: number;
+    jumpMean: number;
+  };
   ticker: string;
   initialPrice: number;
   horizonDays: number;
@@ -70,14 +90,21 @@ export interface MonteCarloRiskResult {
 
 export interface PairsTradingResult {
   success: boolean;
+  status?: string;
+  isRealMarketData?: boolean;
+  dataSource?: string;
+  observations?: number;
+  error?: string;
   pair: string;
   tickerY: string;
   tickerX: string;
   hedgeRatioBeta: number;
+  rSquared?: number;
   adfStatistic: number;
   pValue: number;
   isCointegrated: boolean;
   halfLifeDays: number;
+  currentZScore?: number;
   totalTrades: number;
   cumulativePnl: number;
   chartData: Array<{
@@ -104,8 +131,19 @@ export interface PairsTradingResult {
 
 export interface EfficientFrontierResult {
   success: boolean;
+  status?: string;
+  isRealMarketData?: boolean;
+  dataSource?: string;
+  observations?: number;
+  error?: string;
   tickers: string[];
   riskFreeRate: number;
+  assetStats?: Array<{
+    ticker: string;
+    annualReturnPct: number;
+    annualVolPct: number;
+    sharpe: number;
+  }>;
   maxSharpePortfolio: {
     ret: number;
     vol: number;
@@ -113,6 +151,18 @@ export interface EfficientFrontierResult {
     weights: Record<string, number>;
   };
   minVolatilityPortfolio: {
+    ret: number;
+    vol: number;
+    sharpe: number;
+    weights: Record<string, number>;
+  };
+  riskParityPortfolio?: {
+    ret: number;
+    vol: number;
+    sharpe: number;
+    weights: Record<string, number>;
+  };
+  equalWeightPortfolio?: {
     ret: number;
     vol: number;
     sharpe: number;
@@ -136,6 +186,90 @@ export interface EfficientFrontierResult {
   pythonCode: string;
 }
 
+export interface AssetQuantDiagnosticsResult {
+  success: boolean;
+  status?: string;
+  isRealMarketData: boolean;
+  dataSource: string;
+  error?: string;
+  ticker: string;
+  benchmark: string;
+  observations: number;
+  dateRange: { start: string; end: string };
+  spotPrice: number;
+  performance: {
+    totalReturnPct: number;
+    cagrPct: number;
+    annualizedVolPct: number;
+    sharpeRatio: number;
+    sortinoRatio: number;
+    calmarRatio: number;
+    omegaRatio: number;
+    maxDrawdownPct: number;
+    maxDrawdownDurationDays: number;
+    currentDrawdownPct: number;
+  };
+  volatilityTerm: {
+    vol20dPct: number;
+    vol60dPct: number;
+    vol252dPct: number;
+    parkinsonVolPct: number;
+    garmanKlassVolPct: number;
+  };
+  timeSeriesStructure: {
+    hurstExponent: number;
+    hurstRegime: 'PERSISTENT_TRENDING' | 'ANTI_PERSISTENT_MEAN_REVERTING' | 'BROWNIAN_RANDOM_WALK';
+    varianceRatio5: number;
+    varianceRatio5Z: number;
+    varianceRatio10: number;
+    acf1: number;
+    acf5: number;
+    ouHalfLifeDays: number;
+    ar1Slope: number;
+  };
+  tailRisk: {
+    skewness: number;
+    excessKurtosis: number;
+    jarqueBeraStat: number;
+    isNormalDistribution: boolean;
+    historicalVar95Pct: number;
+    historicalVar99Pct: number;
+    cvar95Pct: number;
+    cornishFisherVar95Pct: number;
+    bestDayPct: number;
+    worstDayPct: number;
+    histogram: Array<{
+      range: string;
+      midpoint: number;
+      count: number;
+      isTail: boolean;
+    }>;
+  };
+  factorAttribution: {
+    betaSPY: number;
+    alphaAnnualSPY: number;
+    rSquaredSPY: number;
+    betaQQQ: number;
+    rSquaredQQQ: number;
+    trackingErrorPct: number;
+    informationRatio: number;
+    upsideCapturePct: number;
+    downsideCapturePct: number;
+  };
+  underwaterSeries: Array<{
+    date: string;
+    price: number;
+    drawdownPct: number;
+  }>;
+  rollingMetrics: Array<{
+    date: string;
+    rollingVolPct: number;
+    rollingSharpe: number;
+    rollingBeta: number;
+  }>;
+  timestamp: string;
+}
+
 export interface PortfolioDocumentationResult {
   success: boolean;
   readme: string;
@@ -149,17 +283,38 @@ export interface PortfolioDocumentationResult {
 
 const API_BASE = '/api/quant';
 
+export async function fetchAssetQuantDiagnostics(params: {
+  ticker: string;
+  lookback?: number;
+  benchmark?: string;
+  rf?: number;
+}): Promise<AssetQuantDiagnosticsResult> {
+  const query = new URLSearchParams();
+  query.append('ticker', params.ticker);
+  if (params.lookback) query.append('lookback', String(params.lookback));
+  if (params.benchmark) query.append('benchmark', params.benchmark);
+  if (params.rf !== undefined) query.append('rf', String(params.rf));
+
+  const res = await fetch(`${API_BASE}/asset-diagnostics?${query.toString()}`);
+  if (!res.ok) throw new Error(`HTTP ${res.status} fetching quant asset diagnostics`);
+  return res.json();
+}
+
 export async function fetchMomentumBacktest(params: {
   ticker?: string;
   lookback?: number;
+  signalType?: string;
   stopLoss?: number;
   takeProfit?: number;
+  commissionBps?: number;
 }): Promise<MomentumBacktestResult> {
   const query = new URLSearchParams();
   if (params.ticker) query.append('ticker', params.ticker);
   if (params.lookback) query.append('lookback', String(params.lookback));
+  if (params.signalType) query.append('signalType', params.signalType);
   if (params.stopLoss) query.append('stopLoss', String(params.stopLoss));
   if (params.takeProfit) query.append('takeProfit', String(params.takeProfit));
+  if (params.commissionBps !== undefined) query.append('commissionBps', String(params.commissionBps));
 
   const res = await fetch(`${API_BASE}/momentum?${query.toString()}`);
   if (!res.ok) throw new Error(`HTTP ${res.status} fetching momentum backtest`);
@@ -176,10 +331,10 @@ export async function fetchMonteCarloRisk(params: {
 }): Promise<MonteCarloRiskResult> {
   const query = new URLSearchParams();
   if (params.ticker) query.append('ticker', params.ticker);
-  if (params.price) query.append('price', String(params.price));
+  if (params.price !== undefined && params.price > 0) query.append('price', String(params.price));
   if (params.horizon) query.append('horizon', String(params.horizon));
   if (params.sims) query.append('sims', String(params.sims));
-  if (params.vol) query.append('vol', String(params.vol));
+  if (params.vol !== undefined && params.vol > 0) query.append('vol', String(params.vol));
   if (params.jump !== undefined) query.append('jump', String(params.jump));
 
   const res = await fetch(`${API_BASE}/monte-carlo?${query.toString()}`);
@@ -247,6 +402,8 @@ export interface PrimaryCorrelationItem {
 export interface CorrelationMatrixResult {
   success: boolean;
   primaryTicker: string;
+  isRealMarketReturns?: boolean;
+  dataSource?: string;
   lookbackDays: number;
   universeType: string;
   tickers: string[];
@@ -351,6 +508,8 @@ export function generateClientCorrelationMatrix(
 
   return {
     success: true,
+    isRealMarketReturns: false,
+    dataSource: 'Offline Structural Benchmark Prior (Exchange Backend Unavailable)',
     primaryTicker: clean,
     lookbackDays: lookback,
     universeType: universe,

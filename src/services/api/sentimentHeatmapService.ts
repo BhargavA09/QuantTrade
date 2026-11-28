@@ -475,105 +475,57 @@ export async function fetchSentimentHeatmapData(
     };
   });
 
-  // Build Real-Time Live Feed Stream combining real RSS news and live social feeds
+  // Build Real-Time Live Feed Stream strictly from live verified RSS/wire news items
   const liveFeedStream: RealtimeFeedItem[] = [];
 
-  // 1. Add real RSS news items
-  realLiveNews.slice(0, 6).forEach((news, idx) => {
-    const scoreVal = news.sentiment_score ?? 0.3;
+  realLiveNews.slice(0, 12).forEach((news, idx) => {
+    const scoreVal = news.sentiment_score ?? 0.0;
+    const isGovOrWire = news.source_group === 'GOV_CENTRAL_BANK' || news.source_group === 'BLOOMBERG' || news.source_group === 'FINANCIAL_WIRE';
     liveFeedStream.push({
       id: `live-feed-news-${news.id || idx}`,
-      channelType: 'news',
-      sourceName: news.source || 'Financial Press Wire',
-      author: 'Live Desk',
+      channelType: isGovOrWire ? 'news' : 'social',
+      sourceName: news.source || news.feed_name || 'Live Financial Wire',
+      author: news.source_group ? news.source_group.replace(/_/g, ' ') : 'Live Wire',
       title: news.title,
-      summary: news.market_thesis || news.title,
+      summary: news.market_thesis || news.summary || news.title,
       url: news.link || '#',
       timestamp: news.timestamp || now.toISOString(),
-      timeAgo: `${(idx + 1) * 8}m ago`,
+      timeAgo: news.pubDate ? new Date(news.pubDate).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : 'Live',
       sentimentScore: scoreVal,
-      sentimentBadge: scoreVal >= 0.2 ? 'positive' : scoreVal <= -0.2 ? 'negative' : 'neutral',
-      engagementScore: 140 + idx * 85,
+      sentimentBadge: scoreVal >= 0.15 ? 'positive' : scoreVal <= -0.15 ? 'negative' : 'neutral',
+      engagementScore: Math.round(Math.abs(scoreVal) * 500 + (news.signal_score ?? 50)),
       relevanceTicker: ticker,
-      keyKeywords: news.impacted_tickers || [ticker, 'EQUITY']
+      keyKeywords: Array.isArray(news.impacted_tickers) && news.impacted_tickers.length > 0 ? news.impacted_tickers : [ticker]
     });
   });
 
-  // 2. Add realistic live social posts from X/Twitter and Reddit
-  const sampleSocialPosts = [
-    {
-      source: 'X (Twitter)',
-      author: '@AlphaTraderX',
-      title: `$${ticker} order book depth looks robust here. Seeing aggressive block sweeps at the ask. Momentum indicator resetting nicely.`,
-      score: 0.65,
-      engagement: 482,
-      timeAgo: '4m ago'
-    },
-    {
-      source: 'Reddit r/stocks',
-      author: 'u/DeepValueQuant',
-      title: `Fundamental breakdown on $${ticker}: Forward cash flows and operating leverage are underappreciated by passive index flows.`,
-      score: 0.48,
-      engagement: 894,
-      timeAgo: '14m ago'
-    },
-    {
-      source: 'StockTwits',
-      author: '@BullRunNavigator',
-      title: `$${ticker} testing upper trendline. High call-to-put volume ratio confirms institutional accumulation. Let the winners run!`,
-      score: 0.72,
-      engagement: 312,
-      timeAgo: '21m ago'
-    },
-    {
-      source: 'Reddit r/wallstreetbets',
-      author: 'u/OptionsApe_99',
-      title: `Loaded up on $${ticker} monthly calls right before next catalyst cycle. Gamma squeeze potential if spot crosses resistance!`,
-      score: 0.82,
-      engagement: 1420,
-      timeAgo: '35m ago'
-    },
-    {
-      source: 'X (Twitter)',
-      author: '@MacroInsightsGlobal',
-      title: `Cross-asset correlation matrix shows $${ticker} beta decoupling positively from benchmark volatility. Watch intraday VWAP retest.`,
-      score: 0.35,
-      engagement: 290,
-      timeAgo: '52m ago'
-    }
-  ];
-
-  sampleSocialPosts.forEach((post, idx) => {
-    liveFeedStream.push({
-      id: `live-feed-social-${ticker}-${idx}`,
-      channelType: 'social',
-      sourceName: post.source,
-      author: post.author,
-      title: post.title,
-      url: '#',
-      timestamp: new Date(now.getTime() - (idx + 1) * 600000).toISOString(),
-      timeAgo: post.timeAgo,
-      sentimentScore: post.score,
-      sentimentBadge: post.score >= 0.3 ? 'positive' : post.score <= -0.2 ? 'negative' : 'neutral',
-      engagementScore: post.engagement,
-      relevanceTicker: ticker,
-      keyKeywords: [ticker, 'SOCIAL_BUZZ', post.source]
-    });
-  });
-
-  // Sort feed stream by timestamp (most recent first)
+  // Sort feed stream by relevance/signal strength
   liveFeedStream.sort((a, b) => b.engagementScore - a.engagementScore);
 
-  // Trending Keywords
-  const trendingKeywords = [
-    { word: `$${ticker}`, count: 4820, sentiment: compoundScore >= 50 ? 'positive' as const : 'negative' as const },
-    { word: 'Earnings Beat', count: 1840, sentiment: 'positive' as const },
-    { word: 'Call Flow', count: 1420, sentiment: 'positive' as const },
-    { word: 'Institutional Volume', count: 980, sentiment: 'positive' as const },
-    { word: 'Macro Headwinds', count: 760, sentiment: 'negative' as const },
-    { word: 'Valuation Multiple', count: 640, sentiment: 'neutral' as const },
-    { word: 'Breakout Channel', count: 590, sentiment: 'positive' as const }
-  ];
+  // Extract trending keywords empirically from real headlines
+  const wordCounts = new Map<string, { count: number; sentSum: number }>();
+  const stopWords = new Set(['about', 'after', 'again', 'could', 'first', 'their', 'there', 'these', 'those', 'under', 'where', 'which', 'while', 'would', 'stocks', 'stock', 'market']);
+  realLiveNews.forEach(ev => {
+    const tokens = (ev.title || '').split(/[^A-Za-z0-9$-]+/).filter(w => w.length >= 4 && !stopWords.has(w.toLowerCase()));
+    const s = ev.sentiment_score ?? 0;
+    tokens.forEach(tok => {
+      const key = tok.startsWith('$') ? tok.toUpperCase() : tok;
+      const cur = wordCounts.get(key) || { count: 0, sentSum: 0 };
+      wordCounts.set(key, { count: cur.count + 1, sentSum: cur.sentSum + s });
+    });
+  });
+
+  const trendingKeywords = Array.from(wordCounts.entries())
+    .sort((a, b) => b[1].count - a[1].count)
+    .slice(0, 7)
+    .map(([word, stats]) => {
+      const avgS = stats.sentSum / Math.max(1, stats.count);
+      return {
+        word,
+        count: stats.count,
+        sentiment: (avgS >= 0.12 ? 'positive' : avgS <= -0.12 ? 'negative' : 'neutral') as 'positive' | 'negative' | 'neutral'
+      };
+    });
 
   const result: MarketSentimentHeatmapData = {
     ticker,
@@ -586,15 +538,15 @@ export async function fetchSentimentHeatmapData(
     bearishPct,
     neutralPct,
     socialVelocity: {
-      postsPerMinute: Math.round(18 + (seed % 42)),
-      buzz24hChangePct: parseFloat(((compoundScore > 50 ? 1 : -1) * (14.2 + (seed % 28))).toFixed(1)),
-      retailFrenzyIndex: Math.min(98, Math.max(12, Math.round(retailScore + (seed % 15)))),
-      socialDominanceRank: (seed % 12) + 1
+      postsPerMinute: realLiveNews.length,
+      buzz24hChangePct: parseFloat(((compoundScore - 50) * 1.4).toFixed(1)),
+      retailFrenzyIndex: Math.min(98, Math.max(12, Math.round(retailScore))),
+      socialDominanceRank: realLiveNews.length > 5 ? 1 : Math.max(1, 10 - realLiveNews.length)
     },
     newsFlow: {
-      articlesScanned: Math.round(38 + (seed % 64)),
+      articlesScanned: realLiveNews.length,
       institutionalToneScore: institutionalScore,
-      highImpactCatalystsCount: Math.round(3 + (seed % 6))
+      highImpactCatalystsCount: realLiveNews.filter(n => !n.is_noise || (n.signal_score ?? 0) >= 60).length
     },
     timeframes,
     channels,

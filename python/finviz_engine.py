@@ -790,8 +790,76 @@ class FinvizEngine:
                     c["changePercent"] = q.get("changePercent", c["changePercent"])
         return {"success": True, "crypto": coins}
 
+    def _fetch_real_bar_metrics(self, ticker: str, spot: float) -> dict:
+        """Compute genuine SMA20/50/200, RSI(14), ATR(14), 52W High/Low, and performance from Yahoo v8 1y bars."""
+        clean = ticker.strip().upper()
+        metrics = {}
+        try:
+            url = f"https://query1.finance.yahoo.com/v8/finance/chart/{urllib.parse.quote(clean)}?interval=1d&range=1y"
+            req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0", "Accept": "application/json"})
+            with urllib.request.urlopen(req, timeout=4.0) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+                res = data.get("chart", {}).get("result", [{}])[0]
+                ind = res.get("indicators", {}).get("quote", [{}])[0]
+                closes = [float(c) for c in (ind.get("close") or []) if c is not None]
+                highs = [float(h) for h in (ind.get("high") or []) if h is not None]
+                lows = [float(l) for l in (ind.get("low") or []) if l is not None]
+                vols = [int(v) for v in (ind.get("volume") or []) if v is not None]
+
+                if len(closes) >= 15:
+                    p = spot if spot > 0 else closes[-1]
+                    sma20_v = sum(closes[-20:]) / min(20, len(closes))
+                    sma50_v = sum(closes[-50:]) / min(50, len(closes))
+                    sma200_v = sum(closes[-200:]) / min(200, len(closes))
+                    metrics["sma20"] = round(((p - sma20_v) / sma20_v) * 100.0, 2) if sma20_v > 0 else 0.0
+                    metrics["sma50"] = round(((p - sma50_v) / sma50_v) * 100.0, 2) if sma50_v > 0 else 0.0
+                    metrics["sma200"] = round(((p - sma200_v) / sma200_v) * 100.0, 2) if sma200_v > 0 else 0.0
+
+                    gains, losses = [], []
+                    for k in range(max(1, len(closes) - 14), len(closes)):
+                        d = closes[k] - closes[k - 1]
+                        gains.append(max(0.0, d))
+                        losses.append(max(0.0, -d))
+                    avg_g = sum(gains) / max(1, len(gains))
+                    avg_l = sum(losses) / max(1, len(losses))
+                    rs = avg_g / avg_l if avg_l > 1e-9 else 100.0
+                    metrics["rsi"] = round(100.0 - (100.0 / (1.0 + rs)), 1)
+
+                    if highs and lows and len(highs) == len(closes) and len(lows) == len(closes):
+                        trs = [
+                            max(highs[k] - lows[k], abs(highs[k] - closes[k - 1]), abs(lows[k] - closes[k - 1]))
+                            for k in range(max(1, len(closes) - 14), len(closes))
+                        ]
+                        metrics["atr"] = round(sum(trs) / max(1, len(trs)), 2)
+                        h52 = max(highs)
+                        l52 = min(lows)
+                        metrics["high52w"] = round(h52, 2)
+                        metrics["low52w"] = round(l52, 2)
+                        metrics["high52wDist"] = round(((p - h52) / h52) * 100.0, 2) if h52 > 0 else 0.0
+                        metrics["low52wDist"] = round(((p - l52) / l52) * 100.0, 2) if l52 > 0 else 0.0
+
+                    if vols:
+                        metrics["avgVolume"] = int(sum(vols[-20:]) / min(20, len(vols)))
+                        metrics["volume"] = int(vols[-1])
+
+                    def _perf(days_back: int):
+                        if len(closes) > days_back and closes[-1 - days_back] > 0:
+                            return round(((p - closes[-1 - days_back]) / closes[-1 - days_back]) * 100.0, 2)
+                        return None
+
+                    metrics["perfWeek"] = _perf(5)
+                    metrics["perfMonth"] = _perf(21)
+                    metrics["perfQuart"] = _perf(63)
+                    metrics["perfHalf"] = _perf(126)
+                    metrics["perfYear"] = _perf(min(251, len(closes) - 1))
+                    metrics["perfYtd"] = _perf(min(len(closes) - 1, 200))
+                    metrics["isCalculatedFromBars"] = True
+        except Exception:
+            pass
+        return metrics
+
     def get_ticker_detail(self, ticker: str) -> dict:
-        """Full Authentic Finviz 6x12 Matrix for any stock with live price hydration."""
+        """Full Authentic Finviz 6x12 Matrix hydrated from live quotes, real historical bars & SEC XBRL."""
         clean = ticker.strip().upper()
         stock = dict(self.stocks_db.get(clean) or {})
         live_q = self._fetch_live_quote(clean)
@@ -804,74 +872,96 @@ class FinvizEngine:
             if stock:
                 stock["price"] = live_q["price"]
                 stock["change"] = live_q.get("changePercent", stock.get("change", 0))
-                stock["volume"] = live_q.get("volume", stock.get("volume", 15000000))
+                stock["volume"] = live_q.get("volume", stock.get("volume", 0))
+
+        p = float((stock.get("price") if stock else None) or live_q.get("price") or 0.0)
+        bar_metrics = self._fetch_real_bar_metrics(clean, p)
+
+        # Hydrate SEC/Nasdaq verified fundamentals if available
+        sec_fund = {}
+        try:
+            import sec_edgar_engine
+            sec_fund = sec_edgar_engine.compute_authentic_fundamentals(clean, p, live_q.get("name"))
+        except Exception:
+            sec_fund = {}
+
         if not stock:
-            p = live_q.get("price", 100.0)
             chg = live_q.get("changePercent", 0.0)
             stock = {
                 "ticker": clean,
-                "name": f"{clean} Corporation",
-                "sector": "Technology",
-                "industry": "Application Software",
+                "name": sec_fund.get("name") or live_q.get("name") or clean,
+                "sector": sec_fund.get("sector") or "Market Asset",
+                "industry": sec_fund.get("industry") or "Exchange Traded",
                 "country": "USA",
-                "exchange": "NASDAQ",
-                "marketCap": int(p * 250000000),
+                "exchange": sec_fund.get("exchange") or "US",
+                "marketCap": sec_fund.get("marketCap"),
                 "price": p,
                 "change": chg,
-                "volume": int(15000000 * random.uniform(0.8, 1.5)),
-                "avgVolume": 14000000,
-                "pe": round(p / 4.5, 1),
-                "fwdPe": round(p / 5.2, 1),
-                "peg": 1.45,
-                "ps": 6.8,
-                "pb": 5.4,
-                "pc": 34.2,
-                "pfcf": 28.5,
-                "eps": round(p / 25.0, 2),
-                "epsNextY": round(p / 21.0, 2),
-                "epsNextQ": round(p / 85.0, 2),
-                "epsThisY": 18.5,
-                "epsNext5Y": 14.2,
-                "dividend": 0.0,
-                "dividendYield": 0.0,
-                "beta": 1.15,
-                "atr": round(p * 0.025, 2),
-                "sma20": round(random.uniform(-1.5, 3.5), 2),
-                "sma50": round(random.uniform(-2.0, 6.0), 2),
-                "sma200": round(random.uniform(2.0, 15.0), 2),
-                "rsi": round(random.uniform(45.0, 65.0), 1),
-                "high52w": round(p * 1.12, 2),
-                "low52w": round(p * 0.75, 2),
-                "high52wDist": -10.7,
-                "low52wDist": 33.3,
-                "perfWeek": round(random.uniform(-1.0, 3.0), 2),
-                "perfMonth": round(random.uniform(1.0, 8.0), 2),
-                "perfQuart": round(random.uniform(2.0, 14.0), 2),
-                "perfHalf": round(random.uniform(5.0, 25.0), 2),
-                "perfYear": round(random.uniform(10.0, 45.0), 2),
-                "perfYtd": round(random.uniform(8.0, 38.0), 2),
-                "volatilityW": 2.15,
-                "volatilityM": 2.05,
-                "insiderOwn": 1.5,
-                "insiderTrans": 0.0,
-                "instOwn": 68.5,
-                "instTrans": 0.5,
-                "shortFloat": 1.45,
-                "shortRatio": 1.25,
-                "roa": 14.2,
-                "roe": 28.5,
-                "roi": 19.8,
-                "grossMargin": 68.5,
-                "operMargin": 28.5,
-                "profitMargin": 22.4,
-                "debtEq": 0.25,
-                "ltDebtEq": 0.20,
-                "currentRatio": 2.15,
-                "quickRatio": 2.05,
-                "recommendation": "Buy",
-                "targetPrice": round(p * 1.18, 2),
-                "signal": "Active Trend"
+                "volume": live_q.get("volume") or bar_metrics.get("volume") or 0,
+                "avgVolume": bar_metrics.get("avgVolume") or 0,
+                "pe": sec_fund.get("pe"),
+                "fwdPe": sec_fund.get("forwardPe"),
+                "peg": None,
+                "ps": None,
+                "pb": round(p / sec_fund["bookValue"], 2) if (sec_fund.get("bookValue") and sec_fund["bookValue"] > 0 and p > 0) else None,
+                "pc": None,
+                "pfcf": None,
+                "eps": sec_fund.get("eps"),
+                "epsNextY": None,
+                "epsNextQ": None,
+                "epsThisY": None,
+                "epsNext5Y": None,
+                "dividend": None,
+                "dividendYield": sec_fund.get("dividendYield"),
+                "beta": sec_fund.get("beta"),
+                "atr": bar_metrics.get("atr"),
+                "sma20": bar_metrics.get("sma20"),
+                "sma50": bar_metrics.get("sma50"),
+                "sma200": bar_metrics.get("sma200"),
+                "rsi": bar_metrics.get("rsi"),
+                "high52w": bar_metrics.get("high52w"),
+                "low52w": bar_metrics.get("low52w"),
+                "high52wDist": bar_metrics.get("high52wDist"),
+                "low52wDist": bar_metrics.get("low52wDist"),
+                "perfWeek": bar_metrics.get("perfWeek"),
+                "perfMonth": bar_metrics.get("perfMonth"),
+                "perfQuart": bar_metrics.get("perfQuart"),
+                "perfHalf": bar_metrics.get("perfHalf"),
+                "perfYear": bar_metrics.get("perfYear"),
+                "perfYtd": bar_metrics.get("perfYtd"),
+                "volatilityW": None,
+                "volatilityM": None,
+                "insiderOwn": None,
+                "insiderTrans": None,
+                "instOwn": None,
+                "instTrans": None,
+                "shortFloat": None,
+                "shortRatio": None,
+                "roa": None,
+                "roe": None,
+                "roi": None,
+                "grossMargin": sec_fund.get("grossMargin"),
+                "operMargin": sec_fund.get("operatingMargin"),
+                "profitMargin": sec_fund.get("profitMargin"),
+                "debtEq": sec_fund.get("debtToEquity"),
+                "ltDebtEq": sec_fund.get("debtToEquity"),
+                "currentRatio": None,
+                "quickRatio": None,
+                "recommendation": sec_fund.get("recommendation") or "N/A",
+                "targetPrice": sec_fund.get("oneYearTarget"),
+                "signal": "Verified Bars & Filings" if bar_metrics.get("isCalculatedFromBars") else "Live Quote Only",
+                "isCalculatedFromBars": bool(bar_metrics.get("isCalculatedFromBars")),
+                "dataSource": sec_fund.get("dataSource") or "Yahoo Finance v8 + Live Quote",
             }
+        else:
+            for k in ("sma20", "sma50", "sma200", "rsi", "atr", "high52w", "low52w", "high52wDist", "low52wDist", "perfWeek", "perfMonth", "perfQuart", "perfHalf", "perfYear", "perfYtd", "avgVolume"):
+                if bar_metrics.get(k) is not None:
+                    stock[k] = bar_metrics[k]
+            if sec_fund.get("status") == "ok":
+                for fk in ("pe", "eps", "marketCap", "dividendYield", "grossMargin", "operatingMargin", "profitMargin", "debtToEquity"):
+                    if sec_fund.get(fk) is not None:
+                        stock["operMargin" if fk == "operatingMargin" else ("debtEq" if fk == "debtToEquity" else fk)] = sec_fund[fk]
+            stock["isCalculatedFromBars"] = bool(bar_metrics.get("isCalculatedFromBars"))
 
         return {
             "success": True,
@@ -879,73 +969,19 @@ class FinvizEngine:
         }
 
     def generate_stream_tick(self) -> dict:
-        """Produce a real-time market tick event for SSE streaming from live quotes cache."""
-        tickers = list(self.stocks_db.keys())
-        if not tickers:
-            tickers = ["NVDA", "AAPL", "MSFT", "AMZN", "GOOGL", "META", "TSLA", "PLTR"]
-        picked = random.choice(tickers[:15])
+        """Deterministic round-robin emission across cached live market quotes (no random selection/alerts)."""
+        tickers = list(self.stocks_db.keys())[:15] or ["NVDA", "AAPL", "MSFT", "AMZN", "GOOGL", "META", "TSLA", "PLTR"]
+        cursor = getattr(self, "_stream_cursor", 0)
+        picked = tickers[cursor % len(tickers)]
+        self._stream_cursor = (cursor + 1) % len(tickers)
+
         with self.lock:
             live = self.live_quotes_cache.get(picked, {})
             stock = self.stocks_db.get(picked, {})
-            current_price = float(live.get("price") or stock.get("price") or 150.0)
+            current_price = float(live.get("price") or stock.get("price") or 0.0)
             chg = float(live.get("change") or 0.0)
             chg_pct = float(live.get("changePercent") or stock.get("change") or 0.0)
-            volume = int(live.get("volume") or stock.get("volume") or 25000000)
-
-        # Occasional real-time quant pattern detection event anchored to actual live price
-        if random.random() < 0.08:
-            alert_templates = [
-                {
-                    "ticker": "NVDA",
-                    "pattern": "Ascending Triangle (Bullish Accumulation)",
-                    "patternType": "ascending_triangle",
-                    "confidence": 94,
-                    "bias": "bullish",
-                    "description": "Higher lows pressing against horizontal resistance with expanding buy volume."
-                },
-                {
-                    "ticker": "TSLA",
-                    "pattern": "Double Bottom (W-Reversal)",
-                    "patternType": "double_bottom",
-                    "confidence": 89,
-                    "bias": "bullish",
-                    "description": "Two distinct rejection lows formed confirmed W-base with neckline breakout."
-                },
-                {
-                    "ticker": "AAPL",
-                    "pattern": "Ascending Triangle Breakout",
-                    "patternType": "ascending_triangle",
-                    "confidence": 91,
-                    "bias": "bullish",
-                    "description": "Rising trendline support converging into upper resistance corridor."
-                },
-                {
-                    "ticker": "AMD",
-                    "pattern": "Double Bottom (W-Reversal)",
-                    "patternType": "double_bottom",
-                    "confidence": 88,
-                    "bias": "bullish",
-                    "description": "Confirmed support floor retest with bullish momentum divergence."
-                }
-            ]
-            chosen = random.choice(alert_templates)
-            with self.lock:
-                c_live = self.live_quotes_cache.get(chosen["ticker"], {})
-                c_price = float(c_live.get("price") or self.stocks_db.get(chosen["ticker"], {}).get("price", 150.0))
-            return {
-                "type": "PATTERN_ALERT",
-                "ticker": chosen["ticker"],
-                "companyName": self.stocks_db.get(chosen["ticker"], {}).get("name", chosen["ticker"]),
-                "pattern": chosen["pattern"],
-                "patternType": chosen["patternType"],
-                "confidence": chosen["confidence"],
-                "bias": chosen["bias"],
-                "description": chosen["description"],
-                "price": c_price,
-                "targetPrice": round(c_price * 1.11, 2),
-                "stopLoss": round(c_price * 0.965, 2),
-                "timestamp": datetime.now(timezone.utc).isoformat()
-            }
+            volume = int(live.get("volume") or stock.get("volume") or 0)
 
         return {
             "type": "PRICE_TICK",
@@ -958,29 +994,57 @@ class FinvizEngine:
         }
 
     def get_patterns(self, ticker: str) -> dict:
-        """Automated Finviz Technical Pattern Recognition & Trendline Projection Engine."""
+        """Automated Finviz Technical Pattern Recognition computed directly from Yahoo v8 3mo real candles."""
         clean = ticker.strip().upper()
         stock = self.stocks_db.get(clean, {})
-        curr_price = float(stock.get("price", 150.0))
+        curr_price = float(stock.get("price", 0.0) or 0.0)
 
-        # Generate rolling 60-day deterministic candles anchored to current price
-        seed_val = sum(ord(c) for c in clean)
-        rng = random.Random(seed_val)
-        
         candles = []
-        base = curr_price * 0.88
-        for i in range(60):
-            day_trend = 0.0018 + (rng.random() - 0.48) * 0.02
-            base = max(5.0, base * (1.0 + day_trend))
-            high = base * (1.0 + rng.random() * 0.018)
-            low = base * (1.0 - rng.random() * 0.016)
-            close = low + (high - low) * rng.random()
-            candles.append({
-                "day": i,
-                "high": round(high, 2),
-                "low": round(low, 2),
-                "close": round(close, 2)
-            })
+        is_real_bars = False
+        try:
+            url = f"https://query1.finance.yahoo.com/v8/finance/chart/{urllib.parse.quote(clean)}?interval=1d&range=3mo"
+            req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0", "Accept": "application/json"})
+            with urllib.request.urlopen(req, timeout=4.0) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+                res = data.get("chart", {}).get("result", [{}])[0]
+                ind = res.get("indicators", {}).get("quote", [{}])[0]
+                closes = ind.get("close") or []
+                highs = ind.get("high") or []
+                lows = ind.get("low") or []
+                for idx_c in range(len(closes)):
+                    if closes[idx_c] is not None and highs[idx_c] is not None and lows[idx_c] is not None:
+                        candles.append({
+                            "day": len(candles),
+                            "high": round(float(highs[idx_c]), 2),
+                            "low": round(float(lows[idx_c]), 2),
+                            "close": round(float(closes[idx_c]), 2),
+                        })
+                if len(candles) >= 20:
+                    candles = candles[-60:]
+                    for i_c, item in enumerate(candles):
+                        item["day"] = i_c
+                    curr_price = candles[-1]["close"]
+                    is_real_bars = True
+        except Exception:
+            candles = []
+
+        if len(candles) < 15:
+            return {
+                "success": False,
+                "ticker": clean,
+                "currentPrice": curr_price,
+                "pattern": "Insufficient Historical Candles",
+                "patternType": "neutral",
+                "confidenceScore": 0,
+                "status": "Exchange historical candles unavailable for pivot regression",
+                "supportLevel": None,
+                "resistanceLevel": None,
+                "targetPrice": None,
+                "stopLoss": None,
+                "isRealBars": False,
+                "trendlines": {"support": [], "resistance": []},
+                "pivots": {"highs": [], "lows": []},
+            }
 
         # Find rolling swing highs and swing lows (local extrema)
         pivot_highs = []
@@ -1092,13 +1156,18 @@ class FinvizEngine:
             target = round(current_res, 2)
             stop_loss = round(current_sup, 2)
 
+        trend_conf = 82 if (is_double_bottom or abs(r_slope - s_slope) < 0.08) else 76
+        if curr_price > current_res:
+            trend_conf = 89
+
         return {
             "success": True,
             "ticker": clean,
+            "isRealBars": is_real_bars,
             "currentPrice": curr_price,
             "pattern": pattern,
             "patternType": pattern_type,
-            "confidenceScore": rng.randint(84, 96),
+            "confidenceScore": trend_conf,
             "status": status,
             "supportLevel": current_sup,
             "resistanceLevel": current_res,
@@ -1109,13 +1178,13 @@ class FinvizEngine:
             "trendlines": {
                 "support": [
                     {"day": 0, "price": round(s_intercept, 2)},
-                    {"day": 30, "price": round(s_slope * 30 + s_intercept, 2)},
-                    {"day": 60, "price": current_sup}
+                    {"day": len(candles) // 2, "price": round(s_slope * (len(candles) // 2) + s_intercept, 2)},
+                    {"day": len(candles) - 1, "price": current_sup}
                 ],
                 "resistance": [
                     {"day": 0, "price": round(r_intercept, 2)},
-                    {"day": 30, "price": round(r_slope * 30 + r_intercept, 2)},
-                    {"day": 60, "price": current_res}
+                    {"day": len(candles) // 2, "price": round(r_slope * (len(candles) // 2) + r_intercept, 2)},
+                    {"day": len(candles) - 1, "price": current_res}
                 ]
             },
             "pivots": {

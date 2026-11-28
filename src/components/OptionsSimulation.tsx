@@ -48,7 +48,7 @@ const OptionsSimulation: React.FC<OptionsSimulationProps> = ({ data }) => {
     const loadOptions = async () => {
       setLoading(true);
       try {
-        const result = await fetchOptions(data.ticker, expiration || undefined);
+        const result = await fetchOptions(data.ticker, expiration || undefined, currentPrice);
         if (!active) return;
         if (result) {
           setOptionsData(result);
@@ -57,7 +57,7 @@ const OptionsSimulation: React.FC<OptionsSimulationProps> = ({ data }) => {
           }
         }
       } catch (err) {
-        // Handled with resilient fallback inside service
+        // Handled with honest theoretical fallback inside service
       } finally {
         if (active) setLoading(false);
       }
@@ -66,7 +66,7 @@ const OptionsSimulation: React.FC<OptionsSimulationProps> = ({ data }) => {
     return () => {
       active = false;
     };
-  }, [data.ticker, expiration]);
+  }, [data.ticker, expiration, currentPrice]);
 
   const rawChain = optionsData?.options?.[0]?.[optionType] || [];
   const expirations = optionsData?.expirationDates || [];
@@ -211,8 +211,8 @@ const OptionsSimulation: React.FC<OptionsSimulationProps> = ({ data }) => {
                   Hull & Joshi Models
                 </span>
               </div>
-              <p className="text-xs font-bold text-zinc-500 uppercase tracking-widest mt-0.5">
-                {data.ticker} · Spot ${currentPrice.toFixed(2)} · Vol Surface & Analytical Greeks
+              <p className="text-xs font-bold text-zinc-500 uppercase tracking-widest mt-0.5 tabular-nums">
+                {data.ticker} · Spot ${currentPrice.toFixed(2)} · {optionsData?.isAuthenticData ? (optionsData?.dataSource || 'Nasdaq Live Listed Chain') : 'Theoretical Black-Scholes Model Estimate · No Listed Chain'}
               </p>
             </div>
           </div>
@@ -442,6 +442,8 @@ const OptionsSimulation: React.FC<OptionsSimulationProps> = ({ data }) => {
               <tr className="bg-zinc-900/70 border-b border-zinc-800 text-[10px] font-black text-zinc-500 uppercase tracking-widest">
                 <th className="p-3.5">Strike</th>
                 <th className="p-3.5 text-right">Market Price</th>
+                <th className="p-3.5 text-right">Bid / Ask</th>
+                <th className="p-3.5 text-right">Open Int</th>
                 <th className="p-3.5 text-right">BSM Theo</th>
                 <th className="p-3.5 text-right">American CRR</th>
                 <th className="p-3.5 text-right">Delta (Δ)</th>
@@ -455,6 +457,9 @@ const OptionsSimulation: React.FC<OptionsSimulationProps> = ({ data }) => {
               {filteredChain.map((opt: any, i: number) => {
                 const isSelected = opt.strike === selectedStrike;
                 const isATM = Math.abs(opt.strike - currentPrice) < currentPrice * 0.015;
+                const isEstimateRow = opt.isModelEstimate || optionsData?.isModelEstimate;
+                const hasBidAsk = !isEstimateRow && (Number(opt.bid) > 0 || Number(opt.ask) > 0);
+                const openIntVal = Number(opt.openInterest || 0);
 
                 return (
                   <tr 
@@ -466,7 +471,7 @@ const OptionsSimulation: React.FC<OptionsSimulationProps> = ({ data }) => {
                   >
                     <td className="p-3.5">
                       <div className="flex items-center gap-2">
-                        <span className={`text-sm font-black font-mono ${isATM ? 'text-purple-400' : isSelected ? 'text-white' : 'text-zinc-200'}`}>
+                        <span className={`text-sm font-black font-mono tabular-nums ${isATM ? 'text-purple-400' : isSelected ? 'text-white' : 'text-zinc-200'}`}>
                           ${opt.strike.toFixed(2)}
                         </span>
                         {isATM && (
@@ -478,25 +483,35 @@ const OptionsSimulation: React.FC<OptionsSimulationProps> = ({ data }) => {
                       </div>
                     </td>
                     <td className="p-3.5 text-right">
-                      <span className="text-sm font-bold font-mono text-zinc-100">${(opt.lastPrice || opt.bsPrice).toFixed(2)}</span>
+                      <span className="text-sm font-bold font-mono tabular-nums text-zinc-100">${(opt.lastPrice || opt.bsPrice).toFixed(2)}</span>
                     </td>
                     <td className="p-3.5 text-right">
-                      <span className="text-xs font-mono font-bold text-zinc-300">${opt.bsPrice.toFixed(2)}</span>
+                      <span className="text-xs font-mono tabular-nums text-zinc-400">
+                        {hasBidAsk ? `$${Number(opt.bid || 0).toFixed(2)} / $${Number(opt.ask || 0).toFixed(2)}` : '--'}
+                      </span>
                     </td>
                     <td className="p-3.5 text-right">
-                      <span className="text-xs font-mono font-bold text-emerald-400">${opt.crrPrice.toFixed(2)}</span>
+                      <span className="text-xs font-mono tabular-nums text-zinc-300">
+                        {!isEstimateRow && openIntVal > 0 ? openIntVal.toLocaleString() : '--'}
+                      </span>
                     </td>
                     <td className="p-3.5 text-right">
-                      <span className="text-xs font-mono text-zinc-300">{opt.delta.toFixed(3)}</span>
+                      <span className="text-xs font-mono tabular-nums font-bold text-zinc-300">${opt.bsPrice.toFixed(2)}</span>
                     </td>
                     <td className="p-3.5 text-right">
-                      <span className="text-xs font-mono text-zinc-400">{opt.gamma.toFixed(4)}</span>
+                      <span className="text-xs font-mono tabular-nums font-bold text-emerald-400">${opt.crrPrice.toFixed(2)}</span>
                     </td>
                     <td className="p-3.5 text-right">
-                      <span className="text-xs font-mono text-rose-400">${opt.theta.toFixed(3)}</span>
+                      <span className="text-xs font-mono tabular-nums text-zinc-300">{opt.delta.toFixed(3)}</span>
                     </td>
                     <td className="p-3.5 text-right">
-                      <span className="text-xs font-mono text-zinc-400">{((opt.impliedVolatility || 0) * 100).toFixed(1)}%</span>
+                      <span className="text-xs font-mono tabular-nums text-zinc-400">{opt.gamma.toFixed(4)}</span>
+                    </td>
+                    <td className="p-3.5 text-right">
+                      <span className="text-xs font-mono tabular-nums text-rose-400">${opt.theta.toFixed(3)}</span>
+                    </td>
+                    <td className="p-3.5 text-right">
+                      <span className="text-xs font-mono tabular-nums text-zinc-400">{((opt.impliedVolatility || 0) * 100).toFixed(1)}%</span>
                     </td>
                     <td className="p-3.5 text-center">
                       <button 
@@ -518,7 +533,7 @@ const OptionsSimulation: React.FC<OptionsSimulationProps> = ({ data }) => {
               })}
               {filteredChain.length === 0 && !loading && (
                 <tr>
-                  <td colSpan={9} className="p-8 text-center text-zinc-500 text-sm">
+                  <td colSpan={11} className="p-8 text-center text-zinc-500 text-sm">
                     No derivatives chain available for this expiration.
                   </td>
                 </tr>

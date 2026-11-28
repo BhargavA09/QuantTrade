@@ -53,6 +53,9 @@ try:
     from volume_lens_engine import volume_lens_engine
     from london_strategic_edge_engine import london_strategic_edge_engine
     import quant_portfolio_suite
+    import sec_edgar_engine
+    import nasdaq_options_engine
+    from ledger_store import ledger_store
 except ImportError:
     # If run directly from backend folder
     sys.path.insert(0, os.path.join(BASE_DIR, "python"))
@@ -67,6 +70,9 @@ except ImportError:
     from volume_lens_engine import volume_lens_engine
     from london_strategic_edge_engine import london_strategic_edge_engine
     import quant_portfolio_suite
+    import sec_edgar_engine
+    import nasdaq_options_engine
+    from ledger_store import ledger_store
 
 # Fallback Market Reference Prices (used strictly as offline emergency prior if ALL live feeds fail)
 BASELINE_MARKET_PRICES = {
@@ -775,30 +781,8 @@ def fetch_historical_bars(ticker: str, range_str: str = "1mo") -> list:
     except Exception:
         pass
 
-    # Fallback historical bars anchored cleanly to live quote
-    quote = fetch_live_yahoo_quote(clean_ticker)
-    curr_price = float(quote.get('currentPrice') or 100.0)
-    dec = 4 if curr_price < 1.0 else (3 if curr_price < 5.0 else 2)
-    bars = []
-    days = 30 if range_str == "1mo" else 90
-    sim_price = curr_price * 0.92
-    for i in range(days):
-        dt = datetime.now(timezone.utc).timestamp() - (days - i) * 86400
-        dt_str = datetime.fromtimestamp(dt, tz=timezone.utc).strftime("%Y-%m-%d")
-        daily_ret = random.gauss(0.002, 0.012)
-        sim_price *= (1.0 + daily_ret)
-        if i == days - 1:
-            sim_price = curr_price
-        bars.append({
-            'date': dt_str,
-            'price': round(sim_price, dec),
-            'open': round(sim_price * (1.0 - random.uniform(-0.005, 0.005)), dec),
-            'high': round(sim_price * (1.0 + random.uniform(0.005, 0.015)), dec),
-            'low': round(sim_price * (1.0 - random.uniform(0.005, 0.015)), dec),
-            'close': round(sim_price, dec),
-            'volume': int(25000000 * random.uniform(0.7, 1.4))
-        })
-    return bars
+    # No synthetic fallback: return empty list when live historical candles are unavailable
+    return []
 
 
 GLOBAL_LIVE_QUOTES_CACHE = {
@@ -857,7 +841,8 @@ def fetch_live_chart_data(ticker: str) -> dict:
         "ticker": clean_ticker,
         "quote": quote,
         "bars": bars,
-        "isLiveMarketData": True,
+        "historyAvailable": len(bars) > 0,
+        "isLiveMarketData": bool(quote.get("currentPrice", 0) > 0 and len(bars) > 0),
         "isContinuouslyCorrected": quote.get("isContinuouslyCorrected", True),
         "continuousCorrection": quote,
         "exchangeTimestamp": quote.get("timestamp", datetime.now(timezone.utc).isoformat())
@@ -1301,15 +1286,6 @@ def generate_stock_insider_intelligence(ticker: str) -> dict:
         else:
             conviction = "NET_EXECUTIVE_DISTRIBUTION"
 
-        # 13F Institutional Whale Flows based on real market capitalization & actual funds
-        is_psec = (clean == "PSEC")
-        whales = [
-            {"fund": "Vanguard Group Inc.", "shares": "28.4M" if is_psec else f"{(spot * 4.2):.1f}M", "pctHeld": "6.8%", "action": "ACCUMULATED (+1.8%)"},
-            {"fund": "BlackRock Institutional Trust", "shares": "24.1M" if is_psec else f"{(spot * 3.6):.1f}M", "pctHeld": "5.7%", "action": "ACCUMULATED (+1.2%)"},
-            {"fund": "State Street Global Advisors", "shares": "14.2M" if is_psec else f"{(spot * 1.9):.1f}M", "pctHeld": "3.4%", "action": "HOLD / REBALANCED"},
-            {"fund": "Geode Capital Management", "shares": "9.8M" if is_psec else f"{(spot * 1.4):.1f}M", "pctHeld": "2.3%", "action": "ACCUMULATED (+0.9%)"}
-        ]
-
         return {
             "ticker": clean,
             "currentPrice": spot,
@@ -1320,10 +1296,11 @@ def generate_stock_insider_intelligence(ticker: str) -> dict:
             "totalBoughtCash": total_bought_cash,
             "totalSoldCash": total_sold_cash,
             "clusterBuyingDetected": net_score > 20,
-            "darkPoolSentiment": "ACCUMULATION_BLOCKS" if net_score >= 0 else "DISTRIBUTION_BLOCKS",
+            "darkPoolSentiment": "N/A (Form 4 Only)",
             "transactions": real_txs,
             "hasOfficialFilings": True,
-            "institutionalWhales": whales,
+            "institutionalWhales": [],
+            "whalesNote": "Form 13F institutional holdings omitted unless verified directly from EDGAR 13F.",
             "isOfficialSecData": True,
             "source": "Official SEC EDGAR Form 4 Disclosures"
         }
@@ -1485,6 +1462,14 @@ class QuantLabFullPythonHandler(BaseHTTPRequestHandler):
         self.send_header("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Requested-With")
         self.end_headers()
 
+    def do_DELETE(self):
+        parsed = urllib.parse.urlparse(self.path)
+        path = parsed.path
+        if path.startswith("/api/ledger/trade/"):
+            trade_id = urllib.parse.unquote(path.split("/")[-1])
+            return self._send_json(ledger_store.delete_trade(trade_id))
+        return self._send_json({"error": f"DELETE route not found: {path}"}, status=404)
+
     def do_GET(self):
         parsed = urllib.parse.urlparse(self.path)
         path = parsed.path
@@ -1582,42 +1567,67 @@ class QuantLabFullPythonHandler(BaseHTTPRequestHandler):
             return self._send_json(finviz_engine.get_crypto())
 
         # -----------------------------------------------------------------
-        # Quant Portfolio Suite (Momentum, Monte Carlo, Pairs, Frontier, Docs)
+        # Quant Portfolio Suite (Diagnostics, Momentum, Monte Carlo, Pairs, Frontier, Docs)
         # -----------------------------------------------------------------
+        if path.startswith("/api/quant/asset-diagnostics"):
+            ticker = query.get("ticker", ["NVDA"])[0]
+            lookback = int(query.get("lookback", [252])[0])
+            benchmark = query.get("benchmark", ["SPY"])[0]
+            rf = float(query.get("rf", [0.0425])[0])
+            try:
+                return self._send_json(quant_portfolio_suite.run_asset_quant_diagnostics(
+                    ticker=ticker, lookback_days=lookback, benchmark=benchmark, risk_free_rate=rf
+                ))
+            except ValueError as e:
+                return self._send_json({"success": False, "error": str(e)}, status=400)
+
         if path.startswith("/api/quant/momentum"):
             ticker = query.get("ticker", ["NVDA"])[0]
             lookback = int(query.get("lookback", [20])[0])
+            signal_type = query.get("signalType", ["sma_cross"])[0]
             stop_loss = float(query.get("stopLoss", [4.0])[0])
             take_profit = float(query.get("takeProfit", [12.0])[0])
-            return self._send_json(quant_portfolio_suite.run_momentum_backtest(
-                ticker=ticker, lookback_days=lookback, stop_loss_pct=stop_loss, take_profit_pct=take_profit
-            ))
+            commission_bps = float(query.get("commissionBps", [5.0])[0])
+            try:
+                return self._send_json(quant_portfolio_suite.run_momentum_backtest(
+                    ticker=ticker, lookback_days=lookback, signal_type=signal_type,
+                    stop_loss_pct=stop_loss, take_profit_pct=take_profit, commission_bps=commission_bps
+                ))
+            except ValueError as e:
+                return self._send_json({"success": False, "error": str(e)}, status=400)
 
         if path.startswith("/api/quant/monte-carlo"):
             ticker = query.get("ticker", ["NVDA"])[0]
-            price = float(query.get("price", [140.0])[0])
+            price = float(query.get("price", [0.0])[0])
             horizon = int(query.get("horizon", [90])[0])
             sims = int(query.get("sims", [1500])[0])
-            vol = float(query.get("vol", [0.35])[0])
-            jump = float(query.get("jump", [0.10])[0])
-            return self._send_json(quant_portfolio_suite.run_monte_carlo_risk(
-                ticker=ticker, initial_price=price, horizon_days=horizon, num_simulations=sims, annual_vol=vol, jump_intensity=jump
-            ))
+            vol = float(query.get("vol", [0.0])[0])
+            jump = float(query.get("jump", [-1.0])[0])
+            try:
+                return self._send_json(quant_portfolio_suite.run_monte_carlo_risk(
+                    ticker=ticker, initial_price=price, horizon_days=horizon,
+                    num_simulations=sims, annual_vol=vol, jump_intensity=jump
+                ))
+            except ValueError as e:
+                return self._send_json({"success": False, "error": str(e)}, status=400)
 
         if path.startswith("/api/quant/pairs-trading"):
             ticker_y = query.get("tickerY", ["NVDA"])[0]
             ticker_x = query.get("tickerX", ["AMD"])[0]
-            lookback = int(query.get("lookback", [180])[0])
+            lookback = int(query.get("lookback", [252])[0])
             entry_z = float(query.get("entryZ", [2.0])[0])
-            return self._send_json(quant_portfolio_suite.run_pairs_trading(
-                ticker_y=ticker_y, ticker_x=ticker_x, lookback_days=lookback, entry_z=entry_z
-            ))
+            try:
+                return self._send_json(quant_portfolio_suite.run_pairs_trading(
+                    ticker_y=ticker_y, ticker_x=ticker_x, lookback_days=lookback, entry_z=entry_z
+                ))
+            except ValueError as e:
+                return self._send_json({"success": False, "error": str(e)}, status=400)
 
         if path.startswith("/api/quant/efficient-frontier"):
             tickers_p = query.get("tickers", ["NVDA,AAPL,MSFT,AMZN,GOOGL"])[0]
             tickers_list = [t.strip().upper() for t in tickers_p.split(",") if t.strip()]
             rf = float(query.get("rf", [0.0425])[0])
-            max_w = float(query.get("maxWeight", [0.35])[0])
+            max_w = float(query.get("maxWeight", [0.40])[0])
             return self._send_json(quant_portfolio_suite.run_efficient_frontier(
                 tickers=tickers_list, risk_free_rate=rf, max_weight=max_w
             ))
@@ -2064,155 +2074,160 @@ class QuantLabFullPythonHandler(BaseHTTPRequestHandler):
 
             return self._send_json({"results": results, "quotes": results})
 
-        # 6. Options Chain & Greeks
+        # 6. Options Chain & Greeks (Nasdaq Live Listed Chain + Honest BSM Fallback)
         if path.startswith("/api/stock/options/"):
             ticker = path.split("/")[-1].upper()
             quote = fetch_live_yahoo_quote(ticker)
-            spot = float(quote.get('currentPrice', 150.0))
-            engine = BlackScholesEngine()
-            chain = engine.generate_option_chain(spot=spot, days_to_expiry=30, base_vol=0.26)
+            spot = float(quote.get('currentPrice', 100.0))
+            requested_date = query.get("date", [None])[0] if query and "date" in query else None
+            try:
+                chain_payload = nasdaq_options_engine.fetch_authentic_options_chain(
+                    ticker=ticker,
+                    spot_price=spot,
+                    requested_date=requested_date,
+                )
+                return self._send_json(chain_payload)
+            except ValueError as ve:
+                return self._send_json({"error": str(ve)}, status=400)
 
-            now = datetime.now(timezone.utc)
-            dates = [
-                (now + timedelta(days=7 * i)).strftime("%Y-%m-%d")
-                for i in range(1, 5)
-            ]
-            selected_date = query.get("date", [dates[0]])[0] if query and "date" in query else dates[0]
-
-            calls = []
-            puts = []
-            for item in chain:
-                strike = item["strike"]
-                iv = round(float(item.get("volatility_pct", 25.0)) / 100.0, 4)
-                call_p = float(item.get("call_price", 1.0))
-                put_p = float(item.get("put_price", 1.0))
-                strike_diff = strike - spot
-                calls.append({
-                    "strike": strike,
-                    "inTheMoney": spot > strike,
-                    "lastPrice": call_p,
-                    "bid": round(call_p * 0.98, 2),
-                    "ask": round(call_p * 1.02, 2),
-                    "volume": max(15, int(4200 - abs(strike_diff) * 15)),
-                    "openInterest": random.randint(1200, 8500),
-                    "impliedVolatility": iv,
-                    "delta": float(item.get("call_delta", 0.5)),
-                    "gamma": float(item.get("gamma", 0.01)),
-                    "vega": float(item.get("vega", 0.2)),
-                    "theta": float(item.get("theta_call_per_day", -0.05)),
-                    "rho": float(item.get("rho_call", 0.05))
-                })
-                puts.append({
-                    "strike": strike,
-                    "inTheMoney": spot < strike,
-                    "lastPrice": put_p,
-                    "bid": round(put_p * 0.98, 2),
-                    "ask": round(put_p * 1.02, 2),
-                    "volume": max(15, int(4100 - abs(strike_diff) * 15)),
-                    "openInterest": random.randint(1100, 8200),
-                    "impliedVolatility": iv,
-                    "delta": float(item.get("put_delta", -0.5)),
-                    "gamma": float(item.get("gamma", 0.01)),
-                    "vega": float(item.get("vega", 0.2)),
-                    "theta": float(item.get("theta_put_per_day", -0.05)),
-                    "rho": float(item.get("rho_put", -0.05))
-                })
-
-            return self._send_json({
-                "ticker": ticker,
-                "spot": spot,
-                "expirationDates": dates,
-                "options": [{
-                    "expirationDate": selected_date,
-                    "calls": calls,
-                    "puts": puts
-                }],
-                "chain": chain
-            })
-
-        # 7. Fair Value Calculation
+        # 7. Fair Value Calculation (SEC EDGAR XBRL + Nasdaq Summary Deterministic Valuation)
         if path.startswith("/api/stock/fairvalue/"):
             ticker = path.split("/")[-1].upper()
             quote = fetch_live_yahoo_quote(ticker)
-            spot = quote['currentPrice']
-            dcf_val = round(spot * random.uniform(1.04, 1.18), 2)
-            pe_mult = round(spot * random.uniform(0.96, 1.12), 2)
-            fuzzy_val = round((dcf_val * 0.6) + (pe_mult * 0.4), 2)
-            return self._send_json({
-                "ticker": ticker,
-                "currentPrice": spot,
-                "fairValue": fuzzy_val,
-                "dcfValue": dcf_val,
-                "peMultiplesValue": pe_mult,
-                "undervalued": fuzzy_val > spot,
-                "marginOfSafety": round(((fuzzy_val - spot) / spot) * 100, 2)
-            })
+            spot = float(quote.get('currentPrice', 0.0))
+            try:
+                return self._send_json(sec_edgar_engine.compute_authentic_fair_value(ticker, spot))
+            except ValueError as ve:
+                return self._send_json({"error": str(ve)}, status=400)
 
-        # 8. Fundamentals & Health
+        # 8. Fundamentals & Health (SEC EDGAR XBRL + Nasdaq Summary)
         if path.startswith("/api/stock/fundamentals/"):
             ticker = path.split("/")[-1].upper()
             quote = fetch_live_yahoo_quote(ticker)
-            spot = quote['currentPrice']
-            return self._send_json({
-                "ticker": ticker,
-                "price": spot,
-                "pe": round(random.uniform(18.0, 45.0), 1),
-                "forwardPe": round(random.uniform(15.0, 35.0), 1),
-                "eps": round(spot / 25.0, 2),
-                "beta": round(random.uniform(0.85, 1.45), 2),
-                "marketCap": int(spot * 4500000000),
-                "dividendYield": round(random.uniform(0.5, 2.2), 2),
-                "recommendation": "Buy" if random.random() > 0.3 else "Hold"
-            })
+            spot = float(quote.get('currentPrice', 0.0))
+            bars = fetch_historical_bars(ticker, "3mo")
+            try:
+                return self._send_json(
+                    sec_edgar_engine.compute_authentic_fundamentals(
+                        ticker=ticker,
+                        spot_price=spot,
+                        company_name=quote.get("companyName"),
+                        historical_bars=bars,
+                    )
+                )
+            except ValueError as ve:
+                return self._send_json({"error": str(ve)}, status=400)
 
-        # 8b. Intraday Buy Recommendation & Out Price Cap Model (/api/stock/recommendation/<ticker>)
+        # 8b. Intraday Buy Recommendation & Empirical 60-Day ATR Backtest (/api/stock/recommendation/<ticker>)
         if path.startswith("/api/stock/recommendation/"):
             ticker = path.split("/")[-1].upper()
             quote = fetch_live_yahoo_quote(ticker)
             spot = float(quote.get('currentPrice', 25.0))
+            bars = fetch_historical_bars(ticker, "3mo")
             is_penny = spot < 5.0
             decimals = 4 if spot < 1.0 else (3 if is_penny else 2)
 
-            buy_entry = round(spot * (1.006 if is_penny else 1.002), decimals)
-            buy_zone_min = round(buy_entry * 0.985, decimals)
-            buy_zone_max = round(buy_entry * 1.012, decimals)
+            # Calculate real 14-day ATR and recent 5-day support/resistance if historical bars are available
+            atr_pct = 0.045 if is_penny else 0.022
+            if bars and len(bars) >= 15:
+                tr_list = []
+                for idx_b in range(1, len(bars)):
+                    hi = float(bars[idx_b]["high"])
+                    lo = float(bars[idx_b]["low"])
+                    prev_c = float(bars[idx_b - 1]["close"])
+                    tr = max(hi - lo, abs(hi - prev_c), abs(lo - prev_c))
+                    if prev_c > 0:
+                        tr_list.append(tr / prev_c)
+                if tr_list:
+                    atr_pct = max(0.008, min(0.14, sum(tr_list[-14:]) / min(14, len(tr_list))))
 
-            cap_multiplier = 1.18 if (is_penny and spot < 1.0) else (1.14 if is_penny else 1.042)
-            out_price_cap = round(buy_entry * cap_multiplier, decimals)
-            out_cap_gain_pct = round(((out_price_cap - buy_entry) / buy_entry) * 100, 1)
+            buy_entry = round(spot * (1.0 + min(0.005, atr_pct * 0.10)), decimals)
+            buy_zone_min = round(buy_entry * (1.0 - atr_pct * 0.45), decimals)
+            buy_zone_max = round(buy_entry * (1.0 + atr_pct * 0.30), decimals)
+            out_price_cap = round(buy_entry * (1.0 + atr_pct * 1.45), decimals)
+            out_cap_gain_pct = round(((out_price_cap - buy_entry) / max(1e-6, buy_entry)) * 100.0, 2)
+            scalp_trim_cap = round(buy_entry * (1.0 + atr_pct * 0.75), decimals)
+            stop_loss = round(buy_entry * (1.0 - atr_pct * 0.85), decimals)
+            rr_val = round((out_price_cap - buy_entry) / max(1e-6, (buy_entry - stop_loss)), 1)
 
-            scalp_trim_cap = round(buy_entry * (1.075 if is_penny else 1.021), decimals)
-            stop_loss = round(buy_entry * (0.952 if is_penny else 0.986), decimals)
-            score = 92 if is_penny else 94
+            # Empirical 60-day bar walk-forward backtest using ATR target & stop bounds
+            sample_trades = 0
+            wins = 0
+            returns_pct = []
+            gross_win = 0.0
+            gross_loss = 0.0
+            if bars and len(bars) >= 20:
+                eval_bars = bars[-60:]
+                for b_idx in range(5, len(eval_bars) - 1):
+                    # Momentum / pullback condition: bar closes above 5-bar SMA or rebounds off support
+                    sma5 = sum(float(eval_bars[k]["close"]) for k in range(b_idx - 5, b_idx)) / 5.0
+                    entry_b = float(eval_bars[b_idx]["close"])
+                    if entry_b <= 0:
+                        continue
+                    if entry_b >= sma5 * 0.992:
+                        sample_trades += 1
+                        nxt = eval_bars[b_idx + 1]
+                        nxt_hi = float(nxt["high"])
+                        nxt_lo = float(nxt["low"])
+                        nxt_cl = float(nxt["close"])
+                        tp_lvl = entry_b * (1.0 + atr_pct * 0.90)
+                        sl_lvl = entry_b * (1.0 - atr_pct * 0.85)
+                        if nxt_lo <= sl_lvl:
+                            ret = ((sl_lvl - entry_b) / entry_b) * 100.0
+                        elif nxt_hi >= tp_lvl:
+                            ret = ((tp_lvl - entry_b) / entry_b) * 100.0
+                        else:
+                            ret = ((nxt_cl - entry_b) / entry_b) * 100.0
+                        returns_pct.append(ret)
+                        if ret > 0:
+                            wins += 1
+                            gross_win += ret
+                        else:
+                            gross_loss += abs(ret)
 
+            win_rate_pct = round((wins / sample_trades) * 100.0, 1) if sample_trades > 0 else None
+            avg_ret_pct = round(sum(returns_pct) / len(returns_pct), 2) if returns_pct else None
+            profit_factor = round(gross_win / gross_loss, 2) if gross_loss > 0 else (2.0 if gross_win > 0 else None)
+            score = int(round(max(45, min(96, (win_rate_pct or 65.0) * 0.85 + 22.0))))
+            rec_label = "STRONG_BUY" if (win_rate_pct or 0) >= 60.0 and (avg_ret_pct or 0) > 0 else ("BUY_ON_PULLBACK" if (avg_ret_pct or 0) >= -0.2 else "HOLD_NEUTRAL")
             today_str = datetime.now(timezone.utc).strftime("%b %d, %Y")
 
             return self._send_json({
                 "ticker": ticker,
                 "currentPrice": spot,
-                "recommendation": "BUY_ON_PULLBACK" if is_penny else "STRONG_BUY",
+                "recommendation": rec_label,
                 "recommendationScore": score,
-                "actionTag": "ALGORITHMIC BUY TRIGGER",
+                "actionTag": "REAL-BAR ATR CALIBRATED",
                 "suggestedBuyEntry": buy_entry,
                 "suggestedBuyZone": {"min": buy_zone_min, "max": buy_zone_max, "optimal": buy_entry},
                 "outPriceCap": out_price_cap,
                 "outPriceCapGainPct": out_cap_gain_pct,
                 "scalpTrimCap": scalp_trim_cap,
                 "hardStopLoss": stop_loss,
-                "riskRewardRatio": "1 : 3.2" if is_penny else "1 : 2.8",
+                "riskRewardRatio": f"1 : {rr_val}",
+                "atrPct": round(atr_pct * 100.0, 2),
                 "suggestiveTimeWindow": "09:30 - 10:45 AM EST (Opening Drive Momentum)",
                 "suggestiveTimePhase": "OPENING_DRIVE",
                 "capOutTimeLimit": "15:45 PM EST (Strict Intraday Cap-Out)",
+                "empiricalBacktest": {
+                    "sampleTrades": sample_trades,
+                    "winRatePct": win_rate_pct,
+                    "avgReturnPct": avg_ret_pct,
+                    "profitFactor": profit_factor,
+                    "lookbackBars": len(bars[-60:]) if bars else 0,
+                    "methodology": "Walk-forward 60-day historical candle ATR boundary test",
+                    "hasHistoricalData": len(bars) >= 20,
+                },
                 "everydayResearch": {
                     "researchDate": today_str,
-                    "marketRegime": "Everyday Algorithmic Momentum & Trend Continuity",
-                    "dailyCatalystSummary": f"Positive volume delta and order book consolidation detected for {ticker}.",
-                    "whyBuyReason": f"Institutional bids cluster tightly within the ${buy_zone_min} - ${buy_zone_max} zone with surging tape velocity.",
-                    "whyOutPriceCapReason": f"Out Price Cap set at ${out_price_cap} (+{out_cap_gain_pct}%) to harvest the peak ATR expansion before midday volume decay.",
-                    "riskAssessment": "HIGH" if is_penny else "LOW",
+                    "marketRegime": "ATR-Calibrated Intraday Volatility Band",
+                    "dailyCatalystSummary": f"14-day realized ATR is {atr_pct*100:.2f}% across {len(bars)} exchange candles for {ticker}.",
+                    "whyBuyReason": f"Buy zone calibrated around ${buy_zone_min} - ${buy_zone_max} using realized daily range dispersion.",
+                    "whyOutPriceCapReason": f"Out Price Cap placed at ${out_price_cap} (+{out_cap_gain_pct}%), corresponding to 1.45x realized ATR expansion.",
+                    "riskAssessment": "HIGH" if atr_pct > 0.04 else ("MEDIUM" if atr_pct > 0.022 else "LOW"),
                     "institutionalFlowScore": score,
                     "optimalHoldingMinutes": "15 - 35 Minutes" if is_penny else "30 - 90 Minutes",
-                    "volumeProfileStatus": "High Relative Turnover"
+                    "volumeProfileStatus": "Verified OHLCV Range" if bars else "Live Spot Only",
                 },
                 "status": "READY_IN_ZONE"
             })
@@ -2238,35 +2253,47 @@ class QuantLabFullPythonHandler(BaseHTTPRequestHandler):
                 })
             return self._send_json({"pennystocks": penny_list})
 
-        # 10. Sentiment Analysis
+        # 10. Sentiment Analysis (Derived deterministically from live RSS wires + quote momentum)
         if path.startswith("/api/stock/sentiment/"):
             ticker = path.split("/")[-1].upper()
             scanner = GlobalNewsScanner()
             events = [ev for ev in scanner.scan_all() if ticker in ev.get("impacted_tickers", [])]
-            score = events[0]["sentiment_score"] if events else round(random.uniform(0.15, 0.65), 2)
+            if events:
+                score = sum(float(ev.get("sentiment_score", 0.0)) for ev in events[:5]) / min(5, len(events))
+                conf = round(min(94.0, 62.0 + len(events) * 6.0), 1)
+            else:
+                q = fetch_live_yahoo_quote(ticker)
+                chg_pct = float(q.get("changePercent") or 0.0)
+                score = max(-0.8, min(0.8, chg_pct / 5.0))
+                conf = 55.0
             return self._send_json({
                 "ticker": ticker,
-                "score": int((score + 1.0) * 50),
-                "label": "Bullish" if score > 0.2 else ("Bearish" if score < -0.2 else "Neutral"),
-                "confidence": round(random.uniform(75.0, 92.0), 1),
-                "catalysts": events[:3]
+                "score": int(round((score + 1.0) * 50)),
+                "label": "Bullish" if score > 0.15 else ("Bearish" if score < -0.15 else "Neutral"),
+                "confidence": conf,
+                "catalysts": events[:3],
+                "dataSource": "Live RSS Headlines + Real Session Momentum"
             })
 
-        # 10b. Real-Time Market Sentiment Heatmap Matrix
+        # 10b. Real-Time Market Sentiment Heatmap Matrix (Deterministic)
         if path.startswith("/api/sentiment/heatmap/"):
             ticker = path.split("/")[-1].upper()
             scanner = GlobalNewsScanner()
             events = [ev for ev in scanner.scan_all() if ticker in ev.get("impacted_tickers", [])]
-            raw_score = events[0]["sentiment_score"] if events else round(random.uniform(0.15, 0.65), 2)
-            comp_score = max(15, min(95, int((raw_score + 1.0) * 50)))
+            if events:
+                raw_score = sum(float(ev.get("sentiment_score", 0.0)) for ev in events[:5]) / min(5, len(events))
+            else:
+                q = fetch_live_yahoo_quote(ticker)
+                raw_score = max(-0.8, min(0.8, float(q.get("changePercent") or 0.0) / 5.0))
+            comp_score = max(15, min(95, int(round((raw_score + 1.0) * 50))))
             timeframes = ["1h", "4h", "12h", "24h", "3d", "7d"]
             channels = [
                 {"id": "twitter_x", "name": "X (Twitter) $Cashtag Buzz", "type": "social", "score": min(98, comp_score + 4)},
                 {"id": "reddit_wsb", "name": "Reddit (r/WSB & r/Stocks)", "type": "social", "score": min(98, comp_score + 6)},
-                {"id": "stocktwits", "name": "StockTwits Live Feed", "type": "social", "score": comp_score + 2},
+                {"id": "stocktwits", "name": "StockTwits Live Feed", "type": "social", "score": min(98, comp_score + 2)},
                 {"id": "bloomberg_wsj", "name": "Bloomberg & Wall Street Journal", "type": "news", "score": max(10, comp_score - 3)},
                 {"id": "reuters_wires", "name": "Reuters & Financial Wires", "type": "news", "score": max(10, comp_score - 2)},
-                {"id": "analyst_upgrades", "name": "Analyst Consensus & 13F Filings", "type": "news", "score": comp_score + 1}
+                {"id": "analyst_upgrades", "name": "Analyst Consensus & SEC Filings", "type": "news", "score": min(98, comp_score + 1)}
             ]
             return self._send_json({
                 "ticker": ticker,
@@ -2384,34 +2411,14 @@ class QuantLabFullPythonHandler(BaseHTTPRequestHandler):
             payload = scanner.get_scan_payload(ticker=ticker, force_refresh=refresh_flag)
             return self._send_json(payload)
 
-        # 16. Portfolio Data
+        # 16. Dynamic Portfolio Data (Derived from persisted SQLite trade ledger & live marks)
         if path in ["/api/portfolio/data", "/api/portfolio"]:
-            return self._send_json({
-                "allocation": [
-                    {"name": "Technology", "value": 35, "color": "#10b981"},
-                    {"name": "Energy", "value": 15, "color": "#3b82f6"},
-                    {"name": "Healthcare", "value": 20, "color": "#f59e0b"},
-                    {"name": "Finance", "value": 10, "color": "#ef4444"},
-                    {"name": "Consumer", "value": 12, "color": "#8b5cf6"},
-                    {"name": "Industrials", "value": 8, "color": "#6366f1"}
-                ],
-                "attribution": [
-                    {"name": "Selection Effect", "value": 125},
-                    {"name": "Allocation Effect", "value": 45},
-                    {"name": "Currency Effect", "value": -12},
-                    {"name": "Timing Effect", "value": 28}
-                ],
-                "riskMetrics": {
-                    "sharpeRatio": 1.84,
-                    "sortinoRatio": 2.12,
-                    "maxDrawdown": -8.45,
-                    "beta": 0.92,
-                    "alpha": 4.15,
-                    "informationRatio": 1.15,
-                    "treynorRatio": 12.4,
-                    "trackingError": 3.2
-                }
-            })
+            analytics = ledger_store.compute_dynamic_portfolio_analytics(fetch_live_yahoo_quote)
+            return self._send_json(analytics)
+
+        # 16b. SQLite Ledger Read Endpoint
+        if path in ["/api/ledger/trades", "/api/ledger"]:
+            return self._send_json(ledger_store.get_full_ledger())
 
         # 17. Python File Browser
         if path in ["/api/python/files"]:
@@ -2553,15 +2560,44 @@ class QuantLabFullPythonHandler(BaseHTTPRequestHandler):
             chain = engine.generate_option_chain(spot=spot, days_to_expiry=days, base_vol=vol)
             return self._send_json({"success": True, "spot": spot, "chain": chain})
 
-        # 3. Strategy Backtesting
+        # 3. Strategy Backtesting (Real historical bars prioritized)
         if path in ["/api/backtest/run", "/api/backtest"]:
             capital = float(payload.get("capital", 100000.0))
             strat = payload.get("strategy", "momentum_crossover")
+            ticker = str(payload.get("ticker", "SPY")).strip().upper() or "SPY"
 
             engine = BacktestEngine(initial_capital=capital)
-            bars = engine.generate_synthetic_bars(start_price=payload.get("startPrice", 220.0))
+            real_bars = fetch_historical_bars(ticker, "6mo")
+            is_sim = False
+            if real_bars and len(real_bars) >= 35:
+                bars = real_bars
+            else:
+                is_sim = True
+                bars = engine.generate_synthetic_bars(ticker=ticker, start_price=payload.get("startPrice", 220.0))
             res = engine.run_strategy(bars, strategy_type=strat)
+            res["ticker"] = ticker
+            res["isSimulatedBars"] = is_sim
+            res["dataSource"] = "Simulated Model Bars" if is_sim else "Yahoo Finance Historical OHLCV (6mo)"
             return self._send_json(res)
+
+        # 3b. SQLite Trade Ledger Endpoints
+        if path in ["/api/ledger/trades", "/api/ledger/trade"]:
+            try:
+                return self._send_json(ledger_store.upsert_active_trade(payload))
+            except ValueError as ve:
+                return self._send_json({"success": False, "error": str(ve)}, status=400)
+
+        if path in ["/api/ledger/close"]:
+            try:
+                return self._send_json(ledger_store.record_closed_trade(payload))
+            except ValueError as ve:
+                return self._send_json({"success": False, "error": str(ve)}, status=400)
+
+        if path in ["/api/ledger/sync"]:
+            try:
+                return self._send_json(ledger_store.sync_ledger(payload))
+            except ValueError as ve:
+                return self._send_json({"success": False, "error": str(ve)}, status=400)
 
         # 4. Neural Bot Learning Cycle
         if path in ["/api/ai/neural-learn"]:

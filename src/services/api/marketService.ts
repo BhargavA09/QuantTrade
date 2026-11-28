@@ -461,25 +461,8 @@ export const fetchStockProjectionIntelligence = async (
       ticker: clean,
       companyName: ACCURATE_REFERENCE_PRICES[clean]?.name || `${clean} Corp`,
       currentPrice: basePrice,
-      newsCount: 4,
-      newsEvents: [
-        {
-          id: `fallback-news-1`,
-          title: `${clean} Institutional Order Flow Signals Momentum Consolidation Ahead of Earnings`,
-          source: 'Market Wire Quant',
-          sentiment_score: 0.35,
-          trade_bias: 'BULLISH',
-          pubDate: new Date().toISOString()
-        },
-        {
-          id: `fallback-news-2`,
-          title: `Analysts Reiterate Overweight on ${clean} Citing Operating Margins Expansion`,
-          source: 'Institutional Research',
-          sentiment_score: 0.42,
-          trade_bias: 'BULLISH',
-          pubDate: new Date(Date.now() - 3600000 * 3).toISOString()
-        }
-      ],
+      newsCount: 0,
+      newsEvents: [],
       insiderIntelligence: {
         ticker: clean,
         currentPrice: basePrice,

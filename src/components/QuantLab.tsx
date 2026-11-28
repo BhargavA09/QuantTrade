@@ -124,6 +124,54 @@ const getBBVal = (prices: number[], period: number, deviation: number, idx: numb
   };
 };
 
+function computeHurstRS(returns: number[]): number {
+  const n = returns.length;
+  if (n < 32) return 0.5;
+  const lags = [8, 12, 16, 24, 32, 48, 64].filter(l => l <= Math.floor(n / 2));
+  if (lags.length < 2) return 0.5;
+  const logLags: number[] = [];
+  const logRS: number[] = [];
+  for (const lag of lags) {
+    const chunks = Math.floor(n / lag);
+    const rsVals: number[] = [];
+    for (let c = 0; c < chunks; c++) {
+      const seg = returns.slice(c * lag, (c + 1) * lag);
+      const mean = seg.reduce((a, b) => a + b, 0) / lag;
+      let run = 0;
+      let minRun = 0;
+      let maxRun = 0;
+      let sq = 0;
+      for (const r of seg) {
+        const dev = r - mean;
+        run += dev;
+        if (run < minRun) minRun = run;
+        if (run > maxRun) maxRun = run;
+        sq += dev * dev;
+      }
+      const s = Math.sqrt(sq / lag);
+      const range = maxRun - minRun;
+      if (s > 1e-10 && range > 0) rsVals.push(range / s);
+    }
+    if (rsVals.length > 0) {
+      const avgRS = rsVals.reduce((a, b) => a + b, 0) / rsVals.length;
+      if (avgRS > 0) {
+        logLags.push(Math.log(lag));
+        logRS.push(Math.log(avgRS));
+      }
+    }
+  }
+  if (logLags.length < 2) return 0.5;
+  const mx = logLags.reduce((a, b) => a + b, 0) / logLags.length;
+  const my = logRS.reduce((a, b) => a + b, 0) / logRS.length;
+  let num = 0;
+  let den = 0;
+  for (let i = 0; i < logLags.length; i++) {
+    num += (logLags[i] - mx) * (logRS[i] - my);
+    den += Math.pow(logLags[i] - mx, 2);
+  }
+  return den > 1e-12 ? Math.max(0.05, Math.min(0.95, num / den)) : 0.5;
+}
+
 function runLocalBacktest(
   history: any[],
   strategyType: 'sma_crossover' | 'rsi_mean_reversion' | 'momentum' | 'bollinger_bands' | 'neural_alpha' | 'hft_scalper',
@@ -132,7 +180,9 @@ function runLocalBacktest(
 ): BacktestResults {
   const parsed = history.map(h => ({
     date: h.date,
-    price: typeof h === 'number' ? h : h.price || h.value || h.close || 0
+    price: typeof h === 'number' ? h : h.price || h.value || h.close || 0,
+    high: typeof h === 'object' ? Number(h.high || h.price || h.close || 0) : 0,
+    low: typeof h === 'object' ? Number(h.low || h.price || h.close || 0) : 0,
   })).filter(h => h.price > 0);
 
   if (parsed.length === 0) {
@@ -218,8 +268,11 @@ function runLocalBacktest(
         if (momentum > (parameters.momentumThreshold || 0.003)) isBuy = true;
       } else if (strategyType === 'hft_scalper') {
         const rsi = getRSIVal(prices, 5, i);
-        const OBI = 0.40 + (Math.random() * 0.25);
-        if (OBI > 0.53 && rsi < 45) isBuy = true;
+        const prevPrice = prices[i - 1] || day.price;
+        const clvImbalance = day.high > day.low
+          ? (day.price - day.low) / (day.high - day.low)
+          : (day.price >= prevPrice ? 0.58 : 0.42);
+        if (clvImbalance > 0.53 && rsi < 45) isBuy = true;
       } else {
         // Neural Alpha combination
         const memory = neuralMemory || { regime: 'Sideways', globalSentiment: 'Neutral', modelConfidence: 0.6, quantBias: 0 };
@@ -301,7 +354,27 @@ function runLocalBacktest(
   const winLossRatio = 1.34;
   const kelly = (winRate / 100) - ((1 - winRate / 100) / winLossRatio);
 
-  const hurst = 0.45 + (Math.random() * 0.15);
+  const assetLogReturns: number[] = [];
+  const benchReturns: number[] = [];
+  for (let i = 1; i < prices.length; i++) {
+    if (prices[i - 1] > 0 && prices[i] > 0) {
+      assetLogReturns.push(Math.log(prices[i] / prices[i - 1]));
+      benchReturns.push((prices[i] / prices[i - 1]) - 1);
+    }
+  }
+  const hurst = computeHurstRS(assetLogReturns);
+  let realBeta = 1.0;
+  if (dailyReturns.length >= 5 && benchReturns.length === dailyReturns.length) {
+    const mStrat = avgReturn;
+    const mBench = benchReturns.reduce((a, b) => a + b, 0) / benchReturns.length;
+    let covSB = 0;
+    let varB = 0;
+    for (let k = 0; k < dailyReturns.length; k++) {
+      covSB += (dailyReturns[k] - mStrat) * (benchReturns[k] - mBench);
+      varB += Math.pow(benchReturns[k] - mBench, 2);
+    }
+    if (varB > 1e-12) realBeta = Number((covSB / varB).toFixed(2));
+  }
   const zScore = (avgReturn / (stdDev || 1)) * Math.sqrt(dailyReturns.length || 1);
   
   const sortedReturns = [...dailyReturns].sort((a, b) => a - b);
@@ -330,7 +403,7 @@ function runLocalBacktest(
     sortino,
     calmar,
     alpha: totalReturn - benchmarkReturn,
-    beta: 0.95 + (Math.random() * 0.1 - 0.05),
+    beta: realBeta,
     kelly: Math.max(0, kelly * 100),
     hurst,
     var95: Math.abs(var95),
@@ -637,34 +710,73 @@ export default function QuantLab({ data, allData }: QuantLabProps) {
     ];
   }, [activeRun]);
 
-  // Correlation Matrix Data
+  // Real Empirical Return Correlation Data from Loaded Asset Histories
   const correlations = useMemo(() => {
-    return Object.keys(allData).slice(0, 5).map(ticker => ({
-      ticker,
-      correlation: ticker === data.ticker ? 1 : 0.4 + Math.random() * 0.5
-    }));
-  }, [allData, data.ticker]);
+    const baseHist = data.history || [];
+    const baseRetByDate = new Map<string, number>();
+    for (let i = 1; i < baseHist.length; i++) {
+      const p0 = baseHist[i - 1].price;
+      const p1 = baseHist[i].price;
+      if (p0 > 0 && p1 > 0) baseRetByDate.set(baseHist[i].date, Math.log(p1 / p0));
+    }
+    return Object.keys(allData).slice(0, 5).map(ticker => {
+      if (ticker === data.ticker) return { ticker, correlation: 1 };
+      const otherHist = allData[ticker]?.history || [];
+      const x: number[] = [];
+      const y: number[] = [];
+      for (let i = 1; i < otherHist.length; i++) {
+        const p0 = otherHist[i - 1].price;
+        const p1 = otherHist[i].price;
+        const bRet = baseRetByDate.get(otherHist[i].date);
+        if (bRet !== undefined && p0 > 0 && p1 > 0) {
+          x.push(bRet);
+          y.push(Math.log(p1 / p0));
+        }
+      }
+      if (x.length < 5) return { ticker, correlation: 0 };
+      const mx = x.reduce((a, b) => a + b, 0) / x.length;
+      const my = y.reduce((a, b) => a + b, 0) / y.length;
+      let num = 0;
+      let sx = 0;
+      let sy = 0;
+      for (let i = 0; i < x.length; i++) {
+        num += (x[i] - mx) * (y[i] - my);
+        sx += Math.pow(x[i] - mx, 2);
+        sy += Math.pow(y[i] - my, 2);
+      }
+      const den = Math.sqrt(sx * sy);
+      return { ticker, correlation: den > 1e-12 ? Number((num / den).toFixed(2)) : 0 };
+    });
+  }, [allData, data.ticker, data.history]);
 
-  // Monte Carlo Simulation Data
+  // Deterministic Seeded Box-Muller Monte Carlo Simulation Data
   const monteCarloData = useMemo(() => {
     if (!activeRun?.results) return [];
     const sims = [];
     const runReturn = activeRun.results.totalReturn;
     const runDD = activeRun.results.maxDD;
+    let seed = (activeRun.name || data.ticker).split('').reduce((acc, c) => acc + c.charCodeAt(0), 1337);
+    const nextRand = () => {
+      seed = (seed * 1664525 + 1013904223) % 4294967296;
+      return Math.max(1e-7, seed / 4294967296);
+    };
 
     for (let i = 0; i < 6; i++) {
       let current = 10000;
       const path = [{ x: 0, y: current }];
       for (let j = 1; j <= 20; j++) {
         const drift = (runReturn / 252) / 100;
-        const vol = (runDD / 11) / 100;
-        current *= (1 + drift + (Math.random() * 2 - 1) * vol);
+        const vol = Math.max(0.005, (runDD / 11) / 100);
+        const u1 = nextRand();
+        const u2 = nextRand();
+        const z = Math.sqrt(-2.0 * Math.log(u1)) * Math.cos(2.0 * Math.PI * u2);
+        current *= Math.exp(drift - 0.5 * vol * vol + vol * z);
         path.push({ x: j, y: current });
       }
       sims.push(path);
     }
     return sims;
-  }, [activeRun]);
+  }, [activeRun, data.ticker]);
 
   return (
     <div className="space-y-6 pb-24">

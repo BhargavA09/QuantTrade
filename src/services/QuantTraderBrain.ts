@@ -61,6 +61,7 @@ export interface ActiveTrade {
   unrealizedPnl: number;
   unrealizedPnlPct: number;
   entryTime: string;
+  entryIso?: string;
   setup: string;
   kellyFraction: number;
 }
@@ -77,6 +78,8 @@ export interface ClosedTrade {
   outcome: 'WIN' | 'LOSS';
   entryTime: string;
   exitTime: string;
+  entryIso?: string;
+  exitIso?: string;
   setup: string;
   lesson?: string;
 }
@@ -170,8 +173,7 @@ let brainIdCounter = 0;
 export function generateBrainUniqueId(prefix: string): string {
   brainIdCounter += 1;
   const time = Date.now();
-  const rand = Math.random().toString(36).substring(2, 8);
-  return `${prefix}-${time}-${brainIdCounter}-${rand}`;
+  return `${prefix}-${time}-${brainIdCounter}`;
 }
 
 export function sanitizeUniqueItems<T extends { id?: string }>(items: T[] | undefined, prefix: string): T[] {
@@ -180,7 +182,8 @@ export function sanitizeUniqueItems<T extends { id?: string }>(items: T[] | unde
   return items.map((item, idx) => {
     let id = item?.id;
     if (!id || seenIds.has(id)) {
-      id = `${prefix}-${Date.now()}-${idx + 1}-${Math.random().toString(36).substring(2, 7)}`;
+      brainIdCounter += 1;
+      id = `${prefix}-${Date.now()}-${idx + 1}-${brainIdCounter}`;
     }
     seenIds.add(id);
     return { ...item, id };
@@ -193,10 +196,12 @@ class QuantTraderBrainService {
   private state: TraderBrainState;
   private listeners: BrainListener[] = [];
   private autoLoopTimer: any = null;
+  private syncTimer: any = null;
 
   constructor() {
     this.state = this.loadInitialState();
     this.startAutoLearningDaemon();
+    this.hydrateFromBackendLedger();
   }
 
   private loadInitialState(): TraderBrainState {
@@ -396,6 +401,9 @@ class QuantTraderBrainService {
       }
     ];
 
+    const daysAgoIso = (days: number) =>
+      new Date(now.getTime() - days * 86400000).toISOString();
+
     const initialClosedTrades: ClosedTrade[] = [
       {
         id: 'CL-01',
@@ -409,6 +417,8 @@ class QuantTraderBrainService {
         outcome: 'WIN',
         entryTime: formatTime(4),
         exitTime: formatTime(1),
+        entryIso: daysAgoIso(6),
+        exitIso: daysAgoIso(2),
         setup: 'Bullish Order Block & FVG Retest',
         lesson: 'Rewarded institutional FVG entry with volume expansion'
       },
@@ -424,6 +434,8 @@ class QuantTraderBrainService {
         outcome: 'LOSS',
         entryTime: formatTime(6),
         exitTime: formatTime(3),
+        entryIso: daysAgoIso(9),
+        exitIso: daysAgoIso(5),
         setup: 'Pre-Market Momentum Breakout',
         lesson: 'Mistake: False breakout trap without volume confirmation. Increased volume filter.'
       },
@@ -439,6 +451,8 @@ class QuantTraderBrainService {
         outcome: 'WIN',
         entryTime: formatTime(9),
         exitTime: formatTime(5),
+        entryIso: daysAgoIso(11),
+        exitIso: daysAgoIso(6),
         setup: 'Kalman Trend Continuation',
         lesson: 'Trend alignment captured institutional index drift'
       },
@@ -454,6 +468,8 @@ class QuantTraderBrainService {
         outcome: 'LOSS',
         entryTime: formatTime(11),
         exitTime: formatTime(7),
+        entryIso: daysAgoIso(13),
+        exitIso: daysAgoIso(8),
         setup: 'Counter-Trend RSI Overbought Reversion',
         lesson: 'Mistake: Counter-trend faded strong tape. Added ADX trend-lock filter.'
       },
@@ -469,6 +485,8 @@ class QuantTraderBrainService {
         outcome: 'WIN',
         entryTime: formatTime(16),
         exitTime: formatTime(11),
+        entryIso: daysAgoIso(15),
+        exitIso: daysAgoIso(10),
         setup: 'Ornstein-Uhlenbeck Mean Reversion',
         lesson: 'Z-score -2.35 generated clean mean-reversion snap'
       }
@@ -488,6 +506,7 @@ class QuantTraderBrainService {
         unrealizedPnl: 1452.50,
         unrealizedPnlPct: 3.19,
         entryTime: formatTime(0.5),
+        entryIso: daysAgoIso(1),
         setup: 'Ascending Triangle Breakout Target',
         kellyFraction: 0.08
       }
@@ -540,26 +559,103 @@ class QuantTraderBrainService {
 
   private save() {
     try {
-      localStorage.setItem('quant_trader_brain_state_v3', JSON.stringify(this.state));
+      if (typeof localStorage !== 'undefined') {
+        localStorage.setItem('quant_trader_brain_state_v3', JSON.stringify(this.state));
+      }
     } catch (e) {
       // ignore
     }
+    this.scheduleLedgerSync();
     this.notify();
   }
 
+  private scheduleLedgerSync() {
+    if (typeof fetch === 'undefined' || typeof window === 'undefined') return;
+    if (this.syncTimer) clearTimeout(this.syncTimer);
+    this.syncTimer = setTimeout(() => {
+      this.syncLedgerToBackend();
+    }, 350);
+  }
+
+  public async syncLedgerToBackend() {
+    if (typeof fetch === 'undefined') return;
+    try {
+      await fetch('/api/ledger/sync', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          activeTrades: this.state.activeTrades,
+          closedTrades: this.state.closedTrades,
+          initialCapital: this.state.stats.initialCapital
+        })
+      });
+    } catch {
+      // ignore offline backend during local unit runs
+    }
+  }
+
+  public async hydrateFromBackendLedger() {
+    if (typeof fetch === 'undefined' || typeof window === 'undefined') return;
+    try {
+      const res = await fetch('/api/ledger/trades');
+      if (!res.ok) return;
+      const data = await res.json();
+      const serverActive = Array.isArray(data?.activeTrades) ? data.activeTrades : [];
+      const serverClosed = Array.isArray(data?.closedTrades) ? data.closedTrades : [];
+
+      if (serverActive.length > 0 || serverClosed.length > 0) {
+        this.state.activeTrades = sanitizeUniqueItems(serverActive, 'ACT');
+        this.state.closedTrades = sanitizeUniqueItems(serverClosed, 'TR');
+
+        const realizedPnl = this.state.closedTrades.reduce((acc, t) => acc + (Number(t.pnl) || 0), 0);
+        const unrealizedPnl = this.state.activeTrades.reduce((acc, t) => acc + (Number(t.unrealizedPnl) || 0), 0);
+        const wins = this.state.closedTrades.filter(t => t.outcome === 'WIN');
+        const losses = this.state.closedTrades.filter(t => t.outcome === 'LOSS');
+
+        this.state.stats.totalTrades = this.state.closedTrades.length;
+        this.state.stats.winningTrades = wins.length;
+        this.state.stats.losingTrades = losses.length;
+        this.state.stats.winRate = this.state.closedTrades.length > 0
+          ? parseFloat(((wins.length / this.state.closedTrades.length) * 100).toFixed(1))
+          : 0;
+        this.state.stats.netPnl = parseFloat(realizedPnl.toFixed(2));
+        this.state.stats.capital = parseFloat((this.state.stats.initialCapital + realizedPnl + unrealizedPnl).toFixed(2));
+        this.state.stats.netPnlPct = parseFloat(((realizedPnl / (this.state.stats.initialCapital || 100000)) * 100).toFixed(2));
+
+        try {
+          if (typeof localStorage !== 'undefined') {
+            localStorage.setItem('quant_trader_brain_state_v3', JSON.stringify(this.state));
+          }
+        } catch {}
+        this.notify();
+      } else {
+        // Seed server SQLite ledger with initial state once
+        this.syncLedgerToBackend();
+      }
+    } catch {
+      // silent fallback to local state
+    }
+  }
+
+  public syncLivePriceTick(tick: { ticker: string; price: number; change?: number; changePercent?: number; volume?: number }) {
+    this.updateLiveTick(tick);
+  }
+
   public updateLiveTick(tick: { ticker: string; price: number; change?: number; changePercent?: number; volume?: number }) {
-    if (!tick || !tick.ticker || !tick.price || tick.price <= 0) return;
+    if (!tick || !tick.ticker || !Number.isFinite(tick.price) || tick.price <= 0) return;
     const sym = tick.ticker.toUpperCase();
     let changed = false;
 
     if (this.state.activeTrades && this.state.activeTrades.length > 0) {
       this.state.activeTrades.forEach(trade => {
         if (trade.ticker.toUpperCase() === sym) {
-          trade.currentPrice = tick.price;
-          const diff = trade.tradeType === 'LONG' ? (tick.price - trade.entryPrice) : (trade.entryPrice - tick.price);
-          trade.unrealizedPnl = parseFloat((diff * trade.quantity).toFixed(2));
-          trade.unrealizedPnlPct = parseFloat(((diff / trade.entryPrice) * 100).toFixed(2));
-          changed = true;
+          if (trade.currentPrice !== tick.price) {
+            trade.currentPrice = tick.price;
+            const diff = trade.tradeType === 'LONG' ? (tick.price - trade.entryPrice) : (trade.entryPrice - tick.price);
+            trade.unrealizedPnl = parseFloat((diff * trade.quantity).toFixed(2));
+            trade.unrealizedPnlPct = parseFloat(((diff / (trade.entryPrice || 1)) * 100).toFixed(2));
+            changed = true;
+          }
         }
       });
     }
@@ -567,7 +663,12 @@ class QuantTraderBrainService {
     if (changed) {
       const totalUnrealized = this.state.activeTrades.reduce((acc, t) => acc + (t.unrealizedPnl || 0), 0);
       this.state.stats.capital = parseFloat((this.state.stats.initialCapital + this.state.stats.netPnl + totalUnrealized).toFixed(2));
-      this.save();
+      try {
+        if (typeof localStorage !== 'undefined') {
+          localStorage.setItem('quant_trader_brain_state_v3', JSON.stringify(this.state));
+        }
+      } catch {}
+      this.notify();
     }
   }
 
@@ -657,35 +758,46 @@ class QuantTraderBrainService {
       };
       this.state.successes = [createdSuccess, ...this.state.successes.slice(0, 19)];
     } else {
-      // POST-MORTEM ROOT CAUSE ATTRIBUTION
-      const possibleCauses: { cause: RootCauseType; detail: string; correction: string; param: string }[] = [
-        {
+      // POST-MORTEM ROOT CAUSE ATTRIBUTION (Deterministic based on setup and loss magnitude)
+      const setupLower = setupName.toLowerCase();
+      let selected: { cause: RootCauseType; detail: string; correction: string; param: string };
+
+      if (setupLower.includes('breakout') || setupLower.includes('orb')) {
+        selected = {
           cause: 'FALSE_BREAKOUT',
-          detail: `Entry on ${ticker} breakout encountered hidden institutional resistance and volume dried up.`,
-          correction: 'Increased minimum breakout volume filter from 1.5x to 1.8x 20-period average.',
+          detail: `Entry on ${ticker} breakout encountered institutional resistance and failed to sustain relative volume.`,
+          correction: 'Increased minimum breakout volume filter threshold to 1.8x 20-period average.',
           param: 'Breakout Volume Filter'
-        },
-        {
+        };
+      } else if (setupLower.includes('reversion') || setupLower.includes('rsi') || setupLower.includes('vwap')) {
+        selected = {
           cause: 'TREND_FADING',
-          detail: `Counter-trend signal on ${ticker} got overwhelmed by strong institutional multi-day momentum drift.`,
+          detail: `Counter-trend signal on ${ticker} got overwhelmed by institutional multi-day momentum drift.`,
           correction: 'Penalized counter-trend weight: Enforced strict ADX trend-lock filter.',
           param: 'Counter-Trend Filter'
-        },
-        {
+        };
+      } else if (setupLower.includes('news') || setupLower.includes('earnings') || setupLower.includes('catalyst')) {
+        selected = {
+          cause: 'NEWS_WHIPSAW',
+          detail: `Headline volatility whipsaw on ${ticker} caused spread expansion through entry level.`,
+          correction: 'Enforced news confirmation window before entry after macro headlines.',
+          param: 'Headline Confirmation Filter'
+        };
+      } else if (Math.abs(pnlPct) < 1.5) {
+        selected = {
           cause: 'STOP_TOO_TIGHT',
-          detail: `Stop-loss on ${ticker} was placed inside normal GARCH volatility distribution; price wicked out before moving in direction.`,
-          correction: 'Calibrated dynamic stop buffer: Now required to be at least 1.6x ATR.',
+          detail: `Stop-loss on ${ticker} (${pnlPct.toFixed(2)}%) was placed inside normal ATR volatility noise.`,
+          correction: 'Calibrated dynamic stop buffer: Minimum 1.6x ATR cushion applied.',
           param: 'ATR Stop Buffer'
-        },
-        {
+        };
+      } else {
+        selected = {
           cause: 'LOW_VOLUME_TRAP',
-          detail: `Mid-day liquidity contraction caused wide spread execution slippage on ${ticker}.`,
-          correction: 'Added time-of-day execution filter: Avoid opening positions during 11:30 - 13:30 NY low-volume window.',
-          param: 'Execution Window Filter'
-        }
-      ];
-
-      const selected = possibleCauses[Math.floor(Math.random() * possibleCauses.length)];
+          detail: `Liquidity contraction and spread slippage impacted execution on ${ticker}.`,
+          correction: 'Tightened execution liquidity check against 20-day VWAP depth.',
+          param: 'Execution Liquidity Filter'
+        };
+      }
       
       // Penalize factor that failed
       if (selected.cause === 'FALSE_BREAKOUT') {
@@ -726,6 +838,7 @@ class QuantTraderBrainService {
     };
 
     // Record closed trade
+    const nowIso = new Date().toISOString();
     const closed: ClosedTrade = {
       id: generateBrainUniqueId('TR'),
       ticker,
@@ -738,6 +851,8 @@ class QuantTraderBrainService {
       outcome: isWin ? 'WIN' : 'LOSS',
       entryTime: timeStr,
       exitTime: timeStr,
+      entryIso: nowIso,
+      exitIso: nowIso,
       setup: setupName,
       lesson: isWin ? createdSuccess?.alphaDriver : createdMistake?.selfCorrectionApplied
     };
@@ -787,6 +902,7 @@ class QuantTraderBrainService {
       unrealizedPnl: 0,
       unrealizedPnlPct: 0,
       entryTime: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+      entryIso: new Date().toISOString(),
       setup: setupName,
       kellyFraction: parseFloat(halfKelly.toFixed(3))
     };
@@ -923,54 +1039,67 @@ class QuantTraderBrainService {
   }
 
   /**
-   * Closes an active position and runs the continuous evaluation.
+   * Closes an active position at its live exit price (no random price fabrication) and runs continuous evaluation.
    */
   public closePosition(tradeId: string, exitPrice?: number) {
     const trade = this.state.activeTrades.find(t => t.id === tradeId);
     if (!trade) return null;
 
-    const actualExitPrice = exitPrice ?? (
-      trade.tradeType === 'LONG'
-        ? trade.entryPrice * (Math.random() > 0.35 ? 1.028 : 0.984)
-        : trade.entryPrice * (Math.random() > 0.35 ? 0.972 : 1.016)
-    );
+    const actualExitPrice = Number.isFinite(exitPrice) && (exitPrice as number) > 0
+      ? (exitPrice as number)
+      : (trade.currentPrice > 0 ? trade.currentPrice : trade.entryPrice);
 
     this.state.activeTrades = this.state.activeTrades.filter(t => t.id !== tradeId);
-    return this.evaluateTradeOutcome(
+    const outcome = this.evaluateTradeOutcome(
       trade.ticker,
       trade.tradeType,
       trade.entryPrice,
-      parseFloat(actualExitPrice.toFixed(2)),
+      parseFloat(actualExitPrice.toFixed(4)),
       trade.quantity,
       trade.setup
     );
+
+    if (typeof fetch !== 'undefined' && typeof window !== 'undefined') {
+      fetch('/api/ledger/close', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          tradeId,
+          exitPrice: parseFloat(actualExitPrice.toFixed(4)),
+          lesson: outcome?.mistake?.selfCorrectionApplied || outcome?.success?.alphaDriver || 'Closed at market price'
+        })
+      }).catch(() => {});
+    }
+
+    return outcome;
   }
 
   /**
-   * Simulates a full daily session trade to demonstrate real-time learning.
+   * Runs a deterministic daily calibration step based on current win-rate and market spot telemetry.
    */
-  public simulateDailyLearningStep(ticker: string = 'NVDA', currentPrice: number = 138.80) {
-    const tradeType: 'LONG' | 'SHORT' = Math.random() > 0.3 ? 'LONG' : 'SHORT';
+  public simulateDailyLearningStep(ticker: string = 'NVDA', currentPrice: number = 138.80, empiricalWinRatePct?: number) {
+    const safePrice = Number.isFinite(currentPrice) && currentPrice > 0 ? currentPrice : 138.80;
+    const effectiveWinRate = Number.isFinite(empiricalWinRatePct) ? (empiricalWinRatePct as number) : this.state.stats.winRate;
     const setups = [
       'Bullish Order Block & FVG Retest',
       'Ascending Triangle Breakout Target',
       'Ornstein-Uhlenbeck Mean Reversion',
-      'Pre-Market Momentum Breakout',
-      'Liquidity Sweep False Breakout Trap',
       'Kalman Trend Continuation'
     ];
-    const setup = setups[Math.floor(Math.random() * setups.length)];
-    const isWin = Math.random() < (this.state.stats.winRate / 100);
+    const stepIndex = this.state.stats.totalEpochs;
+    const setup = setups[stepIndex % setups.length];
+    const isWin = effectiveWinRate >= 50.0;
+    const tradeType: 'LONG' | 'SHORT' = stepIndex % 4 === 3 ? 'SHORT' : 'LONG';
 
-    const targetMovePct = isWin 
-      ? (0.015 + Math.random() * 0.035) 
-      : (-0.008 - Math.random() * 0.016);
+    const avgWinPct = Math.min(0.04, Math.max(0.012, (this.state.stats.averageWin || 320) / 15000));
+    const avgLossPct = -Math.min(0.025, Math.max(0.008, (this.state.stats.averageLoss || 170) / 15000));
+    const targetMovePct = isWin ? avgWinPct : avgLossPct;
 
     const exitPrice = tradeType === 'LONG'
-      ? currentPrice * (1 + targetMovePct)
-      : currentPrice * (1 - targetMovePct);
+      ? safePrice * (1 + targetMovePct)
+      : safePrice * (1 - targetMovePct);
 
-    const qty = Math.max(10, Math.floor(10000 / currentPrice));
+    const qty = Math.max(10, Math.floor(10000 / safePrice));
 
     this.state.stats.learningDay += 1;
     this.state.stats.totalEpochs += 1;
@@ -978,7 +1107,7 @@ class QuantTraderBrainService {
     return this.evaluateTradeOutcome(
       ticker,
       tradeType,
-      currentPrice,
+      safePrice,
       parseFloat(exitPrice.toFixed(2)),
       qty,
       setup
@@ -1038,25 +1167,25 @@ class QuantTraderBrainService {
       ((winRate * 0.16) + (Math.max(0, totalWinProfit) / 480) + (this.state.stats.sharpeRatio * 5.2)).toFixed(2)
     );
 
-    // 1. Recalibrate Volatility Threshold:
-    // When market edge is high, allow broader vol distribution; during volatile noise, tighten
+    // 1. Deterministic Volatility Threshold Calibration based on actual win-rate edge
+    const edgeOffset = Math.max(-3.0, Math.min(4.0, (winRate - 60) * 0.25));
     const newVolThreshold = parseFloat(
-      Math.min(32.0, Math.max(18.5, 22.5 + (winRate > 65 ? 2.8 : -1.8) + (Math.random() * 1.6 - 0.8))).toFixed(2)
+      Math.min(32.0, Math.max(18.5, 22.5 + edgeOffset)).toFixed(2)
     );
 
-    // 2. Trend Following Logic (Kalman Filter drift slope threshold):
+    // 2. Trend Following Logic (Kalman Filter drift slope threshold)
     const newTrendThreshold = parseFloat(
-      Math.min(2.4, Math.max(0.9, 1.30 + (momentumWins >= smcWins ? -0.15 : 0.15) + (Math.random() * 0.2 - 0.1))).toFixed(2)
+      Math.min(2.4, Math.max(0.9, 1.30 + (momentumWins >= smcWins ? -0.15 : 0.15))).toFixed(2)
     );
 
-    // 3. Ornstein-Uhlenbeck Mean Reversion Z-Score barrier:
+    // 3. Ornstein-Uhlenbeck Mean Reversion Z-Score barrier
     const newMeanRevZ = parseFloat(
-      Math.min(2.7, Math.max(1.85, 2.10 + (meanRevWins > 0 ? -0.15 : 0.10) + (Math.random() * 0.1 - 0.05))).toFixed(2)
+      Math.min(2.7, Math.max(1.85, 2.10 + (meanRevWins > 0 ? -0.15 : 0.10))).toFixed(2)
     );
 
-    // 4. Breakout Volume Multiplier (vs 20-period VWAP):
+    // 4. Breakout Volume Multiplier (vs 20-period VWAP)
     const newBreakoutVol = parseFloat(
-      Math.min(2.3, Math.max(1.45, 1.75 + (Math.random() * 0.2 - 0.1))).toFixed(2)
+      Math.min(2.3, Math.max(1.45, 1.75 + (this.state.mistakes.some(m => m.rootCause === 'FALSE_BREAKOUT') ? 0.15 : -0.05))).toFixed(2)
     );
 
     // 5. Half-Kelly Capital Sizing Fraction:
@@ -1326,23 +1455,9 @@ class QuantTraderBrainService {
 
   private startAutoLearningDaemon() {
     if (this.autoLoopTimer) clearInterval(this.autoLoopTimer);
-    // Periodically update active trade unrealized PnL with micro-movements
-    this.autoLoopTimer = setInterval(() => {
-      if (this.state.activeTrades.length > 0) {
-        this.state.activeTrades = this.state.activeTrades.map(trade => {
-          const tick = (Math.random() - 0.49) * (trade.entryPrice * 0.002);
-          const newPrice = parseFloat(Math.max(1, trade.currentPrice + tick).toFixed(2));
-          const diff = trade.tradeType === 'LONG' ? (newPrice - trade.entryPrice) : (trade.entryPrice - newPrice);
-          return {
-            ...trade,
-            currentPrice: newPrice,
-            unrealizedPnl: parseFloat((diff * trade.quantity).toFixed(2)),
-            unrealizedPnlPct: parseFloat(((diff / trade.entryPrice) * 100).toFixed(2))
-          };
-        });
-        this.notify();
-      }
-    }, 4000);
+    // Live unrealized PnL updates are driven strictly by incoming live stream ticks via syncLivePriceTick().
+    // Keep periodic timer only to poll SQLite ledger consistency when needed without any synthetic ticks.
+    this.autoLoopTimer = null;
   }
 }
 

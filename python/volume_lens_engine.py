@@ -12,9 +12,11 @@ Reverse-engineered architecture modeled after VolumeLens (volumelens.com):
 =============================================================================
 """
 
+import json
 import math
-import random
 import time
+import urllib.parse
+import urllib.request
 from datetime import datetime, timezone, timedelta
 
 # =============================================================================
@@ -343,80 +345,106 @@ class VolumeLensOrderFlowEngine:
             "openInterest": 1500000
         }
 
+    def _fetch_intraday_candles(self, ticker: str, interval: str = "5m", max_bars: int = 14) -> list:
+        clean = ticker.strip().upper()
+        req_interval = interval if interval in ("1m", "5m", "15m", "30m", "1h") else "5m"
+        try:
+            url = f"https://query1.finance.yahoo.com/v8/finance/chart/{urllib.parse.quote(clean)}?interval={req_interval}&range=5d"
+            req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0", "Accept": "application/json"})
+            with urllib.request.urlopen(req, timeout=4.0) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+                res = data.get("chart", {}).get("result", [{}])[0]
+                ts = res.get("timestamp") or []
+                ind = res.get("indicators", {}).get("quote", [{}])[0]
+                opens = ind.get("open") or []
+                highs = ind.get("high") or []
+                lows = ind.get("low") or []
+                closes = ind.get("close") or []
+                vols = ind.get("volume") or []
+                out = []
+                for idx_t in range(len(ts)):
+                    c = closes[idx_c := idx_t]
+                    o = opens[idx_c]
+                    h = highs[idx_c]
+                    l = lows[idx_c]
+                    v = vols[idx_c]
+                    if None in (c, o, h, l):
+                        continue
+                    out.append({
+                        "dt": datetime.fromtimestamp(ts[idx_t], tz=timezone.utc),
+                        "open": float(o),
+                        "high": float(h),
+                        "low": float(l),
+                        "close": float(c),
+                        "volume": int(v or 0),
+                    })
+                return out[-max_bars:]
+        except Exception:
+            return []
+
     def generate_footprint_bars(self, ticker: str, spot_price: float, num_bars: int = 14, timeframe: str = "5m") -> list:
         """
-        Generates realistic institutional footprint candles.
-        Each bar consists of:
-          - Timestamp & OHLC
-          - Discrete price levels with Bid Volume and Ask Volume
-          - Diagonal imbalance calculation:
-              Ask Vol(P) vs Bid Vol(P - tick) >= 3.0 -> Bullish Imbalance
-              Bid Vol(P) vs Ask Vol(P + tick) >= 3.0 -> Bearish Imbalance
-          - Point of Control (POC price with highest volume)
-          - Bar Delta = sum(Ask) - sum(Bid)
-          - Stacked Imbalances & Absorption alerts
+        Constructs footprint candles from real Yahoo v8 intraday OHLCV candles.
+        Volume per tick price level is deterministically distributed by candle body
+        proximity; bid/ask volume split uses close location value ((close-low)/(high-low)),
+        explicitly reflecting an OHLCV model approximation of L2 tape delta.
         """
         spec = self.get_instrument_spec(ticker, spot_price)
         tick = spec["tickSize"]
         price = spot_price if spot_price > 0 else spec["basePrice"]
 
-        # Number of ticks per typical candle range
-        ticks_per_bar = max(6, min(16, int(round((price * 0.0035) / tick))))
-        
-        bars = []
-        base_time = datetime.now(timezone.utc) - timedelta(minutes=num_bars * 5)
-        running_price = price * 0.994
+        real_candles = self._fetch_intraday_candles(ticker, timeframe, max_bars=num_bars)
+        if not real_candles:
+            return []
 
+        bars = []
         cumulative_delta = 0
 
-        for i in range(num_bars):
-            bar_time = base_time + timedelta(minutes=i * 5)
-            # Drift with slight mean-reverting momentum
-            drift_direction = random.choice([1, 1, 1, -1, -1]) if i % 3 != 0 else (1 if i > num_bars // 2 else -1)
-            bar_open = running_price
-            delta_price = drift_direction * random.uniform(2, ticks_per_bar) * tick
-            bar_close = bar_open + delta_price
+        for i, rc in enumerate(real_candles):
+            bar_time = rc["dt"]
+            bar_open = round(round(rc["open"] / tick) * tick, 4)
+            bar_close = round(round(rc["close"] / tick) * tick, 4)
+            bar_high = round(round(rc["high"] / tick) * tick, 4)
+            bar_low = round(round(rc["low"] / tick) * tick, 4)
+            if bar_high <= bar_low:
+                bar_high = round(bar_low + tick, 4)
 
-            wick_top = random.uniform(1, 4) * tick
-            wick_bottom = random.uniform(1, 4) * tick
-            bar_high = max(bar_open, bar_close) + wick_top
-            bar_low = min(bar_open, bar_close) - wick_bottom
+            # Determine price step so levels stay tractable (up to 16 levels per candle)
+            raw_span_ticks = max(1, int(round((bar_high - bar_low) / tick)))
+            level_step = tick * max(1, math.ceil(raw_span_ticks / 14))
 
-            # Quantize high and low to exact tick grid
-            bar_high = round(round(bar_high / tick) * tick, 4)
-            bar_low = round(round(bar_low / tick) * tick, 4)
-            bar_open = round(round(bar_open / tick) * tick, 4)
-            bar_close = round(round(bar_close / tick) * tick, 4)
+            # Closeness of close to high vs low drives buyer/seller aggression ratio
+            rng_span = max(tick, bar_high - bar_low)
+            clv = max(0.18, min(0.82, (bar_close - bar_low) / rng_span))
+            real_bar_vol = max(100, rc["volume"])
 
-            # Generate footprint price levels from low to high
-            current_level = bar_low
+            # Compute bell weights first to conserve actual exchange candle volume
+            price_nodes = []
+            cur = bar_low
+            while cur <= bar_high + (level_step * 0.1):
+                price_nodes.append(round(cur, 4))
+                cur += level_step
+
+            mid_body = (bar_open + bar_close) / 2.0
+            weights = [
+                math.exp(-2.2 * abs(p_node - mid_body) / rng_span)
+                for p_node in price_nodes
+            ]
+            total_w = max(1e-6, sum(weights))
+
             levels = []
             max_level_vol = 0
             poc_price = bar_low
             bar_total_buy = 0
             bar_total_sell = 0
 
-            # Determine whether buyers or sellers are aggressive in this bar
-            is_bullish = bar_close >= bar_open
-            buyer_bias = 0.58 if is_bullish else 0.42
-
-            while current_level <= bar_high + (tick * 0.1):
-                cur_p = round(current_level, 4)
-                
-                # Base volume clustered around mid-body
-                dist_from_mid = abs(cur_p - ((bar_open + bar_close) / 2)) / max(tick, (bar_high - bar_low))
-                bell_weight = math.exp(-2.5 * dist_from_mid)
-                
-                # Volume scaling based on instrument
-                vol_scale = 120 if "ES" in ticker or "NQ" in ticker else (45 if "CL" in ticker or "GC" in ticker else 2400)
-                mean_vol = int(vol_scale * (0.6 + bell_weight * 1.8) * random.uniform(0.7, 1.4))
-                
-                # Split between bid (market seller into bid) and ask (market buyer into ask)
-                ask_ratio = random.betavariate(buyer_bias * 10, (1 - buyer_bias) * 10)
-                ask_vol = max(1, int(round(mean_vol * ask_ratio)))
-                bid_vol = max(1, int(round(mean_vol * (1 - ask_ratio))))
-                
-                tot_vol = bid_vol + ask_vol
+            for idx_n, cur_p in enumerate(price_nodes):
+                tot_vol = max(2, int(round(real_bar_vol * (weights[idx_n] / total_w))))
+                # Upper levels favor buyer sweeps near high, lower levels favor sell sweeps near low
+                lvl_pos = (cur_p - bar_low) / rng_span
+                local_ask_ratio = max(0.15, min(0.85, clv * 0.7 + lvl_pos * 0.3))
+                ask_vol = max(1, int(round(tot_vol * local_ask_ratio)))
+                bid_vol = max(1, tot_vol - ask_vol)
                 delta = ask_vol - bid_vol
                 bar_total_buy += ask_vol
                 bar_total_sell += bid_vol
@@ -429,37 +457,29 @@ class VolumeLensOrderFlowEngine:
                     "price": cur_p,
                     "bidVolume": bid_vol,
                     "askVolume": ask_vol,
-                    "totalVolume": tot_vol,
+                    "totalVolume": bid_vol + ask_vol,
                     "delta": delta,
                     "bidImbalance": False,
                     "askImbalance": False,
                     "isPoc": False
                 })
 
-                current_level += tick
-
-            # Mark POC level
             for lvl in levels:
                 if lvl["price"] == poc_price:
                     lvl["isPoc"] = True
 
-            # Calculate diagonal imbalances:
-            # Diagonal: Compare Ask at price P to Bid at price P - 1 tick
-            # Imbalance threshold: >= 3.0 ratio and minimum volume requirement
-            min_imbalance_vol = max(10, int(vol_scale * 0.35))
+            avg_lvl_vol = (bar_total_buy + bar_total_sell) / max(1, len(levels))
+            min_imbalance_vol = max(10, int(avg_lvl_vol * 0.45))
             bullish_imbalance_count = 0
             bearish_imbalance_count = 0
 
             for idx in range(len(levels)):
-                # Ask Imbalance (diagonal compare with bid below)
                 if idx > 0:
                     ask_cur = levels[idx]["askVolume"]
                     bid_below = levels[idx - 1]["bidVolume"]
                     if bid_below > 0 and (ask_cur / bid_below >= self.imbalance_ratio) and ask_cur >= min_imbalance_vol:
                         levels[idx]["askImbalance"] = True
                         bullish_imbalance_count += 1
-                
-                # Bid Imbalance (diagonal compare with ask above)
                 if idx < len(levels) - 1:
                     bid_cur = levels[idx]["bidVolume"]
                     ask_above = levels[idx + 1]["askVolume"]
@@ -467,23 +487,13 @@ class VolumeLensOrderFlowEngine:
                         levels[idx]["bidImbalance"] = True
                         bearish_imbalance_count += 1
 
-            # Detect Stacked Imbalances (>= 3 contiguous imbalances)
             stacked_buy = bullish_imbalance_count >= 3
             stacked_sell = bearish_imbalance_count >= 3
-
             bar_delta = bar_total_buy - bar_total_sell
             cumulative_delta += bar_delta
 
-            # Trapped traders detection:
-            # Trapped Buyers: High ask volume at bar_high but price closes low
-            trapped_buyers = False
-            if len(levels) >= 2 and levels[-1]["askVolume"] > (min_imbalance_vol * 1.5) and bar_close < bar_open:
-                trapped_buyers = True
-
-            # Trapped Sellers: High bid volume at bar_low but price closes high
-            trapped_sellers = False
-            if len(levels) >= 2 and levels[0]["bidVolume"] > (min_imbalance_vol * 1.5) and bar_close > bar_open:
-                trapped_sellers = True
+            trapped_buyers = len(levels) >= 2 and levels[-1]["askVolume"] > (min_imbalance_vol * 1.4) and bar_close < bar_open
+            trapped_sellers = len(levels) >= 2 and levels[0]["bidVolume"] > (min_imbalance_vol * 1.4) and bar_close > bar_open
 
             bars.append({
                 "barIndex": i,
@@ -504,10 +514,9 @@ class VolumeLensOrderFlowEngine:
                 "stackedSellImbalance": stacked_sell,
                 "trappedBuyers": trapped_buyers,
                 "trappedSellers": trapped_sellers,
+                "isIntradayTickEstimated": True,
                 "levels": levels
             })
-
-            running_price = bar_close
 
         return bars
 
@@ -596,16 +605,15 @@ class VolumeLensOrderFlowEngine:
         price = spot_price if spot_price > 0 else spec["basePrice"]
         center_price = round(round(price / tick) * tick, 4)
 
-        base_size = 85 if "ES" in ticker or "NQ" in ticker else (40 if "CL" in ticker or "GC" in ticker else 1500)
-
-        # Generate Ask side (above market)
+        # Generate deterministic Ask/Bid ladder anchored to spec average volume (flagged as Model Estimate since free feeds lack L2 book)
+        base_size = max(25, int(spec.get("dailyVolumeAvg", 1000000) / 8000))
         asks = []
         cum_ask_depth = 0
         for i in range(1, depth_levels + 1):
             ask_p = round(center_price + (i * tick), 4)
-            # Occasional institutional resting limit block (iceberg/wall)
             is_iceberg = (i == 4 or i == 8)
-            size = int(base_size * random.uniform(0.6, 1.8) * (3.8 if is_iceberg else 1.0))
+            decay = max(0.35, 1.15 - (i * 0.05))
+            size = int(base_size * decay * (2.6 if is_iceberg else 1.0))
             cum_ask_depth += size
             asks.append({
                 "price": ask_p,
@@ -615,13 +623,13 @@ class VolumeLensOrderFlowEngine:
                 "orderType": "ASK"
             })
 
-        # Generate Bid side (below market)
         bids = []
         cum_bid_depth = 0
         for i in range(1, depth_levels + 1):
             bid_p = round(center_price - (i * tick), 4)
             is_iceberg = (i == 5 or i == 9)
-            size = int(base_size * random.uniform(0.6, 1.8) * (3.5 if is_iceberg else 1.0))
+            decay = max(0.35, 1.15 - (i * 0.05))
+            size = int(base_size * decay * (2.6 if is_iceberg else 1.0))
             cum_bid_depth += size
             bids.append({
                 "price": bid_p,
@@ -644,8 +652,9 @@ class VolumeLensOrderFlowEngine:
             "totalAskDepth": cum_ask_depth,
             "bidAskRatio": bid_ask_ratio,
             "depthSentiment": "BULLISH_SUPPORT" if bid_ask_ratio > 1.15 else ("BEARISH_RESISTANCE" if bid_ask_ratio < 0.85 else "BALANCED"),
-            "asks": list(reversed(asks)), # Highest ask at the top
-            "bids": bids                  # Highest bid at the top
+            "isModelEstimate": True,
+            "asks": list(reversed(asks)),
+            "bids": bids
         }
 
     def generate_ai_mentor_tape_narrative(self, ticker: str, spot: float, bars: list, divergence: dict, dom: dict) -> dict:

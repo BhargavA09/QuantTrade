@@ -6,7 +6,6 @@
 import { defaultApiClient } from "./client";
 import { resolveTickerSymbol } from "./symbols";
 import { 
-  generateMockHistory, 
   fourierLowPass, 
   computeNeuralFeatures,
   computeHighFrequencyAnalysis 
@@ -71,13 +70,24 @@ export const fetchForecast = async (
       console.warn(`Data gathering notice for ${ticker}:`, e);
     }
 
-    if (history.length < 5) {
-      history = generateMockHistory(ticker, 90);
-    }
+    const historyAvailable = history.length >= 5;
 
-    // Synchronize latest historical close with live quote price
-    const latestQuotePrice = liveQuote?.price && liveQuote.price > 0 ? Number(liveQuote.price) : history[history.length - 1].price;
-    if (history.length > 0) {
+    // Anchor only real live quote bar if exchange history is temporarily unavailable (never fabricate synthetic bars)
+    const latestQuotePrice = liveQuote?.price && liveQuote.price > 0
+      ? Number(liveQuote.price)
+      : (history.length > 0 ? history[history.length - 1].price : 0);
+
+    if (history.length === 0 && latestQuotePrice > 0) {
+      history = [{
+        date: new Date().toISOString().split('T')[0],
+        price: latestQuotePrice,
+        open: Number(liveQuote?.open ?? latestQuotePrice),
+        high: Number(liveQuote?.high ?? latestQuotePrice),
+        low: Number(liveQuote?.low ?? latestQuotePrice),
+        close: latestQuotePrice,
+        volume: Number(liveQuote?.volume || 0)
+      }];
+    } else if (history.length > 0 && latestQuotePrice > 0) {
       history[history.length - 1].price = latestQuotePrice;
       history[history.length - 1].close = latestQuotePrice;
       if (liveQuote?.high) history[history.length - 1].high = Math.max(history[history.length - 1].high, liveQuote.high);
@@ -175,9 +185,9 @@ export const fetchForecast = async (
         let regimeDrift = mean;
         if (regime === 'Bullish') regimeDrift += 0.002;
         if (regime === 'Bearish') regimeDrift -= 0.002;
-        if (regime === 'Volatile') regimeDrift += (Math.random() - 0.5) * 0.01;
+        if (regime === 'Volatile') regimeDrift += Math.cos(d * 0.7) * Math.min(0.015, stdDev * 0.65);
         
-        const cycle = Math.sin(d / 5) * 0.01;
+        const cycle = Math.sin(d / 5) * Math.min(0.012, stdDev * 0.5);
         cur = cur * Math.exp(regimeDrift + cycle);
         forecast.push({ date: date.toISOString().split('T')[0], price: parseFloat(cur.toFixed(2)) });
       }
@@ -268,11 +278,12 @@ export const fetchForecast = async (
       ],
       mean,
       stdDev,
+      historyAvailable,
       backtest: {
         results: backtestResults,
-        accuracy: parseFloat((accuracy * 100).toFixed(2))
+        accuracy: historyAvailable ? parseFloat((accuracy * 100).toFixed(2)) : 0
       }
-    };
+    } as ForecastResponse & { historyAvailable?: boolean };
 
     defaultApiClient.setMemoryCache(cacheKey, result);
     return result;

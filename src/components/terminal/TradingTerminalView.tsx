@@ -203,6 +203,8 @@ export const TradingTerminalView: React.FC<TradingTerminalViewProps> = ({
   useEffect(() => {
     livePriceStreamService.setPrimaryTicker(selectedTicker);
     const unsubTick = livePriceStreamService.subscribeTick((tick) => {
+      quantTraderBrain.syncLivePriceTick(tick);
+
       // Update global map
       setLiveQuotesMap(prev => ({
         ...prev,
@@ -561,8 +563,8 @@ export const TradingTerminalView: React.FC<TradingTerminalViewProps> = ({
 
   const currentPrice = stockMeta.price;
 
-  // Chart bars: use real historical daily OHLCV candles from the exchange or offline vault, anchored live to current stream
-  const chartBars = useMemo(() => {
+  // Chart bars: use real historical daily OHLCV candles from the exchange or verified cached bars, anchored live to current stream (never fabricate fake bars)
+  const { chartBars, hasHistoricalCandles } = useMemo(() => {
     let baseBars: any[] = [];
     if (liveAssetData?.bars && liveAssetData.bars.length > 0) {
       baseBars = liveAssetData.bars;
@@ -571,13 +573,29 @@ export const TradingTerminalView: React.FC<TradingTerminalViewProps> = ({
       const vaultBars = offlineMarketVaultService.getBars(cleanSym);
       if (vaultBars && vaultBars.length > 0) {
         baseBars = vaultBars;
-      } else {
-        baseBars = offlineMarketVaultService.generateOfflineBars(currentPrice);
       }
     }
 
+    const hasHistory = baseBars && baseBars.length >= 2;
+
+    if (!baseBars || baseBars.length === 0) {
+      if (currentPrice && currentPrice > 0) {
+        const singleBar = {
+          date: new Date().toLocaleDateString([], { month: 'short', day: 'numeric' }),
+          price: currentPrice,
+          open: currentPrice,
+          high: currentPrice,
+          low: currentPrice,
+          close: currentPrice,
+          volume: 0
+        };
+        return { chartBars: [singleBar], hasHistoricalCandles: false };
+      }
+      return { chartBars: [], hasHistoricalCandles: false };
+    }
+
     // Anchor the latest candle directly to the real-time live streaming price
-    if (baseBars && baseBars.length > 0 && currentPrice && currentPrice > 0) {
+    if (currentPrice && currentPrice > 0) {
       const last = baseBars[baseBars.length - 1];
       const updatedLast = {
         ...last,
@@ -586,10 +604,10 @@ export const TradingTerminalView: React.FC<TradingTerminalViewProps> = ({
         high: Math.max(last.high || currentPrice, currentPrice),
         low: Math.min(last.low || currentPrice, currentPrice)
       };
-      return [...baseBars.slice(0, -1), updatedLast];
+      return { chartBars: [...baseBars.slice(0, -1), updatedLast], hasHistoricalCandles: hasHistory };
     }
 
-    return baseBars;
+    return { chartBars: baseBars, hasHistoricalCandles: hasHistory };
   }, [liveAssetData, currentPrice, selectedTicker]);
 
   // High-Frequency Discrete Fourier Signal Decomposition
@@ -1634,6 +1652,12 @@ export const TradingTerminalView: React.FC<TradingTerminalViewProps> = ({
               )}
 
               {/* Interactive Live Recharts Canvas */}
+              {!hasHistoricalCandles && (
+                <div className="px-3 py-2 rounded-xl bg-zinc-900/70 border border-zinc-800 text-[11px] font-mono text-amber-300 flex items-center justify-between">
+                  <span>Exchange historical candles currently unavailable — displaying live quote stream</span>
+                  <span className="tabular-nums font-bold">${currentPrice.toFixed(2)}</span>
+                </div>
+              )}
               <div className="h-80 w-full pt-2">
                 <ResponsiveContainer width="100%" height="100%">
                   <ComposedChart data={enrichedChartBars} margin={{ top: 10, right: 10, left: -20, bottom: 0 }}>
@@ -2552,7 +2576,7 @@ export const TradingTerminalView: React.FC<TradingTerminalViewProps> = ({
                       : chartBars.slice(-15).map(b => ({
                           time: b.date,
                           correctedPrice: b.price,
-                          primaryPrice: b.price * (1 + (Math.random() - 0.5) * 0.001)
+                          primaryPrice: b.price
                         }))
                   }>
                     <CartesianGrid strokeDasharray="3 3" stroke="#27272a" />

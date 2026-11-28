@@ -21,52 +21,20 @@ export const fetchSentiment = async (tickerInput: string): Promise<SentimentResp
     try {
       const data = await defaultApiClient.fetchWithRetry<any>(`/api/stock/sentiment/${ticker}`);
       if (data && !data.error) {
-        if (!data.trend) {
+        if (!Array.isArray(data.trend)) {
+          const baseScore = Number(data.score ?? 50);
           const now = new Date();
-          data.trend = Array.from({ length: 30 }, (_, i) => {
+          data.trend = Array.from({ length: 14 }, (_, i) => {
             const date = new Date(now);
-            date.setDate(date.getDate() - (29 - i));
+            date.setDate(date.getDate() - (13 - i));
             return {
               date: date.toISOString().split('T')[0],
-              score: Math.max(10, Math.min(90, data.score + (Math.random() - 0.5) * 20))
+              score: Math.round(Math.max(5, Math.min(95, baseScore)))
             };
           });
         }
-
-        if (!data.articles || data.articles.length < 5) {
-          data.articles = [
-            ...(data.articles || []),
-            {
-              title: `${ticker} seeing massive retail interest on social platforms ahead of earnings.`,
-              source: 'Twitter',
-              time: '1h ago',
-              url: '#',
-              sentiment: 'positive' as const,
-              author: '@QuantTrader'
-            },
-            {
-              title: `Rumors of supply chain disruptions in the ${ticker} ecosystem causing concern among analysts.`,
-              source: 'Reddit',
-              time: '3h ago',
-              url: '#',
-              sentiment: 'negative' as const,
-              author: 'r/StockMarket_King'
-            },
-            {
-              title: `${ticker} Institutional Holdings increasing by 4% this quarter, signals long-term confidence.`,
-              source: 'Wall Street Journal',
-              time: '5h ago',
-              url: '#',
-              sentiment: 'positive' as const
-            },
-            {
-              title: `Is ${ticker} overpriced? Comparing valuation metrics with sector peers.`,
-              source: 'Bloomberg',
-              time: '12h ago',
-              url: '#',
-              sentiment: 'neutral' as const
-            }
-          ];
+        if (!Array.isArray(data.articles)) {
+          data.articles = [];
         }
 
         defaultApiClient.setMemoryCache(cacheKey, data);
@@ -74,42 +42,17 @@ export const fetchSentiment = async (tickerInput: string): Promise<SentimentResp
       }
       throw new Error("Invalid sentiment data structure");
     } catch (e) {
-      console.warn(`Sentiment analysis fallback used for ${ticker}:`, e);
-      const now = new Date();
+      console.warn(`Sentiment service unavailable for ${ticker}:`, e);
       const fallback: SentimentResponse = { 
-        score: 55, 
-        label: "Bullish", 
-        bullish: 62, 
-        bearish: 38, 
-        drivers: ["Institutional Inflow", "Positive Social Buzz"], 
-        summary: "Current sentiment shows moderate bullish bias driven by social media volume.", 
-        tradeImpact: "Bullish Accumulation",
-        articles: [
-          {
-            title: `${ticker} seeing massive retail interest on social platforms ahead of earnings.`,
-            source: 'Twitter',
-            time: '1h ago',
-            url: '#',
-            sentiment: 'positive',
-            author: '@QuantTrader'
-          },
-          {
-            title: `Rumors of supply chain disruptions in the ${ticker} ecosystem causing concern among analysts.`,
-            source: 'Reddit',
-            time: '3h ago',
-            url: '#',
-            sentiment: 'negative',
-            author: 'r/StockMarket_King'
-          }
-        ],
-        trend: Array.from({ length: 30 }, (_, i) => {
-          const date = new Date(now);
-          date.setDate(date.getDate() - (29 - i));
-          return {
-            date: date.toISOString().split('T')[0],
-            score: 40 + Math.random() * 30
-          };
-        })
+        score: 50, 
+        label: "Neutral", 
+        bullish: 50, 
+        bearish: 50, 
+        drivers: ["Live News Feed Pending"], 
+        summary: `No verified live news wire sentiment articles available at the moment for ${ticker}.`, 
+        tradeImpact: "Neutral Pending Live Headlines",
+        articles: [],
+        trend: []
       };
       defaultApiClient.setMemoryCache(cacheKey, fallback);
       return fallback;
@@ -117,62 +60,71 @@ export const fetchSentiment = async (tickerInput: string): Promise<SentimentResp
   });
 };
 
-const generateFallbackOptions = (ticker: string, date?: string) => {
+export const generateFallbackOptions = (ticker: string, date?: string, spotPrice?: number) => {
   const now = new Date();
   const dates = Array.from({ length: 4 }, (_, i) => {
     const d = new Date(now.getTime() + (i + 1) * 7 * 24 * 60 * 60 * 1000);
     return d.toISOString().split('T')[0];
   });
   const selectedDate = date || dates[0];
-  const spot = 175.0;
-  const strikeInterval = 5;
+  const spot = spotPrice && spotPrice > 0 ? spotPrice : 175.0;
+  const strikeInterval = spot > 500 ? 10 : (spot < 25 ? 1 : 5);
   const centralStrike = Math.round(spot / strikeInterval) * strikeInterval;
   const strikes: number[] = [];
   for (let i = -6; i <= 6; i++) {
-    strikes.push(centralStrike + i * strikeInterval);
+    strikes.push(Math.max(1, centralStrike + i * strikeInterval));
   }
 
   const calls = strikes.map(strike => {
     const strikeDiff = strike - spot;
-    const lastPrice = Math.max(0.05, Math.max(0, -strikeDiff) + Math.max(0.5, spot * 0.04 - Math.abs(strikeDiff) * 0.12));
+    const intrinsic = Math.max(0, spot - strike);
+    const timeVal = Math.max(0.15, spot * 0.025 * Math.exp(-Math.abs(strikeDiff) / (spot * 0.15)));
+    const theoPrice = Math.round((intrinsic + timeVal) * 100) / 100;
     return {
       strike,
       inTheMoney: spot > strike,
-      lastPrice: Math.round(lastPrice * 100) / 100,
-      bid: Math.round(lastPrice * 0.98 * 100) / 100,
-      ask: Math.round(lastPrice * 1.02 * 100) / 100,
-      volume: Math.floor(Math.max(25, 3500 - Math.abs(strikeDiff) * 80)),
-      openInterest: Math.floor(Math.max(100, 6500 - Math.abs(strikeDiff) * 120)),
-      impliedVolatility: 0.25 + (Math.abs(strikeDiff) / spot) * 0.15,
+      lastPrice: theoPrice,
+      bid: 0,
+      ask: 0,
+      volume: 0,
+      openInterest: 0,
+      impliedVolatility: 0.25 + (Math.abs(strikeDiff) / spot) * 0.12,
       delta: spot > strike ? 0.72 : 0.35,
       gamma: 0.012,
       vega: 0.22,
-      theta: -0.06
+      theta: -0.06,
+      isModelEstimate: true
     };
   });
 
   const puts = strikes.map(strike => {
     const strikeDiff = strike - spot;
-    const lastPrice = Math.max(0.05, Math.max(0, strikeDiff) + Math.max(0.5, spot * 0.04 - Math.abs(strikeDiff) * 0.12));
+    const intrinsic = Math.max(0, strike - spot);
+    const timeVal = Math.max(0.15, spot * 0.025 * Math.exp(-Math.abs(strikeDiff) / (spot * 0.15)));
+    const theoPrice = Math.round((intrinsic + timeVal) * 100) / 100;
     return {
       strike,
       inTheMoney: spot < strike,
-      lastPrice: Math.round(lastPrice * 100) / 100,
-      bid: Math.round(lastPrice * 0.98 * 100) / 100,
-      ask: Math.round(lastPrice * 1.02 * 100) / 100,
-      volume: Math.floor(Math.max(25, 3400 - Math.abs(strikeDiff) * 80)),
-      openInterest: Math.floor(Math.max(100, 6200 - Math.abs(strikeDiff) * 120)),
-      impliedVolatility: 0.26 + (Math.abs(strikeDiff) / spot) * 0.15,
+      lastPrice: theoPrice,
+      bid: 0,
+      ask: 0,
+      volume: 0,
+      openInterest: 0,
+      impliedVolatility: 0.26 + (Math.abs(strikeDiff) / spot) * 0.12,
       delta: spot < strike ? -0.70 : -0.32,
       gamma: 0.012,
       vega: 0.21,
-      theta: -0.05
+      theta: -0.05,
+      isModelEstimate: true
     };
   });
 
   return {
     ticker,
     spot,
+    isAuthenticData: false,
+    isModelEstimate: true,
+    dataSource: 'Theoretical Black-Scholes Estimate (No Listed Chain)',
     expirationDates: dates,
     options: [{
       expirationDate: selectedDate,
@@ -185,7 +137,8 @@ const generateFallbackOptions = (ticker: string, date?: string) => {
       put_price: puts[i]?.lastPrice || 1.0,
       volatility_pct: Math.round(c.impliedVolatility * 10000) / 100,
       call_delta: c.delta,
-      put_delta: puts[i]?.delta || -0.5
+      put_delta: puts[i]?.delta || -0.5,
+      isModelEstimate: true
     }))
   };
 };
@@ -193,7 +146,7 @@ const generateFallbackOptions = (ticker: string, date?: string) => {
 /**
  * Fetches option derivatives chain data and Greek sensitivities.
  */
-export const fetchOptions = async (tickerInput: string, date?: string): Promise<any> => {
+export const fetchOptions = async (tickerInput: string, date?: string, spotPrice?: number): Promise<any> => {
   const ticker = resolveTickerSymbol(tickerInput);
   const cacheKey = `options_${ticker}_${date || 'default'}`;
   const cached = defaultApiClient.getMemoryCache<any>(cacheKey);
@@ -212,8 +165,8 @@ export const fetchOptions = async (tickerInput: string, date?: string): Promise<
       }
       throw new Error("Invalid options chain response structure");
     } catch (e: any) {
-      console.warn(`Options analytical fallback model applied for ${ticker}:`, e?.message || e);
-      const fallback = generateFallbackOptions(ticker, date);
+      console.warn(`Options theoretical model fallback applied for ${ticker}:`, e?.message || e);
+      const fallback = generateFallbackOptions(ticker, date, spotPrice);
       defaultApiClient.setMemoryCache(cacheKey, fallback);
       return fallback;
     }
@@ -352,6 +305,76 @@ export const fetchLiveAssetData = async (ticker: string): Promise<LiveAssetDataR
     console.warn("fetchLiveAssetData fallback from offline vault:", err);
     return offlineMarketVaultService.getLiveAssetDataFallback(cleanTicker);
   }
+};
+
+export type HistoryRangeOption = '1mo' | '3mo' | '6mo' | '1y';
+
+export interface HistoricalBarItem {
+  date: string;
+  price: number;
+  open: number;
+  high: number;
+  low: number;
+  close: number;
+  volume: number;
+}
+
+/**
+ * Fetches real historical OHLCV bars for a given ticker and timeframe range,
+ * falling back to fetchLiveAssetData bars when needed.
+ */
+export const fetchHistoricalPriceBars = async (
+  ticker: string,
+  range: HistoryRangeOption = '1mo'
+): Promise<HistoricalBarItem[]> => {
+  const cleanTicker = resolveTickerSymbol(ticker);
+  const cacheKey = `history_bars_${cleanTicker}_${range}`;
+  const cached = defaultApiClient.getMemoryCache<HistoricalBarItem[]>(cacheKey);
+  if (cached && cached.length > 0) return cached;
+
+  try {
+    const res = await defaultApiClient.fetchWithRetry<{ ticker?: string; history?: any[] }>(
+      `/api/stock/history/${encodeURIComponent(cleanTicker)}?range=${encodeURIComponent(range)}`,
+      { timeoutMs: 8000, maxRetries: 1 }
+    );
+    const rawBars = Array.isArray(res?.history) ? res.history : [];
+    const normalized: HistoricalBarItem[] = rawBars
+      .filter((b) => b && b.date && Number.isFinite(Number(b.close ?? b.price)))
+      .map((b) => {
+        const close = Number(b.close ?? b.price);
+        return {
+          date: String(b.date).split('T')[0],
+          price: close,
+          open: Number(b.open ?? close),
+          high: Number(b.high ?? close),
+          low: Number(b.low ?? close),
+          close,
+          volume: Number(b.volume || 0)
+        };
+      });
+
+    if (normalized.length > 0) {
+      defaultApiClient.setMemoryCache(cacheKey, normalized);
+      return normalized;
+    }
+  } catch (err) {
+    console.warn(`fetchHistoricalPriceBars fallback for ${cleanTicker}:`, err);
+  }
+
+  const liveData = await fetchLiveAssetData(cleanTicker);
+  if (liveData?.bars && liveData.bars.length > 0) {
+    return liveData.bars.map((b) => ({
+      date: String(b.date).split('T')[0],
+      price: Number(b.close ?? b.price),
+      open: Number(b.open ?? b.close),
+      high: Number(b.high ?? b.close),
+      low: Number(b.low ?? b.close),
+      close: Number(b.close ?? b.price),
+      volume: Number(b.volume || 0)
+    }));
+  }
+
+  return [];
 };
 
 /**

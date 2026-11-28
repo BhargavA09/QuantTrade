@@ -369,15 +369,16 @@ class AdaptiveTraderLearningEngine {
   /**
    * Simulates a reinforcement learning experience iteration based on live data
    */
-  public stepLearningIteration(ticker: string, currentPrice: number, isWin: boolean = true) {
+  public stepLearningIteration(ticker: string, currentPrice: number, isWin: boolean = true, actualReturnPct?: number) {
     this.state.totalEpisodes += 1;
     
-    // Reward calculation: profit reward - penalty for volatility
-    const tradePnl = isWin 
-      ? (15 + Math.random() * 45) 
-      : -(10 + Math.random() * 5);
+    // Deterministic reward calculation from outcome or actual return
+    const boundedReturn = Number.isFinite(actualReturnPct)
+      ? Math.max(-50, Math.min(100, (actualReturnPct as number) * 10))
+      : (isWin ? 24.5 : -12.0);
+    const tradePnl = boundedReturn;
 
-    this.state.cumulativeReward += tradePnl;
+    this.state.cumulativeReward = parseFloat((this.state.cumulativeReward + tradePnl).toFixed(2));
     
     // Smooth update win rate
     const alpha = 0.05;
@@ -386,26 +387,23 @@ class AdaptiveTraderLearningEngine {
 
     // Dynamic weight adjustment based on RL reward
     if (isWin) {
-      this.state.weights.smcStructure = Math.min(0.40, this.state.weights.smcStructure + 0.005);
-      this.state.weights.momentum = Math.min(0.40, this.state.weights.momentum + 0.003);
+      this.state.weights.smcStructure = Math.min(0.40, parseFloat((this.state.weights.smcStructure + 0.005).toFixed(4)));
+      this.state.weights.momentum = Math.min(0.40, parseFloat((this.state.weights.momentum + 0.003).toFixed(4)));
     } else {
-      this.state.weights.meanReversion = Math.min(0.35, this.state.weights.meanReversion + 0.004);
-      this.state.weights.orderFlow = Math.min(0.30, this.state.weights.orderFlow + 0.003);
+      this.state.weights.meanReversion = Math.min(0.35, parseFloat((this.state.weights.meanReversion + 0.004).toFixed(4)));
+      this.state.weights.orderFlow = Math.min(0.30, parseFloat((this.state.weights.orderFlow + 0.003).toFixed(4)));
     }
 
     // Decay exploration rate (more confident over time)
-    this.state.explorationRate = Math.max(0.05, this.state.explorationRate * 0.995);
+    this.state.explorationRate = parseFloat(Math.max(0.05, this.state.explorationRate * 0.995).toFixed(4));
 
-    const lessonTypes = [
-      `Optimized entry timing on ${ticker} liquidity sweep at $${currentPrice.toFixed(2)}`,
-      `Adjusted stop-loss to breakeven after reaching 1.2R target on ${ticker}`,
-      `Filtered out low-volume breakout trap using order flow imbalance`,
-      `Synthesized macro rate stability with sector relative strength for ${ticker}`
-    ];
+    const lessonText = isWin
+      ? `Reinforced ${ticker} confluence entry & trailing protection around $${currentPrice.toFixed(2)}`
+      : `Applied drawdown penalty on ${ticker} near $${currentPrice.toFixed(2)} and tightened ATR stop filter`;
 
     const newLesson = {
       timestamp: new Date().toLocaleTimeString(),
-      tradeEvent: lessonTypes[Math.floor(Math.random() * lessonTypes.length)],
+      tradeEvent: lessonText,
       adjustment: isWin ? 'Strengthened reward policy for confluence setups' : 'Applied strict drawdown penalty to curb risk exposure',
       reward: parseFloat(tradePnl.toFixed(2))
     };

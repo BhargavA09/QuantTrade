@@ -19,6 +19,7 @@ import {
   FileText
 } from 'lucide-react';
 import { TradingTerminalView } from './components/terminal/TradingTerminalView';
+import { QuantAnalysisWorkspace } from './components/quant/QuantAnalysisWorkspace';
 import { IntradaySuggestiveTradeView } from './components/terminal/IntradaySuggestiveTradeView';
 import { TraderBrainView } from './components/terminal/TraderBrainView';
 import { NewsCatalystView } from './components/terminal/NewsCatalystView';
@@ -53,7 +54,7 @@ const getInitialTicker = (): string => {
 };
 
 export default function App() {
-  const [activeTab, setActiveTab] = useState<'terminal' | 'intraday' | 'brain' | 'news' | 'journal' | 'terms'>('terminal');
+  const [activeTab, setActiveTab] = useState<'terminal' | 'quant' | 'intraday' | 'brain' | 'news' | 'journal' | 'terms'>('terminal');
   const [selectedTicker, setSelectedTicker] = useState<string>(getInitialTicker);
   const [brainState, setBrainState] = useState<TraderBrainState>(() => quantTraderBrain.getState());
   const [isGlobalTearSheetOpen, setIsGlobalTearSheetOpen] = useState<boolean>(false);
@@ -105,20 +106,15 @@ export default function App() {
         <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8">
           <div className="flex flex-col md:flex-row md:items-center justify-between py-2.5 sm:py-3 gap-2.5 sm:gap-3">
             
-            {/* Brand Logo & Learning Badge */}
+            {/* Brand Logo & Session Summary */}
             <div className="flex items-center justify-between sm:justify-start gap-3">
               <div 
                 onClick={() => setActiveTab('terminal')}
-                className="flex items-center gap-2 cursor-pointer select-none group"
+                className="flex items-center gap-2 cursor-pointer select-none group shrink-0"
               >
                 <div className="bg-emerald-600 text-white font-black text-xs sm:text-sm px-2.5 py-1 rounded-lg tracking-tighter shadow-md group-hover:bg-emerald-500 transition-colors flex items-center gap-1.5">
                   <Brain className="w-4 h-4" />
                   QUANTTRADE
-                </div>
-                <div className="flex flex-col">
-                  <span className="text-[10px] font-black uppercase tracking-widest text-emerald-400 font-mono flex items-center gap-1">
-                    LEARNING TRADER <span className="text-[8px] px-1 py-0.2 rounded bg-emerald-500/20 text-emerald-300 font-bold">PRO</span>
-                  </span>
                 </div>
               </div>
 
@@ -126,35 +122,20 @@ export default function App() {
                 <PWAInstallButton />
               </div>
 
-              <div className="hidden sm:flex items-center gap-2 pl-3 border-l border-zinc-800 text-xs">
-                <span className="flex items-center gap-1.5 text-zinc-400 font-mono">
-                  <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-                  Day {brainState.stats.learningDay} Epoch
-                </span>
-                <span className="text-zinc-600">·</span>
-                <span className="text-zinc-400 font-mono">
-                  Win Rate: <span className="text-emerald-400 font-bold">{brainState.stats.winRate.toFixed(1)}%</span>
-                </span>
-              </div>
-
-              {/* Educational & Research Mandate Header Tag */}
-              <div 
-                onClick={() => setActiveTab('terms')}
-                className="cursor-pointer hidden lg:flex items-center gap-1.5 text-[10px] font-mono px-2.5 py-1 rounded-full bg-amber-500/10 text-amber-300 border border-amber-500/30 hover:bg-amber-500/20 transition-colors select-none"
-                title="Mandatory Notice: For Educational & Research Purposes Only"
-              >
-                <ShieldAlert className="w-3 h-3 text-amber-400" />
-                <span>Educational &amp; Research Use Only</span>
+              <div className="hidden xl:flex items-center gap-2 pl-3 border-l border-zinc-800 text-xs font-mono tabular-nums text-zinc-400 whitespace-nowrap">
+                <span>Epoch D{brainState.stats.learningDay}</span>
+                <span aria-hidden="true">·</span>
+                <span>Win Rate <span className="text-emerald-400 font-semibold">{brainState.stats.winRate.toFixed(1)}%</span></span>
               </div>
             </div>
 
-            {/* Streamlined Primary Navigation (Focused Tabs with Horizontal Scroll for Mobile) */}
-            <nav className="flex items-center gap-1 p-1 rounded-xl bg-zinc-950 border border-zinc-800 text-xs font-bold uppercase tracking-wider overflow-x-auto no-scrollbar scroll-smooth">
+            {/* Streamlined Primary Navigation */}
+            <nav className="flex items-center gap-1 p-1 rounded-xl bg-zinc-950 border border-zinc-800 text-xs font-semibold tracking-tight overflow-x-auto no-scrollbar scroll-smooth">
               <button
                 onClick={() => setActiveTab('terminal')}
-                className={`px-3 sm:px-3.5 py-1.5 rounded-lg transition-all flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
+                className={`px-3 py-1.5 rounded-lg transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
                   activeTab === 'terminal'
-                    ? 'bg-emerald-600 text-white shadow-sm shadow-emerald-950/40'
+                    ? 'bg-emerald-600 text-white'
                     : 'text-zinc-400 hover:text-zinc-200'
                 }`}
               >
@@ -163,37 +144,48 @@ export default function App() {
               </button>
 
               <button
-                onClick={() => setActiveTab('intraday')}
-                className={`px-3 sm:px-3.5 py-1.5 rounded-lg transition-all flex items-center gap-1.5 relative whitespace-nowrap shrink-0 ${
-                  activeTab === 'intraday'
-                    ? 'bg-emerald-600 text-white shadow-sm shadow-emerald-950/40 ring-1 ring-emerald-400'
+                onClick={() => setActiveTab('quant')}
+                className={`px-3 py-1.5 rounded-lg transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
+                  activeTab === 'quant'
+                    ? 'bg-emerald-600 text-white'
                     : 'text-zinc-400 hover:text-zinc-200'
                 }`}
-                title="Suggestive Intraday Trade Setups, Exact Buy Price, Out Price Cap & Everyday Research"
+                title="Quantitative Time-Series Diagnostics, Strategy Backtester, Pairs Cointegration, MPT & Derivatives"
               >
-                <Target className="w-3.5 h-3.5 text-emerald-400" />
-                <span>Intraday Picks</span>
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                <TrendingUp className="w-3.5 h-3.5" />
+                Quant Analysis
+              </button>
+
+              <button
+                onClick={() => setActiveTab('intraday')}
+                className={`px-3 py-1.5 rounded-lg transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
+                  activeTab === 'intraday'
+                    ? 'bg-emerald-600 text-white'
+                    : 'text-zinc-400 hover:text-zinc-200'
+                }`}
+                title="Suggestive Intraday Trade Setups & Everyday Research"
+              >
+                <Target className="w-3.5 h-3.5" />
+                Intraday Picks
               </button>
 
               <button
                 onClick={() => setActiveTab('brain')}
-                className={`px-3 sm:px-3.5 py-1.5 rounded-lg transition-all flex items-center gap-1.5 relative whitespace-nowrap shrink-0 ${
+                className={`px-3 py-1.5 rounded-lg transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
                   activeTab === 'brain'
-                    ? 'bg-indigo-600 text-white shadow-sm shadow-indigo-950/40'
+                    ? 'bg-indigo-600 text-white'
                     : 'text-zinc-400 hover:text-zinc-200'
                 }`}
               >
-                <Brain className="w-3.5 h-3.5 text-indigo-400" />
+                <Brain className="w-3.5 h-3.5" />
                 Trader Brain
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-ping absolute -top-0.5 -right-0.5" />
               </button>
 
               <button
                 onClick={() => setActiveTab('news')}
-                className={`px-3 sm:px-3.5 py-1.5 rounded-lg transition-all flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
+                className={`px-3 py-1.5 rounded-lg transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
                   activeTab === 'news'
-                    ? 'bg-indigo-600 text-white shadow-sm shadow-indigo-950/40'
+                    ? 'bg-indigo-600 text-white'
                     : 'text-zinc-400 hover:text-zinc-200'
                 }`}
               >
@@ -203,9 +195,9 @@ export default function App() {
 
               <button
                 onClick={() => setActiveTab('journal')}
-                className={`px-3 sm:px-3.5 py-1.5 rounded-lg transition-all flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
+                className={`px-3 py-1.5 rounded-lg transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
                   activeTab === 'journal'
-                    ? 'bg-zinc-800 text-white shadow-sm'
+                    ? 'bg-zinc-800 text-white'
                     : 'text-zinc-400 hover:text-zinc-200'
                 }`}
               >
@@ -215,15 +207,15 @@ export default function App() {
 
               <button
                 onClick={() => setActiveTab('terms')}
-                className={`px-3 sm:px-3.5 py-1.5 rounded-lg transition-all flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
+                className={`px-3 py-1.5 rounded-lg transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
                   activeTab === 'terms'
-                    ? 'bg-amber-600 text-white shadow-sm shadow-amber-950/40'
+                    ? 'bg-amber-600 text-white'
                     : 'text-zinc-400 hover:text-zinc-200'
                 }`}
-                title="Terms of Use, Regulatory Disclaimers & Educational Purpose Mandate"
+                title="Terms of Use & Research Mandate"
               >
-                <Scale className="w-3.5 h-3.5 text-amber-400" />
-                Terms &amp; Research
+                <Scale className="w-3.5 h-3.5" />
+                Terms
               </button>
             </nav>
 
@@ -294,6 +286,14 @@ export default function App() {
             selectedTicker={selectedTicker}
             onSelectTicker={handleSelectTicker}
             onNavigateToBrain={() => setActiveTab('brain')}
+          />
+        )}
+
+        {activeTab === 'quant' && (
+          <QuantAnalysisWorkspace
+            selectedTicker={selectedTicker}
+            onSelectTicker={handleSelectTicker}
+            onNavigateToTerminal={() => setActiveTab('terminal')}
           />
         )}
 

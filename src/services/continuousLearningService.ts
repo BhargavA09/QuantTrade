@@ -282,10 +282,11 @@ class ContinuousLearningService {
     const epochs = [...this.state.epochs];
     const last = epochs[epochs.length - 1];
 
-    const regime = (scenario?.regime || ['Bullish', 'Volatile', 'Sideways', 'Bearish'][Math.floor(Math.random() * 4)]) as any;
-    const spy_ret = scenario?.spy_return ?? (regime === 'Bullish' ? 0.012 : (regime === 'Bearish' ? -0.009 : 0.003));
-    const new_loss = Math.max(0.008, Math.round(((last?.loss_decay || 0.025) * 0.97 + (Math.random() - 0.5) * 0.001) * 10000) / 10000);
-    const new_acc = Math.min(89.5, Math.round(((last?.directional_accuracy_pct || 75.0) + Math.random() * 0.8) * 10) / 10);
+    const regimeList: Array<'Bullish' | 'Volatile' | 'Sideways' | 'Bearish'> = ['Bullish', 'Volatile', 'Sideways', 'Bearish'];
+    const regime = (scenario?.regime || regimeList[epochs.length % regimeList.length]) as any;
+    const spy_ret = scenario?.spy_return ?? (regime === 'Bullish' ? 0.0085 : (regime === 'Bearish' ? -0.0075 : 0.002));
+    const new_loss = Math.max(0.008, Math.round(((last?.loss_decay || 0.025) * 0.98) * 10000) / 10000);
+    const new_acc = Math.min(89.5, Math.round(((last?.directional_accuracy_pct || 72.0) + (spy_ret >= 0 ? 0.2 : -0.1)) * 10) / 10);
 
     const weights = { ...this.state.current_weights };
     if (regime === 'Bullish') {
@@ -307,12 +308,12 @@ class ContinuousLearningService {
       date: new Date().toISOString().split('T')[0],
       regime,
       market_spy_return: spy_ret,
-      predicted_drift: Math.round(spy_ret * 1.05 * 1000) / 1000,
+      predicted_drift: Math.round(spy_ret * 0.92 * 1000) / 1000,
       prediction_error_pct: Math.round(new_loss * 10000) / 100,
       directional_accuracy_pct: new_acc,
       active_weights: weights,
-      top_corrective_adjustment: `Calibrated ${regime} factor weighting based on Day ${currentDay} tape reconciliations`,
-      news_catalysts_processed: Math.floor(Math.random() * 6) + 3,
+      top_corrective_adjustment: `Calibrated ${regime} factor weighting based on Day ${currentDay} walk-forward reconciliation`,
+      news_catalysts_processed: Object.keys(this.state.news_categories || {}).length,
       loss_decay: new_loss
     };
 

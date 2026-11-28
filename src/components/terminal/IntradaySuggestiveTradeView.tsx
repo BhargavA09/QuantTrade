@@ -58,6 +58,23 @@ export const IntradaySuggestiveTradeView: React.FC<IntradaySuggestiveTradeViewPr
   const [isStreamActive, setIsStreamActive] = useState<boolean>(true);
   const [flashingTickers, setFlashingTickers] = useState<Record<string, 'UP' | 'DOWN'>>({});
   const [dynamicLivePrices, setDynamicLivePrices] = useState<Record<string, number>>({});
+  const [empiricalRecs, setEmpiricalRecs] = useState<Record<string, any>>({});
+
+  const loadEmpiricalBacktest = async (ticker: string) => {
+    const clean = (ticker || '').trim().toUpperCase();
+    if (!/^[A-Z0-9.\-=^]{1,12}$/.test(clean) || empiricalRecs[clean]) return;
+    try {
+      const res = await fetch(`/api/stock/recommendation/${encodeURIComponent(clean)}`);
+      if (res.ok) {
+        const json = await res.json();
+        if (json?.ticker) {
+          setEmpiricalRecs(prev => ({ ...prev, [clean]: json }));
+        }
+      }
+    } catch {
+      // silent fallback
+    }
+  };
 
   // Real-time live data stream synchronization + immediate t=0 quote hydration
   useEffect(() => {
@@ -128,6 +145,7 @@ export const IntradaySuggestiveTradeView: React.FC<IntradaySuggestiveTradeViewPr
     let cancelled = false;
     const timer = setTimeout(async () => {
       livePriceStreamService.setPrimaryTicker(targetTicker);
+      loadEmpiricalBacktest(targetTicker);
       try {
         const res = await fetch(`/api/market/quotes?tickers=${encodeURIComponent(targetTicker)}`);
         if (!cancelled && res.ok) {
@@ -536,7 +554,11 @@ export const IntradaySuggestiveTradeView: React.FC<IntradaySuggestiveTradeViewPr
                   {/* Everyday Research Card / Accordion ("Why Buy This Stock Today") */}
                   <div className="space-y-2">
                     <button
-                      onClick={() => setExpandedResearchTicker(isResearchExpanded ? null : rec.ticker)}
+                      onClick={() => {
+                        const next = isResearchExpanded ? null : rec.ticker;
+                        setExpandedResearchTicker(next);
+                        if (next) loadEmpiricalBacktest(next);
+                      }}
                       className="w-full flex items-center justify-between text-xs font-mono font-bold text-zinc-300 hover:text-white py-1 transition-colors"
                     >
                       <span className="flex items-center gap-1.5">
@@ -548,30 +570,60 @@ export const IntradaySuggestiveTradeView: React.FC<IntradaySuggestiveTradeViewPr
                       </span>
                     </button>
 
-                    {isResearchExpanded && (
-                      <div className="p-3.5 rounded-xl bg-zinc-950 border border-zinc-800 space-y-2.5 text-xs font-mono text-zinc-300 animate-fade-in">
-                        <div>
-                          <span className="text-[10px] text-emerald-400 font-bold uppercase block">Core Buy Catalyst</span>
-                          <p className="text-[11px] leading-relaxed text-zinc-300">{rec.everydayResearch.whyBuyReason}</p>
-                        </div>
-
-                        <div className="pt-2 border-t border-zinc-800/80">
-                          <span className="text-[10px] text-cyan-400 font-bold uppercase block">Out Price Cap Rationale</span>
-                          <p className="text-[11px] leading-relaxed text-zinc-400">{rec.everydayResearch.whyOutPriceCapReason}</p>
-                        </div>
-
-                        <div className="grid grid-cols-2 gap-2 pt-2 border-t border-zinc-800/80 text-[10px]">
+                    {isResearchExpanded && (() => {
+                      const emp = empiricalRecs[rec.ticker.toUpperCase()];
+                      const bt = emp?.empiricalBacktest;
+                      return (
+                        <div className="p-3.5 rounded-xl bg-zinc-950 border border-zinc-800 space-y-2.5 text-xs font-mono text-zinc-300 animate-fade-in">
                           <div>
-                            <span className="text-zinc-500">Institutional Flow Score:</span>{' '}
-                            <strong className="text-emerald-400">{rec.everydayResearch.institutionalFlowScore}/100</strong>
+                            <span className="text-[10px] text-emerald-400 font-bold uppercase block">Core Buy Catalyst</span>
+                            <p className="text-[11px] leading-relaxed text-zinc-300">{rec.everydayResearch.whyBuyReason}</p>
                           </div>
-                          <div>
-                            <span className="text-zinc-500">Volume Profile:</span>{' '}
-                            <strong className="text-zinc-200">{rec.everydayResearch.volumeProfileStatus}</strong>
+
+                          <div className="pt-2 border-t border-zinc-800/80">
+                            <span className="text-[10px] text-cyan-400 font-bold uppercase block">Out Price Cap Rationale</span>
+                            <p className="text-[11px] leading-relaxed text-zinc-400">{rec.everydayResearch.whyOutPriceCapReason}</p>
+                          </div>
+
+                          {bt?.hasHistoricalData && (
+                            <div className="pt-2 border-t border-zinc-800/80 space-y-1">
+                              <span className="text-[10px] text-amber-400 font-bold uppercase block">
+                                60-Day Empirical ATR Walk-Forward Backtest ({bt.lookbackBars} Bars)
+                              </span>
+                              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[10px] tabular-nums">
+                                <div>
+                                  <span className="text-zinc-500">Win Rate:</span>{' '}
+                                  <strong className={bt.winRatePct >= 50 ? 'text-emerald-400' : 'text-rose-400'}>{bt.winRatePct}%</strong>
+                                </div>
+                                <div>
+                                  <span className="text-zinc-500">Signals:</span>{' '}
+                                  <strong className="text-zinc-200">{bt.sampleTrades}</strong>
+                                </div>
+                                <div>
+                                  <span className="text-zinc-500">Profit Factor:</span>{' '}
+                                  <strong className="text-cyan-400">{bt.profitFactor}x</strong>
+                                </div>
+                                <div>
+                                  <span className="text-zinc-500">14D ATR:</span>{' '}
+                                  <strong className="text-zinc-200">{emp.atrPct}%</strong>
+                                </div>
+                              </div>
+                            </div>
+                          )}
+
+                          <div className="grid grid-cols-2 gap-2 pt-2 border-t border-zinc-800/80 text-[10px]">
+                            <div>
+                              <span className="text-zinc-500">Institutional Flow Score:</span>{' '}
+                              <strong className="text-emerald-400">{rec.everydayResearch.institutionalFlowScore}/100</strong>
+                            </div>
+                            <div>
+                              <span className="text-zinc-500">Volume Profile:</span>{' '}
+                              <strong className="text-zinc-200">{rec.everydayResearch.volumeProfileStatus}</strong>
+                            </div>
                           </div>
                         </div>
-                      </div>
-                    )}
+                      );
+                    })()}
                   </div>
                 </div>
 

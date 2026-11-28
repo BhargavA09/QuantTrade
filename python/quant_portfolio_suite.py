@@ -14,127 +14,336 @@ Inspired by "Want to break into quant finance? Build your portfolio."
 """
 
 import math
+import re
 import random
 import json
+import urllib.request
+import urllib.parse
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone, timedelta
-from typing import List, Dict, Any, Tuple
+from typing import List, Dict, Any, Tuple, Optional
+
+TICKER_REGEX = re.compile(r"^[A-Z0-9.\-=^]{1,12}$")
+
+
+def _validate_ticker(sym: str) -> str:
+    clean = (sym or "").strip().upper()
+    if not TICKER_REGEX.match(clean):
+        raise ValueError(f"Invalid ticker symbol: {sym!r}")
+    return clean
+
+
+def _fetch_ohlcv_bars(symbol: str, range_arg: str = "1y", interval: str = "1d") -> List[Dict[str, Any]]:
+    """
+    Fetches real historical OHLCV bars from Yahoo Finance v8 chart API.
+    Returns chronologically sorted daily bars with valid positive closes.
+    """
+    clean = _validate_ticker(symbol)
+    query_sym = "^VIX" if clean == "VIX" else clean
+    url = f"https://query1.finance.yahoo.com/v8/finance/chart/{urllib.parse.quote(query_sym)}?interval={interval}&range={range_arg}"
+    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0", "Accept": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=6.0) as resp:
+            payload = json.loads(resp.read().decode("utf-8"))
+            result_list = payload.get("chart", {}).get("result") or []
+            if not result_list:
+                return []
+            res = result_list[0]
+            ts = res.get("timestamp") or []
+            quote = (res.get("indicators", {}).get("quote") or [{}])[0]
+            opens = quote.get("open") or []
+            highs = quote.get("high") or []
+            lows = quote.get("low") or []
+            closes = quote.get("close") or []
+            volumes = quote.get("volume") or []
+
+            by_date: Dict[str, Dict[str, Any]] = {}
+            for idx_t, t_sec in enumerate(ts):
+                c = closes[idx_t] if idx_t < len(closes) else None
+                if c is None:
+                    continue
+                c_val = float(c)
+                if not math.isfinite(c_val) or c_val <= 0:
+                    continue
+                o_val = float(opens[idx_t]) if idx_t < len(opens) and opens[idx_t] is not None else c_val
+                h_val = float(highs[idx_t]) if idx_t < len(highs) and highs[idx_t] is not None else max(o_val, c_val)
+                l_val = float(lows[idx_t]) if idx_t < len(lows) and lows[idx_t] is not None else min(o_val, c_val)
+                v_val = float(volumes[idx_t]) if idx_t < len(volumes) and volumes[idx_t] is not None else 0.0
+                d_key = datetime.fromtimestamp(t_sec, tz=timezone.utc).strftime("%Y-%m-%d")
+                by_date[d_key] = {
+                    "date": d_key,
+                    "open": o_val if math.isfinite(o_val) and o_val > 0 else c_val,
+                    "high": h_val if math.isfinite(h_val) and h_val > 0 else c_val,
+                    "low": l_val if math.isfinite(l_val) and l_val > 0 else c_val,
+                    "close": c_val,
+                    "volume": v_val if math.isfinite(v_val) and v_val >= 0 else 0.0,
+                }
+            return [by_date[d] for d in sorted(by_date.keys())]
+    except Exception:
+        return []
+
+
+def _compute_rsi(prices: List[float], period: int = 14) -> List[float]:
+    if not prices:
+        return []
+    rsi_vals = [50.0] * len(prices)
+    if len(prices) <= period:
+        return rsi_vals
+    gains = 0.0
+    losses = 0.0
+    for i in range(1, period + 1):
+        diff = prices[i] - prices[i - 1]
+        if diff >= 0:
+            gains += diff
+        else:
+            losses += -diff
+    avg_gain = gains / period
+    avg_loss = losses / period
+    for i in range(period, len(prices)):
+        if i > period:
+            diff = prices[i] - prices[i - 1]
+            gain = diff if diff > 0 else 0.0
+            loss = -diff if diff < 0 else 0.0
+            avg_gain = ((avg_gain * (period - 1)) + gain) / period
+            avg_loss = ((avg_loss * (period - 1)) + loss) / period
+        if avg_loss <= 1e-12:
+            rsi_vals[i] = 100.0
+        else:
+            rs = avg_gain / avg_loss
+            rsi_vals[i] = 100.0 - (100.0 / (1.0 + rs))
+    return rsi_vals
+
+
+def _compute_hurst_rs(log_returns: List[float]) -> float:
+    """
+    Computes the Hurst Exponent H using Rescaled Range (R/S) multi-lag regression.
+    H > 0.55 => persistent trending; H < 0.45 => anti-persistent mean-reverting; ~0.50 => random walk.
+    """
+    n = len(log_returns)
+    if n < 32:
+        return 0.5
+    max_lag = min(n // 2, 100)
+    lags = [lag for lag in [8, 12, 16, 24, 32, 48, 64, 96] if lag <= max_lag]
+    if len(lags) < 3:
+        lags = [max(4, n // 6), max(6, n // 4), max(8, n // 2)]
+
+    log_lags: List[float] = []
+    log_rs: List[float] = []
+    for lag in lags:
+        chunks = n // lag
+        if chunks < 1:
+            continue
+        rs_chunk_vals = []
+        for c in range(chunks):
+            seg = log_returns[c * lag:(c + 1) * lag]
+            m = sum(seg) / lag
+            cum_dev = []
+            running = 0.0
+            for val in seg:
+                running += (val - m)
+                cum_dev.append(running)
+            r_val = max(cum_dev) - min(cum_dev)
+            var_val = sum((val - m) ** 2 for val in seg) / lag
+            s_val = math.sqrt(var_val)
+            if s_val > 1e-12 and r_val > 0:
+                rs_chunk_vals.append(r_val / s_val)
+        if rs_chunk_vals:
+            avg_rs = sum(rs_chunk_vals) / len(rs_chunk_vals)
+            if avg_rs > 0:
+                log_lags.append(math.log(lag))
+                log_rs.append(math.log(avg_rs))
+
+    if len(log_lags) < 2:
+        return 0.5
+    mx = sum(log_lags) / len(log_lags)
+    my = sum(log_rs) / len(log_rs)
+    num = sum((x - mx) * (y - my) for x, y in zip(log_lags, log_rs))
+    den = sum((x - mx) ** 2 for x in log_lags)
+    if den <= 1e-12:
+        return 0.5
+    return round(max(0.05, min(0.95, num / den)), 3)
+
+
+def _ols_regression(x: List[float], y: List[float]) -> Tuple[float, float, float]:
+    """Returns (alpha, beta, r_squared) for Y = alpha + beta * X."""
+    n = min(len(x), len(y))
+    if n < 3:
+        return 0.0, 1.0, 0.0
+    mx = sum(x[:n]) / n
+    my = sum(y[:n]) / n
+    sxx = sum((xi - mx) ** 2 for xi in x[:n])
+    syy = sum((yi - my) ** 2 for yi in y[:n])
+    sxy = sum((xi - mx) * (yi - my) for xi, yi in zip(x[:n], y[:n]))
+    if sxx <= 1e-12:
+        return my, 0.0, 0.0
+    beta = sxy / sxx
+    alpha = my - beta * mx
+    r_sq = (sxy * sxy) / (sxx * syy) if syy > 1e-12 else 0.0
+    return alpha, beta, max(0.0, min(1.0, r_sq))
+
 
 # ---------------------------------------------------------------------------
-# Project 1: Momentum Strategy Backtesting Engine
+# Project 1: Strategy Backtesting Engine (Real Exchange OHLCV History)
 # ---------------------------------------------------------------------------
 
 def run_momentum_backtest(
     ticker: str = "NVDA",
     lookback_days: int = 20,
-    signal_type: str = "sma_cross", # "sma_cross", "breakout", "rsi_momentum"
+    signal_type: str = "sma_cross",  # "sma_cross", "breakout", "rsi_momentum", "bollinger"
     initial_capital: float = 100000.0,
     stop_loss_pct: float = 4.0,
     take_profit_pct: float = 12.0,
     commission_bps: float = 5.0
 ) -> Dict[str, Any]:
     """
-    Event-driven momentum backtest with transaction costs, slippage, and performance metrics.
+    Event-driven strategy backtest over real 1-year Yahoo Finance daily OHLCV bars
+    with slippage/commission friction, stops, and quantitative risk-adjusted ratios.
     """
-    clean_ticker = ticker.upper()
-    seed_val = sum(ord(c) for c in clean_ticker) + lookback_days
-    rng = random.Random(seed_val)
-    
-    # Generate 252 trading days (~1 year) of synthetic realistic prices
-    base_price = 140.0 if clean_ticker == "NVDA" else (240.0 if clean_ticker == "TSLA" else 180.0)
-    prices = [base_price]
-    dates = []
-    start_date = datetime(2025, 10, 1)
-    
-    for i in range(252):
-        d = start_date + timedelta(days=int(i * 1.45))
-        dates.append(d.strftime("%Y-%m-%d"))
-        # Drift + volatility
-        daily_return = 0.0008 + rng.gauss(0.0, 0.018)
-        new_price = max(10.0, prices[-1] * (1.0 + daily_return))
-        prices.append(round(new_price, 2))
-    prices = prices[1:] # Align length to 252
+    clean_ticker = _validate_ticker(ticker)
+    lookback_days = max(5, min(120, int(lookback_days)))
+    stop_loss_pct = max(0.5, min(50.0, float(stop_loss_pct)))
+    take_profit_pct = max(1.0, min(200.0, float(take_profit_pct)))
 
-    # Benchmark: Buy & Hold SPY equivalent
-    bench_prices = [500.0]
-    for i in range(252):
-        bench_ret = 0.0004 + rng.gauss(0.0, 0.008)
-        bench_prices.append(bench_prices[-1] * (1.0 + bench_ret))
-    bench_prices = bench_prices[1:]
+    bars = _fetch_ohlcv_bars(clean_ticker, range_arg="1y", interval="1d")
+    bench_bars = _fetch_ohlcv_bars("SPY", range_arg="1y", interval="1d")
 
-    # Moving averages & signals
+    if len(bars) < 30:
+        return {
+            "success": False,
+            "status": "unavailable",
+            "isRealMarketData": False,
+            "ticker": clean_ticker,
+            "error": f"Insufficient real historical bars for {clean_ticker} (received {len(bars)} bars).",
+            "trades": [],
+            "chartData": [],
+        }
+
+    bench_by_date = {b["date"]: b["close"] for b in bench_bars}
+    dates = [b["date"] for b in bars]
+    prices = [round(b["close"], 4) for b in bars]
+
+    # Align SPY benchmark prices cleanly (fall back to initial asset price scaling if SPY unavailable)
+    bench_prices: List[float] = []
+    last_bench = bench_by_date.get(dates[0], bench_bars[0]["close"] if bench_bars else prices[0])
+    for idx_d, d in enumerate(dates):
+        if d in bench_by_date:
+            last_bench = bench_by_date[d]
+        elif idx_d == 0 and bench_bars:
+            last_bench = bench_bars[0]["close"]
+        bench_prices.append(last_bench if bench_bars else prices[idx_d])
+
+    # Indicators
     short_window = lookback_days
-    long_window = lookback_days * 3
-    short_ma = []
-    long_ma = []
-    
+    long_window = min(max(short_window * 2, short_window + 10), max(25, len(prices) // 3))
+    short_ma: List[float] = []
+    long_ma: List[float] = []
+    bb_upper: List[float] = []
+    bb_lower: List[float] = []
     for i in range(len(prices)):
         s_slice = prices[max(0, i - short_window + 1):i + 1]
         l_slice = prices[max(0, i - long_window + 1):i + 1]
-        short_ma.append(round(sum(s_slice) / len(s_slice), 2))
-        long_ma.append(round(sum(l_slice) / len(l_slice), 2))
+        sma_s_val = sum(s_slice) / len(s_slice)
+        sma_l_val = sum(l_slice) / len(l_slice)
+        short_ma.append(round(sma_s_val, 2))
+        long_ma.append(round(sma_l_val, 2))
+        sd_s = math.sqrt(sum((p - sma_s_val) ** 2 for p in s_slice) / len(s_slice))
+        bb_upper.append(round(sma_s_val + 2.0 * sd_s, 2))
+        bb_lower.append(round(sma_s_val - 2.0 * sd_s, 2))
+
+    rsi_14 = _compute_rsi(prices, 14)
 
     # Simulate portfolio execution
     cash = initial_capital
     shares = 0
-    portfolio_values = []
-    bench_values = []
-    trades = []
+    portfolio_values: List[float] = []
+    bench_values: List[float] = []
+    trades: List[Dict[str, Any]] = []
     entry_price = 0.0
-    
-    bench_start = bench_prices[0]
+    highest_close_in_trade = 0.0
+
+    bench_start = bench_prices[0] if bench_prices[0] > 0 else 1.0
     bench_shares = initial_capital / bench_start
+    warmup = max(20, min(long_window, len(prices) // 4))
 
     for i in range(len(prices)):
         p = prices[i]
         date_str = dates[i]
         sma_s = short_ma[i]
         sma_l = long_ma[i]
+        bench_values.append(round(bench_shares * bench_prices[i], 2))
 
-        bench_val = round(bench_shares * bench_prices[i], 2)
-        bench_values.append(bench_val)
+        if shares == 0 and i >= warmup:
+            enter_long = False
+            entry_reason = ""
+            if signal_type == "rsi_momentum":
+                if rsi_14[i] < 35.0 and rsi_14[i - 1] >= 35.0:
+                    enter_long = True
+                    entry_reason = f"RSI(14) Mean Reversion Cross (<35: {rsi_14[i]:.1f})"
+            elif signal_type == "bollinger":
+                if p < bb_lower[i]:
+                    enter_long = True
+                    entry_reason = f"Bollinger Lower Band Deviation (Price ${p:.2f} < BB ${bb_lower[i]:.2f})"
+            elif signal_type == "breakout":
+                rolling_high = max(prices[max(0, i - short_window):i])
+                if p > rolling_high:
+                    enter_long = True
+                    entry_reason = f"{short_window}D Donchian Channel Breakout (> ${rolling_high:.2f})"
+            else:  # sma_cross
+                if sma_s > sma_l and short_ma[i - 1] <= long_ma[i - 1]:
+                    enter_long = True
+                    entry_reason = f"Golden Cross: SMA({short_window}) ${sma_s:.2f} > SMA({long_window}) ${sma_l:.2f}"
 
-        # Trading signals
-        if shares == 0:
-            # Entry condition: Short MA crosses above Long MA
-            if i > long_window and sma_s > sma_l and short_ma[i-1] <= long_ma[i-1]:
-                cost_fee = (p * (commission_bps / 10000.0))
+            if enter_long:
+                cost_fee = p * (commission_bps / 10000.0)
                 effective_price = p + cost_fee
                 shares_to_buy = int(cash / effective_price)
                 if shares_to_buy > 0:
                     shares = shares_to_buy
                     cash -= shares * effective_price
                     entry_price = effective_price
+                    highest_close_in_trade = p
                     trades.append({
-                        "id": f"trade-{len(trades)+1}",
+                        "id": f"trade-{len(trades) + 1}",
                         "date": date_str,
                         "type": "BUY",
                         "price": round(effective_price, 2),
                         "shares": shares,
                         "capital": round(cash + shares * p, 2),
-                        "reason": f"Momentum Golden Cross: MA{short_window} > MA{long_window}"
+                        "reason": entry_reason,
                     })
         elif shares > 0:
-            # Exit conditions: Stop loss, take profit, or death cross
+            highest_close_in_trade = max(highest_close_in_trade, p)
             pct_change = ((p - entry_price) / entry_price) * 100.0
             should_exit = False
             exit_reason = ""
-            
+
             if pct_change <= -stop_loss_pct:
                 should_exit = True
-                exit_reason = f"Stop Loss Triggered (-{stop_loss_pct}%)"
+                exit_reason = f"Stop Loss Triggered (-{stop_loss_pct:.1f}%)"
             elif pct_change >= take_profit_pct:
                 should_exit = True
-                exit_reason = f"Take Profit Reached (+{take_profit_pct}%)"
-            elif sma_s < sma_l and short_ma[i-1] >= long_ma[i-1]:
+                exit_reason = f"Take Profit Reached (+{take_profit_pct:.1f}%)"
+            elif signal_type == "rsi_momentum" and rsi_14[i] > 68.0:
                 should_exit = True
-                exit_reason = f"Momentum Exit: MA{short_window} < MA{long_window}"
+                exit_reason = f"RSI Overbought Exit ({rsi_14[i]:.1f} > 68)"
+            elif signal_type == "bollinger" and p >= sma_s:
+                should_exit = True
+                exit_reason = f"Mean Reversion Target SMA({short_window}) Reached"
+            elif signal_type == "breakout":
+                rolling_low = min(prices[max(0, i - max(5, short_window // 2)):i])
+                if p < rolling_low:
+                    should_exit = True
+                    exit_reason = f"Channel Trailing Exit (< ${rolling_low:.2f})"
+            elif signal_type == "sma_cross" and sma_s < sma_l and short_ma[i - 1] >= long_ma[i - 1]:
+                should_exit = True
+                exit_reason = f"Death Cross Exit: SMA({short_window}) < SMA({long_window})"
 
             if should_exit:
                 proceeds = shares * p * (1.0 - (commission_bps / 10000.0))
                 cash += proceeds
                 pnl = proceeds - (shares * entry_price)
                 trades.append({
-                    "id": f"trade-{len(trades)+1}",
+                    "id": f"trade-{len(trades) + 1}",
                     "date": date_str,
                     "type": "SELL",
                     "price": round(p, 2),
@@ -142,169 +351,196 @@ def run_momentum_backtest(
                     "capital": round(cash, 2),
                     "pnl": round(pnl, 2),
                     "pnlPct": round(pct_change, 2),
-                    "reason": exit_reason
+                    "reason": exit_reason,
                 })
                 shares = 0
                 entry_price = 0.0
 
-        total_val = round(cash + shares * p, 2)
-        portfolio_values.append(total_val)
+        portfolio_values.append(round(cash + shares * p, 2))
 
-    # Compute quantitative performance metrics
     total_return_pct = round(((portfolio_values[-1] - initial_capital) / initial_capital) * 100.0, 2)
     bench_return_pct = round(((bench_values[-1] - initial_capital) / initial_capital) * 100.0, 2)
+    buy_hold_return_pct = round(((prices[-1] - prices[0]) / prices[0]) * 100.0, 2)
     alpha = round(total_return_pct - bench_return_pct, 2)
 
-    # Daily returns for Sharpe and Sortino
-    daily_returns = []
-    for i in range(1, len(portfolio_values)):
-        ret = (portfolio_values[i] - portfolio_values[i-1]) / portfolio_values[i-1]
-        daily_returns.append(ret)
+    daily_returns = [
+        (portfolio_values[i] - portfolio_values[i - 1]) / portfolio_values[i - 1]
+        for i in range(1, len(portfolio_values))
+        if portfolio_values[i - 1] > 0
+    ]
+    n_ret = len(daily_returns) or 1
+    mean_ret = sum(daily_returns) / n_ret
+    var_ret = sum((r - mean_ret) ** 2 for r in daily_returns) / max(1, n_ret - 1)
+    std_ret = math.sqrt(var_ret) if var_ret > 1e-12 else 0.0
+    annual_sharpe = round((mean_ret * 252 - 0.0425) / (std_ret * math.sqrt(252)), 2) if std_ret > 1e-8 else 0.0
 
-    mean_ret = sum(daily_returns) / len(daily_returns) if daily_returns else 0.0
-    var_ret = sum((r - mean_ret)**2 for r in daily_returns) / (len(daily_returns) or 1)
-    std_ret = math.sqrt(var_ret) if var_ret > 0 else 0.001
-    annual_sharpe = round((mean_ret * 252 - 0.04) / (std_ret * math.sqrt(252)), 2)
-
-    # Downside volatility for Sortino
     neg_returns = [r for r in daily_returns if r < 0]
-    downside_var = sum(r**2 for r in neg_returns) / (len(daily_returns) or 1)
-    downside_std = math.sqrt(downside_var) if downside_var > 0 else 0.001
-    annual_sortino = round((mean_ret * 252 - 0.04) / (downside_std * math.sqrt(252)), 2)
+    downside_var = sum(r ** 2 for r in neg_returns) / n_ret
+    downside_std = math.sqrt(downside_var) if downside_var > 1e-12 else 0.0
+    annual_sortino = round((mean_ret * 252 - 0.0425) / (downside_std * math.sqrt(252)), 2) if downside_std > 1e-8 else 0.0
 
-    # Max Drawdown
     peak = portfolio_values[0]
     max_dd = 0.0
     for v in portfolio_values:
         if v > peak:
             peak = v
-        dd = (peak - v) / peak
+        dd = (peak - v) / peak if peak > 0 else 0.0
         if dd > max_dd:
             max_dd = dd
     max_drawdown_pct = round(max_dd * 100.0, 2)
+    calmar_ratio = round(total_return_pct / max_drawdown_pct, 2) if max_drawdown_pct > 0.01 else 0.0
 
-    # Trade statistics
     closed_trades = [t for t in trades if t["type"] == "SELL"]
     winning_trades = [t for t in closed_trades if t.get("pnl", 0) > 0]
-    win_rate = round((len(winning_trades) / (len(closed_trades) or 1)) * 100.0, 1)
+    losing_trades = [t for t in closed_trades if t.get("pnl", 0) <= 0]
+    gross_profit = sum(t.get("pnl", 0) for t in winning_trades)
+    gross_loss = abs(sum(t.get("pnl", 0) for t in losing_trades))
+    profit_factor = round(gross_profit / gross_loss, 2) if gross_loss > 0 else (round(gross_profit, 2) if gross_profit > 0 else 0.0)
+    win_rate = round((len(winning_trades) / len(closed_trades)) * 100.0, 1) if closed_trades else 0.0
 
-    # Downsample curve data for charting
+    step = max(1, len(portfolio_values) // 85)
     chart_data = []
-    step = 5
     for i in range(0, len(portfolio_values), step):
         chart_data.append({
             "date": dates[i],
             "portfolio": portfolio_values[i],
             "benchmark": bench_values[i],
-            "price": prices[i],
+            "price": round(prices[i], 2),
             "smaShort": short_ma[i],
-            "smaLong": long_ma[i]
+            "smaLong": long_ma[i],
+        })
+    if len(portfolio_values) > 0 and chart_data and chart_data[-1]["date"] != dates[-1]:
+        i = len(portfolio_values) - 1
+        chart_data.append({
+            "date": dates[i],
+            "portfolio": portfolio_values[i],
+            "benchmark": bench_values[i],
+            "price": round(prices[i], 2),
+            "smaShort": short_ma[i],
+            "smaLong": long_ma[i],
         })
 
-    python_snippet = f"""# Momentum Strategy Backtesting in Python
-# Libraries: pandas, numpy, yfinance
+    python_snippet = f"""# Event-Driven Strategy Backtesting ({signal_type}) on Real Yahoo OHLCV
 import yfinance as yf
 import pandas as pd
 import numpy as np
 
-# 1. Download price data
-df = yf.download("{clean_ticker}", start="2025-01-01", end="2026-01-01")['Close']
-returns = df.pct_change()
-
-# 2. Compute Moving Average Signals
-sma_short = df.rolling(window={lookback_days}).mean()
+df = yf.download("{clean_ticker}", period="1y", interval="1d")["Close"]
+returns = df.pct_change().dropna()
+sma_short = df.rolling(window={short_window}).mean()
 sma_long = df.rolling(window={long_window}).mean()
 signal = np.where(sma_short > sma_long, 1, 0)
-
-# 3. Strategy Returns with 5 bps Friction
-strat_returns = signal[:-1] * returns[1:] - (np.abs(np.diff(signal)) * 0.0005)
-cum_strat = (1 + strat_returns).cumprod()
-
-# 4. Performance Metrics
-sharpe = (strat_returns.mean() * 252 - 0.04) / (strat_returns.std() * np.sqrt(252))
-max_dd = (cum_strat / cum_strat.cummax() - 1).min()
-print(f"Sharpe Ratio: {{sharpe:.2f}}, Max Drawdown: {{max_dd*100:.1f}}%")
+strat_returns = signal[:-1] * returns.iloc[1:].values - (np.abs(np.diff(signal)) * {commission_bps / 10000.0:.4f})
+sharpe = (strat_returns.mean() * 252 - 0.0425) / (strat_returns.std() * np.sqrt(252))
 """
 
     return {
         "success": True,
+        "isRealMarketData": True,
+        "dataSource": "Yahoo Finance v8 Daily OHLCV (1Y)",
+        "barsAnalyzed": len(prices),
         "ticker": clean_ticker,
-        "lookbackDays": lookback_days,
+        "signalType": signal_type,
+        "lookbackDays": short_window,
+        "longWindowDays": long_window,
         "totalReturnPct": total_return_pct,
         "benchmarkReturnPct": bench_return_pct,
+        "buyHoldReturnPct": buy_hold_return_pct,
         "alpha": alpha,
         "sharpeRatio": annual_sharpe,
         "sortinoRatio": annual_sortino,
+        "calmarRatio": calmar_ratio,
+        "profitFactor": profit_factor,
         "maxDrawdownPct": max_drawdown_pct,
         "winRate": win_rate,
         "totalTrades": len(closed_trades),
-        "trades": trades[-10:], # Last 10 trades
+        "openPosition": shares > 0,
+        "trades": list(reversed(trades[-25:])),
         "chartData": chart_data,
-        "pythonCode": python_snippet
+        "pythonCode": python_snippet,
     }
 
+
 # ---------------------------------------------------------------------------
-# Project 2: Monte Carlo Risk Simulation & Merton Jump Diffusion
+# Project 2: Historically Calibrated Monte Carlo Merton Jump Diffusion
 # ---------------------------------------------------------------------------
 
 def run_monte_carlo_risk(
     ticker: str = "NVDA",
-    initial_price: float = 140.0,
+    initial_price: float = 0.0,
     horizon_days: int = 90,
     num_simulations: int = 1500,
-    annual_vol: float = 0.35,
-    annual_drift: float = 0.15,
-    jump_intensity: float = 0.10, # Poisson jump lambda
+    annual_vol: float = 0.0,
+    annual_drift: float = 0.0,
+    jump_intensity: float = -1.0,
     jump_mean: float = -0.04,
     jump_std: float = 0.08
 ) -> Dict[str, Any]:
     """
-    Simulates Geometric Brownian Motion + Poisson Jump Diffusion paths.
-    Calculates Value at Risk (VaR 95%, VaR 99%) and Expected Shortfall (CVaR).
+    Calibrates drift, realized volatility, and tail-jump intensity directly from
+    real 1-year Yahoo Finance historical returns (unless overridden), then simulates
+    Merton Jump-Diffusion paths for VaR(95/99) & CVaR.
     """
-    clean_ticker = ticker.upper()
+    clean_ticker = _validate_ticker(ticker)
+    horizon_days = max(10, min(365, int(horizon_days)))
+    num_simulations = max(250, min(5000, int(num_simulations)))
+
+    bars = _fetch_ohlcv_bars(clean_ticker, range_arg="1y", interval="1d")
+    calibrated_from_history = len(bars) >= 30
+    hist_spot = bars[-1]["close"] if bars else 100.0
+    hist_vol = 0.30
+    hist_drift = 0.10
+    hist_jump_lambda = 2.0  # events per year (>3 sigma daily moves)
+    hist_jump_mean = -0.035
+    hist_jump_std = 0.06
+
+    if calibrated_from_history:
+        closes = [b["close"] for b in bars]
+        log_rets = [math.log(closes[i] / closes[i - 1]) for i in range(1, len(closes)) if closes[i - 1] > 0]
+        if len(log_rets) >= 20:
+            mean_r = sum(log_rets) / len(log_rets)
+            var_r = sum((r - mean_r) ** 2 for r in log_rets) / (len(log_rets) - 1)
+            sd_r = math.sqrt(max(1e-10, var_r))
+            hist_vol = round(sd_r * math.sqrt(252.0), 4)
+            hist_drift = round(mean_r * 252.0 + 0.5 * (hist_vol ** 2), 4)
+            tail_jumps = [r for r in log_rets if abs(r - mean_r) > 2.75 * sd_r]
+            hist_jump_lambda = round((len(tail_jumps) / len(log_rets)) * 252.0, 2)
+            if tail_jumps:
+                hist_jump_mean = round(sum(tail_jumps) / len(tail_jumps), 4)
+                j_var = sum((j - hist_jump_mean) ** 2 for j in tail_jumps) / max(1, len(tail_jumps))
+                hist_jump_std = round(max(0.02, math.sqrt(j_var)), 4)
+
+    s0 = float(initial_price) if initial_price and initial_price > 0 else round(hist_spot, 2)
+    sigma = float(annual_vol) if annual_vol and annual_vol > 0 else hist_vol
+    mu = float(annual_drift) if annual_drift != 0 else max(-0.40, min(0.60, hist_drift))
+    lam = float(jump_intensity) if jump_intensity >= 0 else hist_jump_lambda
+    j_mu = hist_jump_mean if jump_intensity < 0 else jump_mean
+    j_sd = hist_jump_std if jump_intensity < 0 else jump_std
+
     rng = random.Random(42)
     dt = 1.0 / 252.0
-    
-    drift_dt = (annual_drift - 0.5 * (annual_vol ** 2)) * dt
-    vol_sqrt_dt = annual_vol * math.sqrt(dt)
+    drift_dt = (mu - 0.5 * (sigma ** 2)) * dt
+    vol_sqrt_dt = sigma * math.sqrt(dt)
 
-    terminal_prices = []
-    sample_paths = []
-    
-    # Store 6 full representative paths for charting
-    sample_path_indices = set(range(6))
-    path_data = {i: [initial_price] for i in range(6)}
-
-    # Quantile tracking arrays across days
-    percentile_steps = [0, 15, 30, 45, 60, 75, 90]
-    daily_price_matrix = [[] for _ in range(horizon_days + 1)]
-    for _ in range(num_simulations):
-        daily_price_matrix[0].append(initial_price)
+    terminal_prices: List[float] = []
+    path_data = {i: [s0] for i in range(6)}
+    daily_price_matrix: List[List[float]] = [[] for _ in range(horizon_days + 1)]
+    daily_price_matrix[0] = [s0] * num_simulations
 
     for sim in range(num_simulations):
-        price = initial_price
+        price = s0
         for step in range(1, horizon_days + 1):
-            # Standard Gaussian diffusion
             z = rng.gauss(0.0, 1.0)
-            jump = 0.0
-            
-            # Poisson jump component
-            if jump_intensity > 0 and rng.random() < (jump_intensity * dt):
-                jump = rng.gauss(jump_mean, jump_std)
-
-            price = max(1.0, price * math.exp(drift_dt + vol_sqrt_dt * z + jump))
+            jump = rng.gauss(j_mu, j_sd) if (lam > 0 and rng.random() < (lam * dt)) else 0.0
+            price = max(0.01, price * math.exp(drift_dt + vol_sqrt_dt * z + jump))
             daily_price_matrix[step].append(price)
-
-            if sim in sample_path_indices:
+            if sim < 6:
                 path_data[sim].append(round(price, 2))
-
         terminal_prices.append(price)
 
     terminal_prices.sort()
     n = len(terminal_prices)
 
-    # 5th, 25th, 50th, 75th, 95th percentiles across time
     fan_chart_data = []
     step_size = max(1, horizon_days // 15)
     for day in range(0, horizon_days + 1, step_size):
@@ -318,69 +554,58 @@ def run_monte_carlo_risk(
             "p95": round(day_prices[int(n * 0.95)], 2),
             "path1": path_data[0][min(day, len(path_data[0]) - 1)],
             "path2": path_data[1][min(day, len(path_data[1]) - 1)],
-            "path3": path_data[2][min(day, len(path_data[2]) - 1)]
+            "path3": path_data[2][min(day, len(path_data[2]) - 1)],
         })
 
-    # Value at Risk & CVaR calculation
     var_95_price = terminal_prices[int(n * 0.05)]
     var_99_price = terminal_prices[int(n * 0.01)]
-    var_95_pct = round(((initial_price - var_95_price) / initial_price) * 100.0, 2)
-    var_99_pct = round(((initial_price - var_99_price) / initial_price) * 100.0, 2)
-
-    tail_losses = terminal_prices[:int(n * 0.05)]
+    var_95_pct = round(((s0 - var_95_price) / s0) * 100.0, 2)
+    var_99_pct = round(((s0 - var_99_price) / s0) * 100.0, 2)
+    tail_losses = terminal_prices[:max(1, int(n * 0.05))]
     cvar_95_price = sum(tail_losses) / len(tail_losses)
-    cvar_95_pct = round(((initial_price - cvar_95_price) / initial_price) * 100.0, 2)
+    cvar_95_pct = round(((s0 - cvar_95_price) / s0) * 100.0, 2)
+    prob_profit = round((len([p for p in terminal_prices if p > s0]) / n) * 100.0, 1)
 
-    prob_profit = round((len([p for p in terminal_prices if p > initial_price]) / n) * 100.0, 1)
-
-    # Histogram buckets
     min_p = terminal_prices[0]
     max_p = terminal_prices[-1]
     bucket_count = 12
-    bucket_width = (max_p - min_p) / bucket_count
+    bucket_width = max(0.01, (max_p - min_p) / bucket_count)
     histogram = []
     for b in range(bucket_count):
         low_bound = min_p + b * bucket_width
         high_bound = low_bound + bucket_width
-        count = len([p for p in terminal_prices if low_bound <= p < high_bound])
+        count = len([p for p in terminal_prices if low_bound <= p <= high_bound])
         histogram.append({
             "range": f"${round(low_bound, 0)}-${round(high_bound, 0)}",
             "count": count,
-            "density": round((count / n) * 100, 1)
+            "density": round((count / n) * 100, 1),
         })
 
-    python_snippet = f"""# Monte Carlo Merton Jump-Diffusion Simulation in Python
+    python_snippet = f"""# Calibrated Merton Jump-Diffusion Risk Model ({clean_ticker})
 import numpy as np
-import scipy.stats as stats
 
-# Parameters
-S0 = {initial_price}
-T = {horizon_days} / 252
+S0 = {s0}
+mu, sigma, lam = {round(mu, 4)}, {round(sigma, 4)}, {round(lam, 3)}
 dt = 1 / 252
-N_sims = {num_simulations}
-N_steps = {horizon_days}
-mu = {annual_drift}
-sigma = {annual_vol}
-lam = {jump_intensity}
-
-# Simulation
 drift = (mu - 0.5 * sigma**2) * dt
-diffusion = sigma * np.sqrt(dt) * np.random.normal(0, 1, (N_steps, N_sims))
-jumps = np.random.poisson(lam * dt, (N_steps, N_sims)) * np.random.normal({jump_mean}, {jump_std}, (N_steps, N_sims))
-
+diffusion = sigma * np.sqrt(dt) * np.random.normal(0, 1, ({horizon_days}, {num_simulations}))
+jumps = np.random.poisson(lam * dt, ({horizon_days}, {num_simulations})) * np.random.normal({j_mu}, {j_sd}, ({horizon_days}, {num_simulations}))
 paths = S0 * np.cumprod(np.exp(drift + diffusion + jumps), axis=0)
-terminal = paths[-1]
-
-# Value-at-Risk & Conditional VaR
-var_95 = S0 - np.percentile(terminal, 5)
-cvar_95 = S0 - terminal[terminal <= np.percentile(terminal, 5)].mean()
-print(f"95% VaR: ${{var_95:.2f}}, 95% CVaR: ${{cvar_95:.2f}}")
 """
 
     return {
         "success": True,
+        "isCalibratedFromMarket": calibrated_from_history,
+        "dataSource": "Calibrated from Yahoo Finance 1Y Daily Returns" if calibrated_from_history else "User-Specified Parameters",
+        "calibratedParams": {
+            "spotPrice": round(hist_spot, 2),
+            "annualVol": hist_vol,
+            "annualDrift": hist_drift,
+            "jumpLambda": hist_jump_lambda,
+            "jumpMean": hist_jump_mean,
+        },
         "ticker": clean_ticker,
-        "initialPrice": initial_price,
+        "initialPrice": s0,
         "horizonDays": horizon_days,
         "numSimulations": num_simulations,
         "var95Pct": var_95_pct,
@@ -390,357 +615,720 @@ print(f"95% VaR: ${{var_95:.2f}}, 95% CVaR: ${{cvar_95:.2f}}")
         "expectedMedian": round(terminal_prices[int(n * 0.50)], 2),
         "fanChartData": fan_chart_data,
         "histogram": histogram,
-        "pythonCode": python_snippet
+        "pythonCode": python_snippet,
     }
 
+
 # ---------------------------------------------------------------------------
-# Project 3: Mean-Reversion Pairs Trading (Cointegration & ADF)
+# Project 3: Mean-Reversion Pairs Trading (Real Engle-Granger ADF & OU)
 # ---------------------------------------------------------------------------
 
 def run_pairs_trading(
     ticker_y: str = "NVDA",
     ticker_x: str = "AMD",
-    lookback_days: int = 180,
+    lookback_days: int = 252,
     entry_z: float = 2.0,
     exit_z: float = 0.0,
     stop_z: float = 3.5
 ) -> Dict[str, Any]:
     """
-    Calculates cointegration hedge ratio (OLS beta), spread, z-score,
-    Augmented Dickey-Fuller stationarity test, and half-life of mean reversion.
+    Real Engle-Granger cointegration hedge ratio (OLS beta), spread, rolling z-score,
+    Augmented Dickey-Fuller stationarity test (t-stat with SE), and OU half-life.
     """
-    clean_y = ticker_y.upper()
-    clean_x = ticker_x.upper()
-    rng = random.Random(sum(ord(c) for c in clean_y + clean_x))
+    clean_y = _validate_ticker(ticker_y)
+    clean_x = _validate_ticker(ticker_x)
+    range_arg = "2y" if lookback_days > 252 else "1y"
 
-    # Generate cointegrated series
-    # Y = beta * X + stationary_spread
-    beta_true = 0.85 if clean_y == "NVDA" and clean_x == "AMD" else 1.25
-    x_price = 150.0
-    spread_noise = 0.0
-    
-    y_series = []
-    x_series = []
-    dates = []
-    start_date = datetime(2025, 12, 1)
+    with ThreadPoolExecutor(max_workers=2) as ex:
+        fut_y = ex.submit(_fetch_ohlcv_bars, clean_y, range_arg, "1d")
+        fut_x = ex.submit(_fetch_ohlcv_bars, clean_x, range_arg, "1d")
+        bars_y = fut_y.result()
+        bars_x = fut_x.result()
 
-    for i in range(lookback_days):
-        d = start_date + timedelta(days=i)
-        dates.append(d.strftime("%Y-%m-%d"))
-        
-        # Shared stochastic common trend
-        common_shock = rng.gauss(0.0006, 0.016)
-        x_price = max(20.0, x_price * (1.0 + common_shock))
-        
-        # Mean reverting Ornstein-Uhlenbeck spread: dS = -theta * S * dt + sigma * dW
-        theta = 0.12 # Speed of mean reversion
-        spread_noise = spread_noise * (1.0 - theta) + rng.gauss(0.0, 3.2)
-        
-        y_price = max(20.0, (beta_true * x_price) + spread_noise + 20.0)
-        
-        x_series.append(round(x_price, 2))
-        y_series.append(round(y_price, 2))
+    map_y = {b["date"]: b["close"] for b in bars_y}
+    map_x = {b["date"]: b["close"] for b in bars_x}
+    common_dates = sorted(set(map_y.keys()) & set(map_x.keys()))
+    if lookback_days > 30 and len(common_dates) > lookback_days:
+        common_dates = common_dates[-lookback_days:]
 
-    # Calculate Ordinary Least Squares (OLS) regression: Y = alpha + beta * X
-    n = len(x_series)
-    mean_x = sum(x_series) / n
-    mean_y = sum(y_series) / n
-    cov_xy = sum((x_series[k] - mean_x) * (y_series[k] - mean_y) for k in range(n))
-    var_x = sum((x_series[k] - mean_x) ** 2 for k in range(n)) or 1.0
-    beta_ols = round(cov_xy / var_x, 4)
-    alpha_ols = round(mean_y - beta_ols * mean_x, 2)
+    if len(common_dates) < 40:
+        return {
+            "success": False,
+            "status": "unavailable",
+            "isRealMarketData": False,
+            "pair": f"{clean_y} / {clean_x}",
+            "error": f"Insufficient overlapping daily history for {clean_y} & {clean_x} ({len(common_dates)} overlapping bars).",
+            "chartData": [],
+            "trades": [],
+        }
 
-    # Compute spread S_t = Y_t - beta * X_t
-    spreads = []
-    for k in range(n):
-        s = y_series[k] - (beta_ols * x_series[k])
-        spreads.append(s)
+    y_series = [round(map_y[d], 2) for d in common_dates]
+    x_series = [round(map_x[d], 2) for d in common_dates]
+    n = len(common_dates)
 
-    # Rolling Z-score calculation (30-day window)
-    z_window = 30
-    z_scores = []
+    # OLS regression Y = alpha + beta * X
+    alpha_ols, beta_ols, r_sq = _ols_regression(x_series, y_series)
+    spreads = [y_series[k] - (beta_ols * x_series[k] + alpha_ols) for k in range(n)]
+
+    z_window = min(30, max(12, n // 5))
     chart_data = []
     trades = []
-    position = 0 # 0: flat, 1: Long Spread (Buy Y, Short X), -1: Short Spread (Short Y, Buy X)
+    position = 0
     entry_spread = 0.0
     cumulative_pnl = 0.0
-    pnl_curve = [100000.0]
+
+    # Unit-dollar neutral sizing based on current spread notional
+    notional_unit = max(1.0, 10000.0 / max(10.0, y_series[0] + abs(beta_ols) * x_series[0]))
 
     for k in range(n):
-        if k < z_window:
-            rolling_slice = spreads[:k+1]
-        else:
-            rolling_slice = spreads[k - z_window + 1:k + 1]
-            
+        rolling_slice = spreads[:k + 1] if k < z_window else spreads[k - z_window + 1:k + 1]
         m = sum(rolling_slice) / len(rolling_slice)
-        v = sum((x - m)**2 for x in rolling_slice) / len(rolling_slice)
-        sd = math.sqrt(v) if v > 0 else 1.0
+        v = sum((x - m) ** 2 for x in rolling_slice) / max(1, len(rolling_slice) - 1)
+        sd = math.sqrt(v) if v > 1e-8 else 1.0
         z = (spreads[k] - m) / sd
-        z_scores.append(round(z, 2))
 
-        # Pairs Trading Signal Execution
-        signal_action = "HOLD"
-        if position == 0:
-            if z <= -entry_z:
-                position = 1
-                entry_spread = spreads[k]
-                signal_action = f"LONG SPREAD (Buy {clean_y}, Short {clean_x})"
-                trades.append({
-                    "date": dates[k],
-                    "action": "ENTER LONG SPREAD",
-                    "zScore": round(z, 2),
-                    "spread": round(spreads[k], 2),
-                    "yPrice": y_series[k],
-                    "xPrice": x_series[k]
-                })
-            elif z >= entry_z:
-                position = -1
-                entry_spread = spreads[k]
-                signal_action = f"SHORT SPREAD (Short {clean_y}, Buy {clean_x})"
-                trades.append({
-                    "date": dates[k],
-                    "action": "ENTER SHORT SPREAD",
-                    "zScore": round(z, 2),
-                    "spread": round(spreads[k], 2),
-                    "yPrice": y_series[k],
-                    "xPrice": x_series[k]
-                })
-        elif position == 1:
-            # Exit long spread when z reverts to exit_z or stop loss
-            if z >= exit_z or z <= -stop_z:
-                trade_pnl = (spreads[k] - entry_spread) * 250.0
+        if k >= z_window:
+            if position == 0:
+                if z <= -entry_z:
+                    position = 1
+                    entry_spread = spreads[k]
+                    trades.append({
+                        "date": common_dates[k],
+                        "action": "ENTER LONG SPREAD",
+                        "zScore": round(z, 2),
+                        "spread": round(spreads[k], 2),
+                        "yPrice": y_series[k],
+                        "xPrice": x_series[k],
+                    })
+                elif z >= entry_z:
+                    position = -1
+                    entry_spread = spreads[k]
+                    trades.append({
+                        "date": common_dates[k],
+                        "action": "ENTER SHORT SPREAD",
+                        "zScore": round(z, 2),
+                        "spread": round(spreads[k], 2),
+                        "yPrice": y_series[k],
+                        "xPrice": x_series[k],
+                    })
+            elif position == 1 and (z >= exit_z or z <= -stop_z):
+                trade_pnl = (spreads[k] - entry_spread) * notional_unit
                 cumulative_pnl += trade_pnl
                 position = 0
                 trades.append({
-                    "date": dates[k],
+                    "date": common_dates[k],
                     "action": "EXIT LONG SPREAD",
                     "zScore": round(z, 2),
                     "spread": round(spreads[k], 2),
-                    "pnl": round(trade_pnl, 2)
+                    "pnl": round(trade_pnl, 2),
                 })
-        elif position == -1:
-            # Exit short spread when z reverts to exit_z or stop loss
-            if z <= exit_z or z >= stop_z:
-                trade_pnl = (entry_spread - spreads[k]) * 250.0
+            elif position == -1 and (z <= exit_z or z >= stop_z):
+                trade_pnl = (entry_spread - spreads[k]) * notional_unit
                 cumulative_pnl += trade_pnl
                 position = 0
                 trades.append({
-                    "date": dates[k],
+                    "date": common_dates[k],
                     "action": "EXIT SHORT SPREAD",
                     "zScore": round(z, 2),
                     "spread": round(spreads[k], 2),
-                    "pnl": round(trade_pnl, 2)
+                    "pnl": round(trade_pnl, 2),
                 })
 
-        pnl_curve.append(round(100000.0 + cumulative_pnl, 2))
-
-        # Sample for plotting
-        if k % 2 == 0 or k == n - 1:
+        if k % max(1, n // 90) == 0 or k == n - 1:
             chart_data.append({
-                "date": dates[k],
+                "date": common_dates[k],
                 "yPrice": y_series[k],
                 "xPrice": x_series[k],
                 "spread": round(spreads[k], 2),
                 "zScore": round(z, 2),
                 "upperBand": entry_z,
                 "lowerBand": -entry_z,
-                "portfolio": pnl_curve[-1]
+                "portfolio": round(100000.0 + cumulative_pnl, 2),
             })
 
-    # Augmented Dickey Fuller (ADF) Test Statistic approximation
-    # Test for stationarity: dS_t = phi * S_{t-1} + e_t
-    diff_s = [spreads[i] - spreads[i-1] for i in range(1, n)]
+    # Real Dickey-Fuller OLS: dS_t = c + phi * S_{t-1} + u_t => t_stat = phi / SE(phi)
+    diff_s = [spreads[i] - spreads[i - 1] for i in range(1, n)]
     lag_s = spreads[:-1]
-    cov_ds = sum((diff_s[i]) * (lag_s[i]) for i in range(len(diff_s)))
-    var_ls = sum(lag_s[i]**2 for i in range(len(lag_s))) or 1.0
-    phi = cov_ds / var_ls
-    adf_stat = round(phi / 0.024, 2) # Approximation
-    p_value = 0.012 if adf_stat < -2.86 else 0.18 # Reject unit root at 95%
-    half_life_days = round(-math.log(2) / min(-0.01, phi), 1)
+    c_df, phi, _ = _ols_regression(lag_s, diff_s)
+    residuals = [diff_s[i] - (c_df + phi * lag_s[i]) for i in range(len(diff_s))]
+    dof = max(1, len(diff_s) - 2)
+    sigma2 = sum(r * r for r in residuals) / dof
+    mx_lag = sum(lag_s) / len(lag_s)
+    sxx_lag = sum((val - mx_lag) ** 2 for val in lag_s) or 1.0
+    se_phi = math.sqrt(max(1e-12, sigma2 / sxx_lag))
+    adf_stat = round(phi / se_phi, 2)
 
-    python_snippet = f"""# Cointegration & Pairs Trading in Python
-# Libraries: statsmodels, pandas, numpy
+    # Engle-Granger 2-variable MacKinnon critical approximations: 1%=-3.90, 5%=-3.34, 10%=-3.04
+    if adf_stat <= -3.90:
+        p_value = 0.008
+    elif adf_stat <= -3.34:
+        p_value = 0.032
+    elif adf_stat <= -3.04:
+        p_value = 0.075
+    elif adf_stat <= -2.50:
+        p_value = 0.19
+    else:
+        p_value = 0.45
+
+    half_life_days = round(-math.log(2) / phi, 1) if phi < -0.002 else 999.0
+
+    python_snippet = f"""# Real Engle-Granger Cointegration & Pairs Trading ({clean_y}/{clean_x})
+import yfinance as yf
 import numpy as np
-import pandas as pd
 from statsmodels.tsa.stattools import coint, adfuller
 
-# 1. Engle-Granger Cointegration Test
-score, p_value, _ = coint(df['{clean_y}'], df['{clean_x}'])
-print(f"Cointegration p-value: {{p_value:.4f}} (Stationary if < 0.05)")
-
-# 2. OLS Hedge Ratio
-beta = np.polyfit(df['{clean_x}'], df['{clean_y}'], 1)[0]
-spread = df['{clean_y}'] - beta * df['{clean_x}']
-
-# 3. Z-Score Normalization
+data = yf.download(["{clean_y}", "{clean_x}"], period="1y")["Close"].dropna()
+score, p_value, _ = coint(data["{clean_y}"], data["{clean_x}"])
+beta = np.polyfit(data["{clean_x}"], data["{clean_y}"], 1)[0]
+spread = data["{clean_y}"] - beta * data["{clean_x}"]
 z_score = (spread - spread.rolling(30).mean()) / spread.rolling(30).std()
-
-# 4. Generate Signal
-longs = z_score < -{entry_z}
-shorts = z_score > {entry_z}
-exits = np.abs(z_score) < {exit_z}
 """
 
     return {
         "success": True,
+        "isRealMarketData": True,
+        "dataSource": "Yahoo Finance v8 Aligned Daily Closes",
+        "observations": n,
         "pair": f"{clean_y} / {clean_x}",
         "tickerY": clean_y,
         "tickerX": clean_x,
-        "hedgeRatioBeta": beta_ols,
+        "hedgeRatioBeta": round(beta_ols, 4),
+        "rSquared": round(r_sq, 3),
         "adfStatistic": adf_stat,
         "pValue": p_value,
-        "isCointegrated": p_value < 0.05,
-        "halfLifeDays": max(2.5, min(30.0, half_life_days)),
+        "isCointegrated": adf_stat <= -3.34,
+        "halfLifeDays": min(250.0, max(1.0, half_life_days)),
+        "currentZScore": chart_data[-1]["zScore"] if chart_data else 0.0,
         "totalTrades": len([t for t in trades if "EXIT" in t["action"]]),
         "cumulativePnl": round(cumulative_pnl, 2),
         "chartData": chart_data,
-        "trades": trades[-8:],
-        "pythonCode": python_snippet
+        "trades": list(reversed(trades[-16:])),
+        "pythonCode": python_snippet,
     }
 
+
 # ---------------------------------------------------------------------------
-# Project 4: Efficient Frontier Portfolio Optimization (Markowitz MPT)
+# Project 4: Efficient Frontier Portfolio Optimization (Real Markowitz MPT)
 # ---------------------------------------------------------------------------
 
 def run_efficient_frontier(
     tickers: List[str] = None,
     risk_free_rate: float = 0.0425,
-    max_weight: float = 0.35,
-    num_portfolios: int = 1200
+    max_weight: float = 0.40,
+    num_portfolios: int = 1800
 ) -> Dict[str, Any]:
     """
-    Modern Portfolio Theory (MPT) mean-variance optimization.
-    Computes Tangency Portfolio (Max Sharpe), Minimum Volatility Portfolio,
-    and Monte Carlo efficient frontier hyperbola.
+    Modern Portfolio Theory (MPT) optimization computed directly from real 1-year
+    Yahoo Finance daily log-return covariance matrix & empirical expected returns.
+    Includes Tangency (Max Sharpe), Minimum Variance, and Risk Parity allocations.
     """
     if not tickers:
         tickers = ["NVDA", "AAPL", "MSFT", "AMZN", "GOOGL"]
-    tickers = [t.upper() for t in tickers][:6]
-    n_assets = len(tickers)
-
-    # Deterministic asset parameters based on ticker symbols
-    asset_data = {
-        "NVDA": {"ret": 0.28, "vol": 0.38},
-        "AAPL": {"ret": 0.16, "vol": 0.22},
-        "MSFT": {"ret": 0.18, "vol": 0.24},
-        "AMZN": {"ret": 0.20, "vol": 0.29},
-        "GOOGL": {"ret": 0.17, "vol": 0.25},
-        "TSLA": {"ret": 0.24, "vol": 0.44},
-        "META": {"ret": 0.22, "vol": 0.31},
-        "SPY": {"ret": 0.11, "vol": 0.15},
-        "TLT": {"ret": 0.04, "vol": 0.14},
-        "GLD": {"ret": 0.09, "vol": 0.16}
-    }
-
-    mu = [asset_data.get(t, {"ret": 0.15, "vol": 0.25})["ret"] for t in tickers]
-    sigmas = [asset_data.get(t, {"ret": 0.15, "vol": 0.25})["vol"] for t in tickers]
-
-    # Generate pairwise correlation matrix
-    corr = [[1.0 if i == j else 0.45 + (0.1 * math.sin(i * 3 + j)) for j in range(n_assets)] for i in range(n_assets)]
-    cov = [[corr[i][j] * sigmas[i] * sigmas[j] for j in range(n_assets)] for i in range(n_assets)]
-
-    # Monte Carlo portfolio simulation
-    rng = random.Random(777)
-    simulated_portfolios = []
-    
-    max_sharpe_val = -999.0
-    max_sharpe_port = None
-    min_vol_val = 999.0
-    min_vol_port = None
-
-    for _ in range(num_portfolios):
-        raw_weights = [rng.random() for _ in range(n_assets)]
-        s_w = sum(raw_weights)
-        weights = [w / s_w for w in raw_weights]
-        
-        # Enforce max weight constraint if desired
-        if any(w > max_weight for w in weights):
+    clean_tickers = []
+    for t in tickers[:8]:
+        try:
+            ct = _validate_ticker(t)
+            if ct not in clean_tickers:
+                clean_tickers.append(ct)
+        except ValueError:
             continue
+    if len(clean_tickers) < 2:
+        clean_tickers = ["NVDA", "SPY"]
 
+    with ThreadPoolExecutor(max_workers=min(8, len(clean_tickers))) as ex:
+        bars_map = dict(zip(clean_tickers, ex.map(lambda s: _fetch_ohlcv_bars(s, "1y", "1d"), clean_tickers)))
+
+    # Keep only tickers with >= 30 valid bars
+    valid_tickers = [t for t in clean_tickers if len(bars_map.get(t, [])) >= 30]
+    if len(valid_tickers) < 2:
+        return {
+            "success": False,
+            "status": "unavailable",
+            "isRealMarketData": False,
+            "tickers": clean_tickers,
+            "error": "Insufficient real historical data across basket assets to compute empirical covariance matrix.",
+        }
+
+    ret_maps: Dict[str, Dict[str, float]] = {}
+    for t in valid_tickers:
+        bars = bars_map[t]
+        ret_maps[t] = {
+            bars[i]["date"]: math.log(bars[i]["close"] / bars[i - 1]["close"])
+            for i in range(1, len(bars))
+            if bars[i - 1]["close"] > 0
+        }
+
+    common_dates = sorted(set.intersection(*(set(ret_maps[t].keys()) for t in valid_tickers)))
+    if len(common_dates) < 25:
+        return {
+            "success": False,
+            "status": "unavailable",
+            "isRealMarketData": False,
+            "tickers": valid_tickers,
+            "error": "Too few overlapping trading dates across selected basket assets.",
+        }
+
+    n_assets = len(valid_tickers)
+    n_obs = len(common_dates)
+    series = [[ret_maps[t][d] for d in common_dates] for t in valid_tickers]
+
+    mu = [sum(s) / n_obs * 252.0 for s in series]
+    # Annualized sample covariance matrix
+    cov = [[0.0 for _ in range(n_assets)] for _ in range(n_assets)]
+    for i in range(n_assets):
+        mi = sum(series[i]) / n_obs
+        for j in range(i, n_assets):
+            mj = sum(series[j]) / n_obs
+            c_ij = sum((series[i][k] - mi) * (series[j][k] - mj) for k in range(n_obs)) / max(1, n_obs - 1) * 252.0
+            cov[i][j] = c_ij
+            cov[j][i] = c_ij
+
+    sigmas = [math.sqrt(max(1e-8, cov[i][i])) for i in range(n_assets)]
+    corr = [
+        [
+            1.0 if i == j else round(max(-0.99, min(0.99, cov[i][j] / (sigmas[i] * sigmas[j]))), 3)
+            for j in range(n_assets)
+        ]
+        for i in range(n_assets)
+    ]
+
+    effective_max_weight = max(max_weight, (1.0 / n_assets) + 0.05)
+
+    def _eval_weights(weights: List[float]) -> Dict[str, Any]:
         p_ret = sum(weights[i] * mu[i] for i in range(n_assets))
         p_var = sum(weights[i] * weights[j] * cov[i][j] for i in range(n_assets) for j in range(n_assets))
-        p_vol = math.sqrt(max(0.0001, p_var))
+        p_vol = math.sqrt(max(1e-8, p_var))
         sharpe = (p_ret - risk_free_rate) / p_vol
-
-        item = {
+        return {
             "ret": round(p_ret * 100.0, 2),
             "vol": round(p_vol * 100.0, 2),
             "sharpe": round(sharpe, 2),
-            "weights": {tickers[i]: round(weights[i] * 100.0, 1) for i in range(n_assets)}
+            "weights": {valid_tickers[i]: round(weights[i] * 100.0, 1) for i in range(n_assets)},
         }
-        simulated_portfolios.append(item)
 
-        if sharpe > max_sharpe_val:
-            max_sharpe_val = sharpe
-            max_sharpe_port = item
+    # Include Dirichlet-sampled feasible portfolios + Equal Weight + Inverse-Vol Risk Parity
+    rng = random.Random(777)
+    simulated_portfolios: List[Dict[str, Any]] = []
+    eq_w = [1.0 / n_assets] * n_assets
+    inv_vol_raw = [1.0 / s for s in sigmas]
+    inv_vol_sum = sum(inv_vol_raw)
+    risk_parity_w = [w / inv_vol_sum for w in inv_vol_raw]
+    equal_weight_port = _eval_weights(eq_w)
+    risk_parity_port = _eval_weights(risk_parity_w)
+    simulated_portfolios.append(equal_weight_port)
+    simulated_portfolios.append(risk_parity_port)
 
-        if p_vol < min_vol_val:
-            min_vol_val = p_vol
-            min_vol_port = item
+    # Also test single-asset and 2-asset boundary corners capped at effective_max_weight
+    attempts = 0
+    while len(simulated_portfolios) < num_portfolios and attempts < num_portfolios * 6:
+        attempts += 1
+        # Exponential Dirichlet draws yield broader simplex coverage than uniform draws
+        raw_weights = [-math.log(max(1e-9, rng.random())) for _ in range(n_assets)]
+        s_w = sum(raw_weights)
+        weights = [w / s_w for w in raw_weights]
+        if any(w > effective_max_weight for w in weights):
+            continue
+        simulated_portfolios.append(_eval_weights(weights))
 
-    # Fallbacks if constraints were too tight
-    if not max_sharpe_port and simulated_portfolios:
-        max_sharpe_port = simulated_portfolios[0]
-    if not min_vol_port and simulated_portfolios:
-        min_vol_port = simulated_portfolios[-1]
+    max_sharpe_port = max(simulated_portfolios, key=lambda x: x["sharpe"])
+    min_vol_port = min(simulated_portfolios, key=lambda x: x["vol"])
 
-    # Efficient Frontier upper curve boundary
-    # Group portfolios by volatility bins and find max return
     sorted_by_vol = sorted(simulated_portfolios, key=lambda x: x["vol"])
     frontier_curve = []
-    bin_size = max(1, len(sorted_by_vol) // 20)
+    bin_size = max(1, len(sorted_by_vol) // 22)
+    running_max_ret = -9999.0
     for i in range(0, len(sorted_by_vol), bin_size):
         chunk = sorted_by_vol[i:i + bin_size]
         best_in_chunk = max(chunk, key=lambda x: x["ret"])
-        frontier_curve.append({
-            "vol": best_in_chunk["vol"],
-            "ret": best_in_chunk["ret"],
-            "sharpe": best_in_chunk["sharpe"]
-        })
+        if best_in_chunk["ret"] >= running_max_ret or not frontier_curve:
+            running_max_ret = max(running_max_ret, best_in_chunk["ret"])
+            frontier_curve.append({
+                "vol": best_in_chunk["vol"],
+                "ret": best_in_chunk["ret"],
+                "sharpe": best_in_chunk["sharpe"],
+            })
 
-    python_snippet = f"""# Modern Portfolio Theory & Efficient Frontier in Python
+    asset_stats = [
+        {
+            "ticker": valid_tickers[i],
+            "annualReturnPct": round(mu[i] * 100.0, 2),
+            "annualVolPct": round(sigmas[i] * 100.0, 2),
+            "sharpe": round((mu[i] - risk_free_rate) / sigmas[i], 2),
+        }
+        for i in range(n_assets)
+    ]
+
+    python_snippet = f"""# Empirical Markowitz Efficient Frontier ({', '.join(valid_tickers)})
+import yfinance as yf
 import numpy as np
 import scipy.optimize as sco
 
-tickers = {tickers}
-mu = np.array({[round(m, 3) for m in mu]})
-cov = np.array({[[round(c, 4) for c in row] for row in cov]})
+prices = yf.download({valid_tickers}, period="1y")["Close"].dropna()
+log_rets = np.log(prices / prices.shift(1)).dropna()
+mu = log_rets.mean() * 252
+cov = log_rets.cov() * 252
 r_f = {risk_free_rate}
-
-def portfolio_perf(weights):
-    ret = np.sum(weights * mu)
-    vol = np.sqrt(np.dot(weights.T, np.dot(cov, weights)))
-    return ret, vol
-
-def neg_sharpe(weights):
-    r, v = portfolio_perf(weights)
-    return -(r - r_f) / v
-
-# Optimization Constraints: weights sum to 1, max weight <= {max_weight}
-constraints = ({{'type': 'eq', 'fun': lambda w: np.sum(w) - 1}})
-bounds = tuple((0.0, {max_weight}) for _ in range(len(tickers)))
-init_guess = len(tickers) * [1.0 / len(tickers)]
-
-# Optimal Tangency Portfolio (Max Sharpe)
-opt_sharpe = sco.minimize(neg_sharpe, init_guess, method='SLSQP', bounds=bounds, constraints=constraints)
-best_weights = dict(zip(tickers, np.round(opt_sharpe.x * 100, 2)))
-print("Optimal Allocations:", best_weights)
 """
 
     return {
         "success": True,
-        "tickers": tickers,
+        "isRealMarketData": True,
+        "dataSource": "Yahoo Finance v8 1Y Empirical Covariance",
+        "observations": n_obs,
+        "tickers": valid_tickers,
         "riskFreeRate": risk_free_rate,
+        "assetStats": asset_stats,
         "maxSharpePortfolio": max_sharpe_port,
         "minVolatilityPortfolio": min_vol_port,
-        "simulatedPortfolios": simulated_portfolios[::3], # Sample for speed
+        "riskParityPortfolio": risk_parity_port,
+        "equalWeightPortfolio": equal_weight_port,
+        "simulatedPortfolios": simulated_portfolios[::3],
         "frontierCurve": frontier_curve,
         "correlationMatrix": {
-            "tickers": tickers,
-            "matrix": [[round(c, 2) for c in row] for row in corr]
+            "tickers": valid_tickers,
+            "matrix": corr,
         },
-        "pythonCode": python_snippet
+        "pythonCode": python_snippet,
     }
+
+
+# ---------------------------------------------------------------------------
+# Project 4B: Institutional Asset Quant Diagnostics Engine (Real OHLCV Math)
+# ---------------------------------------------------------------------------
+
+def run_asset_quant_diagnostics(
+    ticker: str = "NVDA",
+    lookback_days: int = 252,
+    benchmark: str = "SPY",
+    risk_free_rate: float = 0.0425,
+) -> Dict[str, Any]:
+    """
+    Computes complete institutional quantitative time-series diagnostics directly
+    from real exchange OHLCV bars:
+    - Risk-adjusted return ratios: CAGR, Vol, Sharpe, Sortino, Calmar, Omega
+    - Volatility estimators: Close-to-Close (20/60/252d), Parkinson, Garman-Klass
+    - Regime & dependence: Rescaled Range Hurst (H), Lo-MacKinlay Variance Ratio,
+      AR(1) / Ornstein-Uhlenbeck half-life, ACF(1), ACF(5)
+    - Tail risk & normality: Skewness, Excess Kurtosis, Jarque-Bera test, Historical VaR 95/99,
+      CVaR(95), Cornish-Fisher VaR(95), return histogram
+    - Factor regression vs Benchmark (SPY & QQQ): OLS Beta, Jensen's Alpha, R^2,
+      Tracking Error, Information Ratio, Upside & Downside Capture
+    """
+    clean_ticker = _validate_ticker(ticker)
+    clean_bench = _validate_ticker(benchmark)
+    range_arg = "2y" if lookback_days > 260 else "1y"
+
+    with ThreadPoolExecutor(max_workers=3) as ex:
+        fut_asset = ex.submit(_fetch_ohlcv_bars, clean_ticker, range_arg, "1d")
+        fut_bench = ex.submit(_fetch_ohlcv_bars, clean_bench, range_arg, "1d")
+        fut_qqq = ex.submit(_fetch_ohlcv_bars, "QQQ", range_arg, "1d")
+        bars = fut_asset.result()
+        bench_bars = fut_bench.result()
+        qqq_bars = fut_qqq.result()
+
+    if len(bars) < 35:
+        return {
+            "success": False,
+            "status": "unavailable",
+            "isRealMarketData": False,
+            "ticker": clean_ticker,
+            "error": f"Insufficient real historical OHLCV bars for {clean_ticker} ({len(bars)} bars).",
+        }
+
+    if lookback_days > 30 and len(bars) > lookback_days:
+        bars = bars[-lookback_days:]
+
+    n_bars = len(bars)
+    closes = [b["close"] for b in bars]
+    dates = [b["date"] for b in bars]
+    log_rets = [math.log(closes[i] / closes[i - 1]) for i in range(1, n_bars) if closes[i - 1] > 0]
+    simple_rets = [(closes[i] / closes[i - 1]) - 1.0 for i in range(1, n_bars) if closes[i - 1] > 0]
+    n_ret = len(simple_rets)
+
+    # CAGR & Volatility
+    total_ret = (closes[-1] / closes[0]) - 1.0
+    years = max(1.0 / 252.0, n_ret / 252.0)
+    cagr = ((1.0 + total_ret) ** (1.0 / years) - 1.0) if total_ret > -0.99 else -0.99
+    mean_s = sum(simple_rets) / n_ret
+    var_s = sum((r - mean_s) ** 2 for r in simple_rets) / max(1, n_ret - 1)
+    sd_s = math.sqrt(max(1e-12, var_s))
+    ann_vol = sd_s * math.sqrt(252.0)
+    sharpe = ((mean_s * 252.0) - risk_free_rate) / ann_vol if ann_vol > 1e-8 else 0.0
+
+    neg_rets = [r for r in simple_rets if r < 0]
+    downside_sd = math.sqrt(sum(r * r for r in neg_rets) / n_ret) if neg_rets else 1e-6
+    sortino = ((mean_s * 252.0) - risk_free_rate) / (downside_sd * math.sqrt(252.0)) if downside_sd > 1e-8 else 0.0
+
+    # Omega Ratio (threshold = daily risk-free rate)
+    rf_daily = risk_free_rate / 252.0
+    gains_above = sum(max(0.0, r - rf_daily) for r in simple_rets)
+    losses_below = sum(max(0.0, rf_daily - r) for r in simple_rets)
+    omega = gains_above / losses_below if losses_below > 1e-10 else 3.0
+
+    # Underwater Drawdown Series & Max Drawdown Duration
+    peak = closes[0]
+    max_dd = 0.0
+    curr_dd_dur = 0
+    max_dd_dur = 0
+    underwater_series = []
+    for i, b in enumerate(bars):
+        c = b["close"]
+        if c >= peak:
+            peak = c
+            curr_dd_dur = 0
+        else:
+            curr_dd_dur += 1
+            if curr_dd_dur > max_dd_dur:
+                max_dd_dur = curr_dd_dur
+        dd = (c - peak) / peak
+        if dd < max_dd:
+            max_dd = dd
+        underwater_series.append({
+            "date": b["date"],
+            "price": round(c, 2),
+            "drawdownPct": round(dd * 100.0, 2),
+        })
+    current_dd_pct = underwater_series[-1]["drawdownPct"]
+    max_dd_abs = abs(max_dd)
+    calmar = cagr / max_dd_abs if max_dd_abs > 1e-4 else 0.0
+
+    # Volatility Estimators (Close-to-Close 20d/60d, Parkinson HL, Garman-Klass OHLC)
+    def _window_vol(win: int) -> float:
+        sl = log_rets[-win:] if len(log_rets) >= win else log_rets
+        if len(sl) < 2:
+            return 0.0
+        m = sum(sl) / len(sl)
+        v = sum((x - m) ** 2 for x in sl) / (len(sl) - 1)
+        return round(math.sqrt(max(0.0, v) * 252.0) * 100.0, 2)
+
+    parkinson_sum = 0.0
+    gk_sum = 0.0
+    valid_ohlc = 0
+    for b in bars:
+        if b["high"] > 0 and b["low"] > 0 and b["open"] > 0 and b["close"] > 0 and b["high"] >= b["low"]:
+            hl = math.log(b["high"] / b["low"])
+            co = math.log(b["close"] / b["open"])
+            parkinson_sum += hl * hl
+            gk_sum += 0.5 * (hl * hl) - (2.0 * math.log(2.0) - 1.0) * (co * co)
+            valid_ohlc += 1
+    parkinson_vol = math.sqrt((parkinson_sum / (4.0 * max(1, valid_ohlc) * math.log(2.0))) * 252.0) * 100.0 if valid_ohlc else ann_vol * 100.0
+    gk_vol = math.sqrt(max(0.0, gk_sum / max(1, valid_ohlc)) * 252.0) * 100.0 if valid_ohlc else ann_vol * 100.0
+
+    # Distribution Moments & Tail Risk
+    mean_l = sum(log_rets) / len(log_rets)
+    var_l = sum((r - mean_l) ** 2 for r in log_rets) / max(1, len(log_rets) - 1)
+    sd_l = math.sqrt(max(1e-12, var_l))
+    skew = sum(((r - mean_l) / sd_l) ** 3 for r in log_rets) / len(log_rets)
+    excess_kurt = (sum(((r - mean_l) / sd_l) ** 4 for r in log_rets) / len(log_rets)) - 3.0
+    jb_stat = (len(log_rets) / 6.0) * (skew ** 2 + (excess_kurt ** 2) / 4.0)
+
+    sorted_s = sorted(simple_rets)
+    idx_95 = max(0, int(n_ret * 0.05))
+    idx_99 = max(0, int(n_ret * 0.01))
+    var_95_pct = abs(sorted_s[idx_95]) * 100.0
+    var_99_pct = abs(sorted_s[idx_99]) * 100.0
+    tail_5 = sorted_s[:max(1, idx_95)]
+    cvar_95_pct = abs(sum(tail_5) / len(tail_5)) * 100.0
+    # Cornish-Fisher adjusted 95% z
+    z95 = -1.64485
+    z_cf = z95 + (1 / 6.0) * (z95 ** 2 - 1) * skew + (1 / 24.0) * (z95 ** 3 - 3 * z95) * excess_kurt - (1 / 36.0) * (2 * (z95 ** 3) - 5 * z95) * (skew ** 2)
+    cf_var_95_pct = abs(mean_s + z_cf * sd_s) * 100.0
+
+    # Empirical histogram (14 bins)
+    min_r_pct = sorted_s[0] * 100.0
+    max_r_pct = sorted_s[-1] * 100.0
+    bin_cnt = 14
+    bw = max(0.2, (max_r_pct - min_r_pct) / bin_cnt)
+    histogram = []
+    for b_idx in range(bin_cnt):
+        lo = min_r_pct + b_idx * bw
+        hi = lo + bw
+        cnt = len([r for r in simple_rets if lo <= r * 100.0 < hi or (b_idx == bin_cnt - 1 and r * 100.0 == hi)])
+        histogram.append({
+            "range": f"{lo:.1f}%",
+            "midpoint": round((lo + hi) / 2.0, 2),
+            "count": cnt,
+            "isTail": hi <= -var_95_pct,
+        })
+
+    # Time-Series Dependence: Hurst, Variance Ratio Lo-MacKinlay, AR(1) OU Half-Life
+    hurst = _compute_hurst_rs(log_rets)
+    if hurst >= 0.56:
+        hurst_regime = "PERSISTENT_TRENDING"
+    elif hurst <= 0.44:
+        hurst_regime = "ANTI_PERSISTENT_MEAN_REVERTING"
+    else:
+        hurst_regime = "BROWNIAN_RANDOM_WALK"
+
+    def _acf(lag: int) -> float:
+        if len(log_rets) <= lag + 5:
+            return 0.0
+        a = log_rets[:-lag]
+        b = log_rets[lag:]
+        _, slope, _ = _ols_regression(a, b)
+        return round(max(-0.99, min(0.99, slope)), 3)
+
+    def _variance_ratio(q: int) -> Tuple[float, float]:
+        if len(log_rets) < q * 4:
+            return 1.0, 0.0
+        q_rets = [sum(log_rets[i - q + 1:i + 1]) for i in range(q - 1, len(log_rets))]
+        mq = sum(q_rets) / len(q_rets)
+        vq = sum((x - mq) ** 2 for x in q_rets) / max(1, len(q_rets) - 1)
+        vr = vq / (q * max(1e-12, var_l))
+        # Asymptotic homoskedastic Lo-MacKinlay SE
+        se = math.sqrt((2.0 * (2 * q - 1) * (q - 1)) / (3.0 * q * len(log_rets)))
+        z = (vr - 1.0) / max(1e-6, se)
+        return round(vr, 3), round(z, 2)
+
+    vr5, vr5_z = _variance_ratio(5)
+    vr10, _ = _variance_ratio(10)
+
+    # Ornstein-Uhlenbeck half-life on deviation from 20D equilibrium mean
+    dev = []
+    for i in range(20, len(closes)):
+        eq = sum(closes[i - 20:i]) / 20.0
+        dev.append(closes[i] - eq)
+    if len(dev) >= 15:
+        d_dev = [dev[i] - dev[i - 1] for i in range(1, len(dev))]
+        _, phi_ou, _ = _ols_regression(dev[:-1], d_dev)
+        ou_half_life = round(-math.log(2) / phi_ou, 1) if phi_ou < -0.01 else 99.0
+    else:
+        phi_ou = -0.05
+        ou_half_life = 14.0
+
+    # Benchmark Factor Attribution (SPY & QQQ)
+    asset_ret_map = {bars[i]["date"]: simple_rets[i - 1] for i in range(1, n_bars)}
+    bench_ret_map = {
+        bench_bars[i]["date"]: (bench_bars[i]["close"] / bench_bars[i - 1]["close"]) - 1.0
+        for i in range(1, len(bench_bars))
+        if bench_bars[i - 1]["close"] > 0
+    }
+    qqq_ret_map = {
+        qqq_bars[i]["date"]: (qqq_bars[i]["close"] / qqq_bars[i - 1]["close"]) - 1.0
+        for i in range(1, len(qqq_bars))
+        if qqq_bars[i - 1]["close"] > 0
+    }
+
+    common_spy = sorted(set(asset_ret_map.keys()) & set(bench_ret_map.keys()))
+    common_qqq = sorted(set(asset_ret_map.keys()) & set(qqq_ret_map.keys()))
+
+    beta_spy, alpha_spy_ann, r2_spy, te_pct, ir, up_cap, down_cap = 1.0, 0.0, 0.0, 0.0, 0.0, 100.0, 100.0
+    if len(common_spy) >= 20:
+        ay = [asset_ret_map[d] for d in common_spy]
+        bx = [bench_ret_map[d] for d in common_spy]
+        a_daily, beta_spy, r2_spy = _ols_regression(bx, ay)
+        alpha_spy_ann = a_daily * 252.0 * 100.0
+        active_rets = [ai - bi for ai, bi in zip(ay, bx)]
+        m_act = sum(active_rets) / len(active_rets)
+        te_daily = math.sqrt(sum((r - m_act) ** 2 for r in active_rets) / max(1, len(active_rets) - 1))
+        te_pct = te_daily * math.sqrt(252.0) * 100.0
+        ir = (m_act * 252.0 * 100.0) / te_pct if te_pct > 1e-4 else 0.0
+        up_idx = [idx for idx, r in enumerate(bx) if r > 0]
+        down_idx = [idx for idx, r in enumerate(bx) if r < 0]
+        if up_idx:
+            up_cap = (sum(ay[idx] for idx in up_idx) / sum(bx[idx] for idx in up_idx)) * 100.0
+        if down_idx:
+            down_cap = (sum(ay[idx] for idx in down_idx) / sum(bx[idx] for idx in down_idx)) * 100.0
+
+    beta_qqq, r2_qqq = 1.0, 0.0
+    if len(common_qqq) >= 20:
+        _, beta_qqq, r2_qqq = _ols_regression([qqq_ret_map[d] for d in common_qqq], [asset_ret_map[d] for d in common_qqq])
+
+    # Rolling 30D metrics timeline
+    rolling_win = 30
+    rolling_metrics = []
+    if len(common_spy) > rolling_win + 2:
+        step_r = max(1, (len(common_spy) - rolling_win) // 60)
+        for end_i in range(rolling_win, len(common_spy), step_r):
+            sub_d = common_spy[end_i - rolling_win:end_i]
+            sub_y = [asset_ret_map[d] for d in sub_d]
+            sub_x = [bench_ret_map[d] for d in sub_d]
+            my = sum(sub_y) / rolling_win
+            vy = sum((r - my) ** 2 for r in sub_y) / (rolling_win - 1)
+            r_vol = math.sqrt(max(0.0, vy) * 252.0)
+            r_sharpe = ((my * 252.0) - risk_free_rate) / max(1e-4, r_vol)
+            _, r_beta, _ = _ols_regression(sub_x, sub_y)
+            rolling_metrics.append({
+                "date": sub_d[-1],
+                "rollingVolPct": round(r_vol * 100.0, 2),
+                "rollingSharpe": round(max(-5.0, min(8.0, r_sharpe)), 2),
+                "rollingBeta": round(max(-3.0, min(5.0, r_beta)), 2),
+            })
+
+    # Sample underwater series cleanly (max 120 points preserving ends)
+    uw_step = max(1, len(underwater_series) // 110)
+    sampled_uw = underwater_series[::uw_step]
+    if sampled_uw and sampled_uw[-1]["date"] != underwater_series[-1]["date"]:
+        sampled_uw.append(underwater_series[-1])
+
+    return {
+        "success": True,
+        "isRealMarketData": True,
+        "dataSource": "Yahoo Finance v8 Daily OHLCV",
+        "ticker": clean_ticker,
+        "benchmark": clean_bench,
+        "observations": n_bars,
+        "dateRange": {"start": dates[0], "end": dates[-1]},
+        "spotPrice": round(closes[-1], 2),
+        "performance": {
+            "totalReturnPct": round(total_ret * 100.0, 2),
+            "cagrPct": round(cagr * 100.0, 2),
+            "annualizedVolPct": round(ann_vol * 100.0, 2),
+            "sharpeRatio": round(sharpe, 2),
+            "sortinoRatio": round(sortino, 2),
+            "calmarRatio": round(calmar, 2),
+            "omegaRatio": round(min(10.0, omega), 2),
+            "maxDrawdownPct": round(max_dd_abs * 100.0, 2),
+            "maxDrawdownDurationDays": max_dd_dur,
+            "currentDrawdownPct": current_dd_pct,
+        },
+        "volatilityTerm": {
+            "vol20dPct": _window_vol(20),
+            "vol60dPct": _window_vol(60),
+            "vol252dPct": _window_vol(252),
+            "parkinsonVolPct": round(parkinson_vol, 2),
+            "garmanKlassVolPct": round(gk_vol, 2),
+        },
+        "timeSeriesStructure": {
+            "hurstExponent": hurst,
+            "hurstRegime": hurst_regime,
+            "varianceRatio5": vr5,
+            "varianceRatio5Z": vr5_z,
+            "varianceRatio10": vr10,
+            "acf1": _acf(1),
+            "acf5": _acf(5),
+            "ouHalfLifeDays": min(120.0, max(1.0, ou_half_life)),
+            "ar1Slope": round(phi_ou, 4),
+        },
+        "tailRisk": {
+            "skewness": round(skew, 3),
+            "excessKurtosis": round(excess_kurt, 2),
+            "jarqueBeraStat": round(jb_stat, 2),
+            "isNormalDistribution": jb_stat < 5.99,
+            "historicalVar95Pct": round(var_95_pct, 2),
+            "historicalVar99Pct": round(var_99_pct, 2),
+            "cvar95Pct": round(cvar_95_pct, 2),
+            "cornishFisherVar95Pct": round(cf_var_95_pct, 2),
+            "bestDayPct": round(sorted_s[-1] * 100.0, 2),
+            "worstDayPct": round(sorted_s[0] * 100.0, 2),
+            "histogram": histogram,
+        },
+        "factorAttribution": {
+            "betaSPY": round(beta_spy, 2),
+            "alphaAnnualSPY": round(alpha_spy_ann, 2),
+            "rSquaredSPY": round(r2_spy, 3),
+            "betaQQQ": round(beta_qqq, 2),
+            "rSquaredQQQ": round(r2_qqq, 3),
+            "trackingErrorPct": round(te_pct, 2),
+            "informationRatio": round(ir, 2),
+            "upsideCapturePct": round(up_cap, 1),
+            "downsideCapturePct": round(down_cap, 1),
+        },
+        "underwaterSeries": sampled_uw,
+        "rollingMetrics": rolling_metrics,
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+    }
+
 
 # ---------------------------------------------------------------------------
 # Project 5: Quant Portfolio Defense Guide & GitHub Repository Blueprint
@@ -884,87 +1472,76 @@ def run_dynamic_correlation_matrix(
             reg_entry = {"name": f"{clean_ticker} Equity", "category": "Selected Stock", "sector": "Equities & AI", "baseBeta": 1.28, "baseVol": 0.32}
         ASSET_REGISTRY[clean_ticker] = reg_entry
 
-    # Seeded pseudo-random engine calibrated to real market correlations
-    seed_val = sum(ord(c) for c in clean_ticker) + lookback_days
-    rng = random.Random(seed_val)
+    # Fetch real historical daily closes concurrently via Yahoo Finance v8
+    import urllib.request
+    import urllib.parse
+    from concurrent.futures import ThreadPoolExecutor
 
-    # Base market factor correlations
-    # Semiconductor/Tech leader profile vs other sectors
-    is_tech = clean_ticker in ["NVDA", "AAPL", "MSFT", "AMD", "TSM", "AVGO", "GOOGL", "META", "AMZN"]
-    is_crypto = "BTC" in clean_ticker or "ETH" in clean_ticker or clean_ticker in ["COIN", "MSTR"]
-    is_defensive = clean_ticker in ["JNJ", "PG", "KO", "PFE", "XLP", "XLV"]
+    range_arg = "3mo" if lookback_days <= 90 else ("6mo" if lookback_days <= 180 else "1y")
 
-    # Compute pairwise correlation matrix
+    def _fetch_series(sym: str):
+        query_sym = "^VIX" if sym == "VIX" else sym
+        try:
+            url = f"https://query1.finance.yahoo.com/v8/finance/chart/{urllib.parse.quote(query_sym)}?interval=1d&range={range_arg}"
+            req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0", "Accept": "application/json"})
+            with urllib.request.urlopen(req, timeout=4.0) as resp:
+                payload = json.loads(resp.read().decode("utf-8"))
+                res = payload.get("chart", {}).get("result", [{}])[0]
+                ts = res.get("timestamp") or []
+                closes = res.get("indicators", {}).get("quote", [{}])[0].get("close") or []
+                by_date = {}
+                for idx_t, t_sec in enumerate(ts):
+                    c = closes[idx_t] if idx_t < len(closes) else None
+                    if c is not None and float(c) > 0:
+                        d_key = datetime.fromtimestamp(t_sec, tz=timezone.utc).strftime("%Y-%m-%d")
+                        by_date[d_key] = float(c)
+                dates_sorted = sorted(by_date.keys())
+                rets = {}
+                for idx_d in range(1, len(dates_sorted)):
+                    d0 = dates_sorted[idx_d - 1]
+                    d1 = dates_sorted[idx_d]
+                    rets[d1] = math.log(by_date[d1] / by_date[d0])
+                return sym, rets
+        except Exception:
+            return sym, {}
+
+    series_map: Dict[str, Dict[str, float]] = {}
+    with ThreadPoolExecutor(max_workers=min(8, len(tickers_list))) as ex:
+        for sym, rets in ex.map(_fetch_series, tickers_list):
+            series_map[sym] = rets
+
+    def _pearson(s1: Dict[str, float], s2: Dict[str, float]) -> Optional[float]:
+        common = sorted(set(s1.keys()) & set(s2.keys()))
+        if len(common) < 10:
+            return None
+        x = [s1[d] for d in common]
+        y = [s2[d] for d in common]
+        mx = sum(x) / len(x)
+        my = sum(y) / len(y)
+        num = sum((xi - mx) * (yi - my) for xi, yi in zip(x, y))
+        den = math.sqrt(sum((xi - mx) ** 2 for xi in x) * sum((yi - my) ** 2 for yi in y))
+        if den <= 1e-12:
+            return 0.0
+        return round(max(-0.99, min(0.99, num / den)), 2)
+
     matrix = [[1.0 for _ in range(n)] for _ in range(n)]
-
+    has_real_series = len(series_map.get(clean_ticker, {})) >= 10
     for i in range(n):
         for j in range(i + 1, n):
             t1 = tickers_list[i]
             t2 = tickers_list[j]
+            corr_val = _pearson(series_map.get(t1, {}), series_map.get(t2, {}))
+            if corr_val is None:
+                corr_val = 0.0
+            matrix[i][j] = corr_val
+            matrix[j][i] = corr_val
 
-            # Determine baseline correlation from financial domain priors
-            if (t1 == "VIX" or t2 == "VIX"):
-                # VIX has strong inverse correlation to equities
-                other = t2 if t1 == "VIX" else t1
-                if other in ["TLT", "GLD", "UUP"]:
-                    base_c = rng.uniform(0.12, 0.38) # Flight to safety
-                else:
-                    base_c = rng.uniform(-0.76, -0.52)
-            elif (t1 == "TLT" or t2 == "TLT"):
-                # Bond duration inverse to high beta equities, positive to defensive
-                other = t2 if t1 == "TLT" else t1
-                if other in ["GLD", "UUP"]:
-                    base_c = rng.uniform(0.15, 0.32)
-                elif other in ["XLF", "XLE"]:
-                    base_c = rng.uniform(-0.35, -0.10)
-                else:
-                    base_c = rng.uniform(-0.28, -0.05)
-            elif (t1 == "GLD" or t2 == "GLD"):
-                other = t2 if t1 == "GLD" else t1
-                if other == "TLT":
-                    base_c = rng.uniform(0.25, 0.45)
-                elif other == "UUP":
-                    base_c = rng.uniform(-0.55, -0.30)
-                else:
-                    base_c = rng.uniform(0.04, 0.22)
-            elif (t1 == "SMH" and is_tech) or (t2 == "SMH" and is_tech):
-                base_c = rng.uniform(0.85, 0.94)
-            elif (t1 == "XLK" and is_tech) or (t2 == "XLK" and is_tech):
-                base_c = rng.uniform(0.80, 0.89)
-            elif (t1 == "QQQ" and is_tech) or (t2 == "QQQ" and is_tech):
-                base_c = rng.uniform(0.74, 0.85)
-            elif (t1 in ["SPY", "QQQ"] and t2 in ["SPY", "QQQ"]):
-                base_c = rng.uniform(0.88, 0.93)
-            elif (t1 == "SPY" or t2 == "SPY"):
-                base_c = rng.uniform(0.62, 0.78)
-            elif (t1 == "QQQ" or t2 == "QQQ"):
-                base_c = rng.uniform(0.60, 0.75)
-            elif (t1 in ["XLE", "USO"] and t2 in ["XLE", "USO"]):
-                base_c = rng.uniform(0.78, 0.88)
-            elif (t1 in ["XLE", "USO"] or t2 in ["XLE", "USO"]):
-                base_c = rng.uniform(0.18, 0.42)
-            elif is_crypto and (t1 in ["BTC-USD"] or t2 in ["BTC-USD"]):
-                base_c = rng.uniform(0.38, 0.62)
-            else:
-                # Moderate intra-market correlation
-                base_c = rng.uniform(0.42, 0.68)
-
-            # Apply lookback adjustment (shorter lookback has higher dispersion)
-            lookback_noise = (rng.random() - 0.5) * (0.08 if lookback_days <= 30 else 0.04)
-            final_c = max(-0.99, min(0.99, base_c + lookback_noise))
-            final_c = round(final_c, 2)
-
-            matrix[i][j] = final_c
-            matrix[j][i] = final_c
-
-    # Build primary ticker's ranked correlations
     primary_corrs = []
     for j in range(1, n):
         other_t = tickers_list[j]
         meta = ASSET_REGISTRY.get(other_t, {"name": other_t, "category": "Asset", "sector": "Market"})
         c_val = matrix[0][j]
-        
-        # Categorize correlation regime
+
         if c_val >= 0.70:
             regime = "STRONG_POSITIVE_COUPLING"
             desc = "Trades in lockstep with common systematic factor flow."
@@ -991,54 +1568,66 @@ def run_dynamic_correlation_matrix(
             "description": desc
         })
 
-    # Sort primary correlations descending
     primary_corrs.sort(key=lambda x: x["correlation"], reverse=True)
 
-    # Macro & Systematic Beta Insights
-    spy_corr = matrix[0][tickers_list.index("SPY")] if "SPY" in tickers_list else 0.70
-    qqq_corr = matrix[0][tickers_list.index("QQQ")] if "QQQ" in tickers_list else 0.78
-    
-    primary_meta = ASSET_REGISTRY.get(clean_ticker, {"baseBeta": 1.25, "baseVol": 0.30})
-    spy_vol = 0.16
-    qqq_vol = 0.22
-    beta_spy = round(spy_corr * (primary_meta.get("baseVol", 0.30) / spy_vol), 2)
-    beta_qqq = round(qqq_corr * (primary_meta.get("baseVol", 0.30) / qqq_vol), 2)
+    # Real OLS Beta decomposition against SPY & QQQ returns
+    def _beta(target_rets: Dict[str, float], bench_rets: Dict[str, float]) -> float:
+        common = sorted(set(target_rets.keys()) & set(bench_rets.keys()))
+        if len(common) < 10:
+            return 1.0
+        y = [target_rets[d] for d in common]
+        x = [bench_rets[d] for d in common]
+        mx = sum(x) / len(x)
+        my = sum(y) / len(y)
+        cov = sum((xi - mx) * (yi - my) for xi, yi in zip(x, y))
+        var_x = sum((xi - mx) ** 2 for xi in x)
+        return round(cov / var_x, 2) if var_x > 1e-12 else 1.0
 
-    # Average absolute correlation (measure of systematic integration)
-    avg_corr = round(sum(abs(c["correlation"]) for c in primary_corrs) / len(primary_corrs), 2)
+    p_rets = series_map.get(clean_ticker, {})
+    beta_spy = _beta(p_rets, series_map.get("SPY", {}))
+    beta_qqq = _beta(p_rets, series_map.get("QQQ", {}))
+    avg_corr = round(sum(abs(c["correlation"]) for c in primary_corrs) / max(1, len(primary_corrs)), 2)
 
-    # Top hedge asset (lowest correlation)
     top_hedge = min(primary_corrs, key=lambda x: x["correlation"])
-    # Top co-mover (highest correlation)
     top_driver = max(primary_corrs, key=lambda x: x["correlation"])
 
-    # 30-day rolling correlation timeline between primaryTicker and SPY & QQQ
+    # Real rolling 20-day correlation windows computed from historical series
     rolling_timeline = []
-    base_spy_c = spy_corr
-    base_qqq_c = qqq_corr
-    start_dt = datetime.now(timezone.utc) - timedelta(days=lookback_days)
-    step_days = max(1, lookback_days // 15)
+    spy_rets = series_map.get("SPY", {})
+    qqq_rets = series_map.get("QQQ", {})
+    common_dates = sorted(set(p_rets.keys()) & set(spy_rets.keys()))
+    win = 20
+    if len(common_dates) >= win + 2:
+        step = max(1, (len(common_dates) - win) // 14)
+        for end_i in range(win, len(common_dates), step):
+            sub_dates = common_dates[end_i - win:end_i]
+            sub_p = {d: p_rets[d] for d in sub_dates}
+            sub_spy = {d: spy_rets[d] for d in sub_dates}
+            sub_qqq = {d: qqq_rets[d] for d in sub_dates if d in qqq_rets}
+            c_spy = _pearson(sub_p, sub_spy) or 0.0
+            c_qqq = _pearson(sub_p, sub_qqq) if len(sub_qqq) >= 10 else c_spy
+            rolling_timeline.append({
+                "date": common_dates[end_i - 1][-5:],
+                "corrSPY": c_spy,
+                "corrQQQ": c_qqq
+            })
 
-    for step in range(16):
-        cur_dt = start_dt + timedelta(days=step * step_days)
-        wave = math.sin(step * 0.45) * 0.08
-        rolling_timeline.append({
-            "date": cur_dt.strftime("%b %d"),
-            "corrSPY": round(max(-0.95, min(0.95, base_spy_c + wave + (rng.random() - 0.5) * 0.03)), 2),
-            "corrQQQ": round(max(-0.95, min(0.95, base_qqq_c + wave * 1.1 + (rng.random() - 0.5) * 0.03)), 2)
-        })
-
-    # Detailed asset metadata array for table and chart rendering
     asset_details = []
     for t in tickers_list:
         m = ASSET_REGISTRY.get(t, {"name": t, "category": "Asset", "sector": "Market", "baseBeta": 1.0, "baseVol": 0.20})
+        t_rets = list(series_map.get(t, {}).values())
+        real_vol = None
+        if len(t_rets) >= 10:
+            mv = sum(t_rets) / len(t_rets)
+            vv = sum((r - mv) ** 2 for r in t_rets) / (len(t_rets) - 1)
+            real_vol = round(math.sqrt(vv) * math.sqrt(252), 2)
         asset_details.append({
             "ticker": t,
             "name": m["name"],
             "category": m["category"],
             "sector": m["sector"],
-            "baseBeta": m.get("baseBeta", 1.0),
-            "baseVol": m.get("baseVol", 0.20)
+            "baseBeta": _beta(series_map.get(t, {}), spy_rets) if spy_rets else m.get("baseBeta", 1.0),
+            "baseVol": real_vol if real_vol is not None else m.get("baseVol", 0.20)
         })
 
     return {
@@ -1046,6 +1635,8 @@ def run_dynamic_correlation_matrix(
         "primaryTicker": clean_ticker,
         "lookbackDays": lookback_days,
         "universeType": universe_type,
+        "isRealMarketReturns": has_real_series,
+        "dataSource": "Yahoo Finance v8 Historical Daily Log-Returns" if has_real_series else "Insufficient Historical Series",
         "tickers": tickers_list,
         "assetDetails": asset_details,
         "matrix": matrix,
