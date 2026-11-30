@@ -55,6 +55,7 @@ try:
     import quant_portfolio_suite
     import sec_edgar_engine
     import nasdaq_options_engine
+    import institutional_analyst_suite
     from ledger_store import ledger_store
 except ImportError:
     # If run directly from backend folder
@@ -72,6 +73,7 @@ except ImportError:
     import quant_portfolio_suite
     import sec_edgar_engine
     import nasdaq_options_engine
+    import institutional_analyst_suite
     from ledger_store import ledger_store
 
 # Fallback Market Reference Prices (used strictly as offline emergency prior if ALL live feeds fail)
@@ -1662,6 +1664,33 @@ class QuantLabFullPythonHandler(BaseHTTPRequestHandler):
         if path.startswith("/api/quant/documentation") or path.startswith("/api/quant/github-repo"):
             return self._send_json(quant_portfolio_suite.get_portfolio_documentation())
 
+        # Institutional Analyst Suite GET Endpoints (SEC Filings, MD&A Extractor, Earnings Context)
+        if path.startswith("/api/analyst/sec-filings"):
+            ticker = query.get("ticker", ["NVDA"])[0]
+            limit = int(query.get("limit", [12])[0])
+            try:
+                return self._send_json(institutional_analyst_suite.get_sec_filings_list(ticker=ticker, limit=limit))
+            except ValueError as e:
+                return self._send_json({"success": False, "error": str(e)}, status=400)
+
+        if path.startswith("/api/analyst/fetch-filing-text"):
+            ticker = query.get("ticker", ["NVDA"])[0]
+            accession = query.get("accession", [""])[0]
+            doc = query.get("doc", [""])[0]
+            try:
+                return self._send_json(institutional_analyst_suite.fetch_sec_filing_mda(ticker=ticker, accession=accession, doc=doc))
+            except ValueError as e:
+                return self._send_json({"success": False, "error": str(e)}, status=400)
+            except Exception as e:
+                return self._send_json({"success": False, "error": f"SEC EDGAR fetch error: {str(e)}"}, status=502)
+
+        if path.startswith("/api/analyst/earnings-context"):
+            ticker = query.get("ticker", ["NVDA"])[0]
+            try:
+                return self._send_json(institutional_analyst_suite.get_earnings_context(ticker=ticker))
+            except ValueError as e:
+                return self._send_json({"success": False, "error": str(e)}, status=400)
+
         # Finviz Technical Pattern Recognition Engine for Single Ticker
         if path.startswith("/api/finviz/patterns/"):
             ticker = path.split("/")[-1].upper()
@@ -2596,6 +2625,44 @@ class QuantLabFullPythonHandler(BaseHTTPRequestHandler):
         if path in ["/api/ledger/sync"]:
             try:
                 return self._send_json(ledger_store.sync_ledger(payload))
+            except ValueError as ve:
+                return self._send_json({"success": False, "error": str(ve)}, status=400)
+
+        # 3c. Institutional AI Finance Analyst Endpoints (Earnings, Portfolio Rebalancer, Fraud Detector)
+        if path in ["/api/analyst/earnings-analyze"]:
+            ticker = str(payload.get("ticker", "NVDA")).strip().upper()
+            transcript = str(payload.get("transcriptText", ""))
+            quarter = str(payload.get("quarterLabel", "Latest Quarter"))
+            try:
+                return self._send_json(institutional_analyst_suite.analyze_earnings_call(
+                    ticker=ticker, transcript_text=transcript, quarter_label=quarter
+                ))
+            except ValueError as ve:
+                return self._send_json({"success": False, "error": str(ve)}, status=400)
+
+        if path in ["/api/analyst/portfolio-rebalance"]:
+            holdings = payload.get("holdings", [])
+            constraints = str(payload.get("constraintsText", ""))
+            benchmark = str(payload.get("benchmark", "SPY")).strip().upper()
+            parsed_override = payload.get("parsedConstraintsOverride")
+            try:
+                return self._send_json(institutional_analyst_suite.rebalance_portfolio(
+                    holdings=holdings,
+                    constraints_text=constraints,
+                    benchmark=benchmark,
+                    parsed_override=parsed_override if isinstance(parsed_override, dict) else None,
+                ))
+            except ValueError as ve:
+                return self._send_json({"success": False, "error": str(ve)}, status=400)
+
+        if path in ["/api/analyst/fraud-analyze"]:
+            ticker = str(payload.get("ticker", "NVDA")).strip().upper()
+            mda_text = str(payload.get("mdaText", ""))
+            filing_label = str(payload.get("filingLabel", "MD&A Filing"))
+            try:
+                return self._send_json(institutional_analyst_suite.analyze_mda_fraud(
+                    ticker=ticker, mda_text=mda_text, filing_label=filing_label
+                ))
             except ValueError as ve:
                 return self._send_json({"success": False, "error": str(ve)}, status=400)
 

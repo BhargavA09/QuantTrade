@@ -6,15 +6,66 @@ import { spawn, ChildProcess } from "child_process";
 import cors from "cors";
 import helmet from "helmet";
 
-import { PORT, IS_PRODUCTION, corsConfig, generalLimiter, vaultLimiter } from "./config/appConfig";
+import { PORT, IS_PRODUCTION, corsConfig, generalLimiter, vaultLimiter, aiLimiter } from "./config/appConfig";
 import { validateJsonPayload } from "./middleware/validation";
 import { errorHandler } from "./middleware/errorHandler";
 import { WebSocketManager } from "./services/webSocketManager";
+import {
+  auditFraudWithGemini,
+  getGeminiAvailability,
+  parseConstraintsWithGemini,
+  synthesizeEarningsWithGemini,
+} from "./services/analystAiService";
 
 console.log("🚀 QuantLab Initializing Full Python Backend Infrastructure...");
 
 const PYTHON_PORT = 5050;
 let pythonProcess: ChildProcess | null = null;
+
+function callPythonJson(method: string, targetPath: string, payload?: unknown): Promise<{ status: number; data: any }> {
+  return new Promise((resolve, reject) => {
+    const bodyStr = payload !== undefined ? JSON.stringify(payload) : null;
+    const headers: Record<string, string | number> = {
+      host: `127.0.0.1:${PYTHON_PORT}`,
+      accept: "application/json",
+    };
+    if (bodyStr !== null) {
+      headers["content-type"] = "application/json";
+      headers["content-length"] = Buffer.byteLength(bodyStr);
+    }
+
+    const req = http.request(
+      {
+        hostname: "127.0.0.1",
+        port: PYTHON_PORT,
+        path: targetPath,
+        method,
+        headers,
+        timeout: 25000,
+      },
+      (proxyRes) => {
+        const chunks: Buffer[] = [];
+        proxyRes.on("data", (c) => chunks.push(Buffer.isBuffer(c) ? c : Buffer.from(c)));
+        proxyRes.on("end", () => {
+          const text = Buffer.concat(chunks).toString("utf-8");
+          try {
+            resolve({ status: proxyRes.statusCode || 200, data: JSON.parse(text) });
+          } catch {
+            resolve({ status: proxyRes.statusCode || 500, data: { success: false, error: text || "Invalid backend response" } });
+          }
+        });
+      }
+    );
+    req.on("timeout", () => {
+      req.destroy(new Error("Python analyst computation timed out"));
+    });
+    req.on("error", reject);
+    if (bodyStr !== null) {
+      req.write(bodyStr);
+    }
+    req.end();
+  });
+}
 
 function startPythonBackend() {
   const pythonScript = path.join(process.cwd(), "backend", "server.py");
@@ -146,9 +197,112 @@ async function startServer() {
 
   // General rate limiting & specialized vault brute-force protection
   app.use("/api/security/vault", vaultLimiter);
+  app.use("/api/analyst", aiLimiter);
   app.use("/api", generalLimiter);
 
-  // Mount entire /api domain onto the Python backend
+  // Server-Side AI + Quantitative Analyst Orchestration Routes
+  app.get("/api/analyst/status", (_req, res) => {
+    res.json({ success: true, gemini: getGeminiAvailability() });
+  });
+
+  app.post("/api/analyst/earnings-analyze", async (req, res) => {
+    try {
+      const ticker = String(req.body?.ticker || "NVDA").trim().toUpperCase().slice(0, 12);
+      const transcriptText = String(req.body?.transcriptText || "").slice(0, 200000);
+      const quarterLabel = String(req.body?.quarterLabel || "Latest Quarter").slice(0, 64);
+
+      const py = await callPythonJson("POST", "/api/analyst/earnings-analyze", {
+        ticker,
+        transcriptText,
+        quarterLabel,
+      });
+      if (py.status >= 400 || !py.data?.success) {
+        return res.status(py.status).json(py.data);
+      }
+
+      const aiResult = await synthesizeEarningsWithGemini({
+        ticker,
+        quarterLabel,
+        transcriptExcerpt: transcriptText,
+        nlpMetrics: py.data,
+      });
+
+      return res.json({
+        ...py.data,
+        aiSynthesis: aiResult.data,
+        aiEngine: aiResult.meta,
+      });
+    } catch (err: any) {
+      return res.status(502).json({ success: false, error: err?.message || "Analyst orchestration failure" });
+    }
+  });
+
+  app.post("/api/analyst/portfolio-rebalance", async (req, res) => {
+    try {
+      const holdings = Array.isArray(req.body?.holdings) ? req.body.holdings.slice(0, 25) : [];
+      const constraintsText = String(req.body?.constraintsText || "").slice(0, 4000);
+      const benchmark = String(req.body?.benchmark || "SPY").trim().toUpperCase().slice(0, 12);
+
+      const geminiParse = await parseConstraintsWithGemini({
+        constraintsText,
+        holdings,
+        benchmark,
+      });
+
+      const py = await callPythonJson("POST", "/api/analyst/portfolio-rebalance", {
+        holdings,
+        constraintsText,
+        benchmark,
+        parsedConstraintsOverride: geminiParse.data || undefined,
+      });
+
+      if (py.status >= 400 || !py.data?.success) {
+        return res.status(py.status).json(py.data);
+      }
+
+      return res.json({
+        ...py.data,
+        aiInterpretation: geminiParse.data?.interpretationSummary || null,
+        aiEngine: geminiParse.meta,
+      });
+    } catch (err: any) {
+      return res.status(502).json({ success: false, error: err?.message || "Portfolio rebalance orchestration failure" });
+    }
+  });
+
+  app.post("/api/analyst/fraud-analyze", async (req, res) => {
+    try {
+      const ticker = String(req.body?.ticker || "NVDA").trim().toUpperCase().slice(0, 12);
+      const mdaText = String(req.body?.mdaText || "").slice(0, 200000);
+      const filingLabel = String(req.body?.filingLabel || "MD&A Filing").slice(0, 80);
+
+      const py = await callPythonJson("POST", "/api/analyst/fraud-analyze", {
+        ticker,
+        mdaText,
+        filingLabel,
+      });
+      if (py.status >= 400 || !py.data?.success) {
+        return res.status(py.status).json(py.data);
+      }
+
+      const aiResult = await auditFraudWithGemini({
+        ticker,
+        filingLabel,
+        mdaExcerpt: mdaText,
+        forensicMetrics: py.data,
+      });
+
+      return res.json({
+        ...py.data,
+        aiAudit: aiResult.data,
+        aiEngine: aiResult.meta,
+      });
+    } catch (err: any) {
+      return res.status(502).json({ success: false, error: err?.message || "Forensic audit orchestration failure" });
+    }
+  });
+
+  // Mount remaining /api domain onto the Python backend
   app.use("/api", proxyToPythonBackend);
 
   // Initialize Real-time Multi-Source WebSocket Manager

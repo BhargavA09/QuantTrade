@@ -56,6 +56,7 @@ interface QuantAnalysisWorkspaceProps {
   selectedTicker: string;
   onSelectTicker: (ticker: string) => void;
   onNavigateToTerminal?: () => void;
+  onNavigateToAnalyst?: () => void;
 }
 
 type QuantModuleTab = 'diagnostics' | 'backtest' | 'pairs_mc' | 'portfolio' | 'derivatives';
@@ -71,6 +72,7 @@ const PRESET_BASKETS: { label: string; tickers: string[] }[] = [
 export const QuantAnalysisWorkspace: React.FC<QuantAnalysisWorkspaceProps> = ({
   selectedTicker,
   onSelectTicker,
+  onNavigateToAnalyst,
 }) => {
   const [activeModule, setActiveModule] = useState<QuantModuleTab>('diagnostics');
   const [tickerInput, setTickerInput] = useState<string>(selectedTicker);
@@ -298,6 +300,15 @@ export const QuantAnalysisWorkspace: React.FC<QuantAnalysisWorkspaceProps> = ({
             >
               Analyze Asset
             </button>
+            {onNavigateToAnalyst && (
+              <button
+                type="button"
+                onClick={onNavigateToAnalyst}
+                className="px-3 py-1.5 rounded-lg bg-zinc-950 hover:bg-zinc-800 border border-zinc-800 text-xs text-zinc-300 font-medium whitespace-nowrap shrink-0"
+              >
+                AI Analyst Suite
+              </button>
+            )}
           </form>
         </div>
 

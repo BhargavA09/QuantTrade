@@ -96,7 +96,7 @@ export async function executeNeuralLearn(globalState: any, spyData: any, existin
     Provide your updated memory in JSON format ONLY matching the schema.
   `;
 
-  const candidateModels = ["gemini-3.8-flash", "gemini-3.1-flash-lite"];
+  const candidateModels = ["gemini-4-hydrogen", "gemini-3.1-flash-lite"];
   let parsedMemory: any = null;
 
   for (const modelName of candidateModels) {
@@ -202,7 +202,7 @@ export async function executeAiScan(imageBase64: string, mimeType: string = 'ima
     }
   `;
 
-  const candidateModels = ["gemini-3.8-flash", "gemini-3.1-flash-lite"];
+  const candidateModels = ["gemini-4-hydrogen", "gemini-3.1-flash-lite"];
   for (const modelName of candidateModels) {
     try {
       const response = await withTimeout(
@@ -254,7 +254,7 @@ export async function resolveTickerWithAi(query: string): Promise<string | null>
     Respond ONLY with the ticker symbol (e.g., AAPL). If you don't know, respond with "NULL".
   `;
 
-  const candidateModels = ["gemini-3.8-flash", "gemini-3.1-flash-lite"];
+  const candidateModels = ["gemini-4-hydrogen", "gemini-3.1-flash-lite"];
   for (const modelName of candidateModels) {
     try {
       const result = await withTimeout(

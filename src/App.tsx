@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import { TradingTerminalView } from './components/terminal/TradingTerminalView';
 import { QuantAnalysisWorkspace } from './components/quant/QuantAnalysisWorkspace';
+import { AnalystSuiteWorkspace } from './components/analyst/AnalystSuiteWorkspace';
 import { IntradaySuggestiveTradeView } from './components/terminal/IntradaySuggestiveTradeView';
 import { TraderBrainView } from './components/terminal/TraderBrainView';
 import { NewsCatalystView } from './components/terminal/NewsCatalystView';
@@ -54,7 +55,7 @@ const getInitialTicker = (): string => {
 };
 
 export default function App() {
-  const [activeTab, setActiveTab] = useState<'terminal' | 'quant' | 'intraday' | 'brain' | 'news' | 'journal' | 'terms'>('terminal');
+  const [activeTab, setActiveTab] = useState<'terminal' | 'quant' | 'analyst' | 'intraday' | 'brain' | 'news' | 'journal' | 'terms'>('terminal');
   const [selectedTicker, setSelectedTicker] = useState<string>(getInitialTicker);
   const [brainState, setBrainState] = useState<TraderBrainState>(() => quantTraderBrain.getState());
   const [isGlobalTearSheetOpen, setIsGlobalTearSheetOpen] = useState<boolean>(false);
@@ -157,6 +158,19 @@ export default function App() {
               </button>
 
               <button
+                onClick={() => setActiveTab('analyst')}
+                className={`px-3 py-1.5 rounded-lg transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
+                  activeTab === 'analyst'
+                    ? 'bg-emerald-600 text-white'
+                    : 'text-zinc-400 hover:text-zinc-200'
+                }`}
+                title="Earnings Call Analyzer, Portfolio Rebalancer & MD&A Fraud Detector"
+              >
+                <FileText className="w-3.5 h-3.5" />
+                AI Analyst
+              </button>
+
+              <button
                 onClick={() => setActiveTab('intraday')}
                 className={`px-3 py-1.5 rounded-lg transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
                   activeTab === 'intraday'
@@ -203,19 +217,6 @@ export default function App() {
               >
                 <History className="w-3.5 h-3.5" />
                 Trade Log
-              </button>
-
-              <button
-                onClick={() => setActiveTab('terms')}
-                className={`px-3 py-1.5 rounded-lg transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
-                  activeTab === 'terms'
-                    ? 'bg-amber-600 text-white'
-                    : 'text-zinc-400 hover:text-zinc-200'
-                }`}
-                title="Terms of Use & Research Mandate"
-              >
-                <Scale className="w-3.5 h-3.5" />
-                Terms
               </button>
             </nav>
 
@@ -294,6 +295,15 @@ export default function App() {
             selectedTicker={selectedTicker}
             onSelectTicker={handleSelectTicker}
             onNavigateToTerminal={() => setActiveTab('terminal')}
+            onNavigateToAnalyst={() => setActiveTab('analyst')}
+          />
+        )}
+
+        {activeTab === 'analyst' && (
+          <AnalystSuiteWorkspace
+            selectedTicker={selectedTicker}
+            onSelectTicker={handleSelectTicker}
+            onNavigateToQuant={() => setActiveTab('quant')}
           />
         )}
 

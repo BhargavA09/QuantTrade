@@ -26,7 +26,7 @@ interface QuickCommandPaletteProps {
   isOpen: boolean;
   onClose: () => void;
   onSelectTicker: (ticker: string) => void;
-  onNavigateTab: (tab: 'terminal' | 'quant' | 'intraday' | 'brain' | 'news' | 'journal' | 'terms') => void;
+  onNavigateTab: (tab: 'terminal' | 'quant' | 'analyst' | 'intraday' | 'brain' | 'news' | 'journal' | 'terms') => void;
   onOpenVault: () => void;
   onOpenTearSheet: () => void;
   onSelectTerminalSubTab?: (subTab: string) => void;
@@ -106,6 +106,14 @@ export const QuickCommandPalette: React.FC<QuickCommandPaletteProps> = ({
       subtitle: 'Hurst R/S, Sharpe/Sortino, Backtester, Pairs ADF, MPT & Derivatives',
       icon: <TrendingUp className="w-4 h-4 text-cyan-400" />,
       action: () => { onNavigateTab('quant'); onClose(); }
+    },
+    {
+      id: 'nav-analyst',
+      category: 'NAVIGATION',
+      title: 'AI Analyst Suite (Earnings · Rebalancer · Fraud)',
+      subtitle: 'Earnings Call Sentiment, NL Portfolio Rebalancer & SEC MD&A Fraud Detector',
+      icon: <FileText className="w-4 h-4 text-emerald-400" />,
+      action: () => { onNavigateTab('analyst'); onClose(); }
     },
     {
       id: 'nav-intraday',
