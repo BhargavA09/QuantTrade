@@ -50,6 +50,7 @@ import { fetchForecast } from '../../services/api';
 import { StockData } from '../../types';
 import FairValueAnalysis from '../FairValueAnalysis';
 import OptionsSimulation from '../OptionsSimulation';
+import { TimeVolMomentumOptionsEngine } from './TimeVolMomentumOptionsEngine';
 import { cn } from '../../utils/cn';
 
 interface QuantAnalysisWorkspaceProps {
@@ -115,7 +116,7 @@ export const QuantAnalysisWorkspace: React.FC<QuantAnalysisWorkspaceProps> = ({
   const [portfolioLoading, setPortfolioLoading] = useState<boolean>(false);
 
   // Module 5: Derivatives & SEC Intrinsic Valuation
-  const [derivSubTab, setDerivSubTab] = useState<'options' | 'fairvalue'>('options');
+  const [derivSubTab, setDerivSubTab] = useState<'tvm' | 'options' | 'fairvalue'>('tvm');
   const [stockData, setStockData] = useState<StockData | null>(null);
   const [stockLoading, setStockLoading] = useState<boolean>(false);
 
@@ -1132,11 +1133,22 @@ export const QuantAnalysisWorkspace: React.FC<QuantAnalysisWorkspaceProps> = ({
       {/* MODULE 5: DERIVATIVES & SEC INTRINSIC VALUATION */}
       {activeModule === 'derivatives' && (
         <div className="space-y-4">
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              onClick={() => setDerivSubTab('tvm')}
+              className={cn(
+                'px-3.5 py-1.5 rounded-lg text-xs font-medium border transition-colors whitespace-nowrap shrink-0',
+                derivSubTab === 'tvm'
+                  ? 'bg-emerald-600 border-emerald-500 text-white'
+                  : 'bg-zinc-900 border-zinc-800 text-zinc-400 hover:text-zinc-200'
+              )}
+            >
+              TVM Model (Time · Vol · Momentum)
+            </button>
             <button
               onClick={() => setDerivSubTab('options')}
               className={cn(
-                'px-3.5 py-1.5 rounded-lg text-xs font-medium border transition-colors',
+                'px-3.5 py-1.5 rounded-lg text-xs font-medium border transition-colors whitespace-nowrap shrink-0',
                 derivSubTab === 'options'
                   ? 'bg-emerald-600 border-emerald-500 text-white'
                   : 'bg-zinc-900 border-zinc-800 text-zinc-400 hover:text-zinc-200'
@@ -1147,7 +1159,7 @@ export const QuantAnalysisWorkspace: React.FC<QuantAnalysisWorkspaceProps> = ({
             <button
               onClick={() => setDerivSubTab('fairvalue')}
               className={cn(
-                'px-3.5 py-1.5 rounded-lg text-xs font-medium border transition-colors',
+                'px-3.5 py-1.5 rounded-lg text-xs font-medium border transition-colors whitespace-nowrap shrink-0',
                 derivSubTab === 'fairvalue'
                   ? 'bg-emerald-600 border-emerald-500 text-white'
                   : 'bg-zinc-900 border-zinc-800 text-zinc-400 hover:text-zinc-200'
@@ -1159,6 +1171,13 @@ export const QuantAnalysisWorkspace: React.FC<QuantAnalysisWorkspaceProps> = ({
 
           {stockLoading || !stockData ? (
             <div className="h-72 bg-zinc-900 border border-zinc-800 rounded-xl animate-pulse" />
+          ) : derivSubTab === 'tvm' ? (
+            <TimeVolMomentumOptionsEngine
+              ticker={stockData.ticker || selectedTicker}
+              currentPrice={stockData.currentPrice || diagData?.spotPrice || 140}
+              historicalPrices={(stockData.history || []).map((h) => h.price || h.close || 0).filter((p) => p > 0)}
+              riskFreeRateDefault={rfRate}
+            />
           ) : derivSubTab === 'options' ? (
             <OptionsSimulation data={stockData} />
           ) : (

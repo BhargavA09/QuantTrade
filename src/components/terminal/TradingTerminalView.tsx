@@ -70,6 +70,7 @@ import {
 import { offlineMarketVaultService } from '../../services/offlineMarketVaultService';
 import { livePriceStreamService, LivePriceTick } from '../../services/api/livePriceStreamService';
 import OptionsSimulation from '../OptionsSimulation';
+import { TimeVolMomentumOptionsEngine } from '../quant/TimeVolMomentumOptionsEngine';
 import { StockSearchScenarioProjection } from './StockSearchScenarioProjection';
 import { TradingTerminalVaRVisualizer } from './TradingTerminalVaRVisualizer';
 import { TradingTerminalDeltaGammaGauge } from './TradingTerminalDeltaGammaGauge';
@@ -104,7 +105,7 @@ export const TradingTerminalView: React.FC<TradingTerminalViewProps> = ({
   
   // Terminal Sub-Tabs
   const [activeSubTab, setActiveSubTab] = useState<
-    'chart' | 'intraday_picks' | 'volumelens' | 'lse_edge' | 'fourier' | 'projection' | 'strategy' | 'correction' | 'global_radar' | 'options' | 'deltagamma' | 'volume_profile' | 'multileg' | 'macro_stress' | 'patterns' | 'sentiment_heatmap' | 'sentiment_gauge' | 'backtest'
+    'chart' | 'intraday_picks' | 'volumelens' | 'lse_edge' | 'fourier' | 'projection' | 'strategy' | 'correction' | 'global_radar' | 'options' | 'tvm_options' | 'deltagamma' | 'volume_profile' | 'multileg' | 'macro_stress' | 'patterns' | 'sentiment_heatmap' | 'sentiment_gauge' | 'backtest'
   >('chart');
   const [isQuantMenuOpen, setIsQuantMenuOpen] = useState(false);
   const quantMenuRef = useRef<HTMLDivElement>(null);
@@ -992,6 +993,15 @@ export const TradingTerminalView: React.FC<TradingTerminalViewProps> = ({
                   {/* Category B: Options & Derivatives */}
                   <div className="space-y-1.5">
                     <span className="text-[10px] uppercase font-bold text-zinc-500 block">Options &amp; Greeks</span>
+                    <button
+                      onClick={() => { setActiveSubTab('tvm_options'); setIsQuantMenuOpen(false); }}
+                      className={`w-full p-2 rounded-lg text-left transition-colors flex items-center justify-between ${
+                        activeSubTab === 'tvm_options' ? 'bg-emerald-600 text-white' : 'hover:bg-zinc-900 text-zinc-300'
+                      }`}
+                    >
+                      <span className="flex items-center gap-1.5"><Zap className="w-3.5 h-3.5 text-emerald-400" /> TVM Pricing Model</span>
+                      <span className="text-[9px] text-zinc-500">Time·Vol·Mom</span>
+                    </button>
                     <button
                       onClick={() => { setActiveSubTab('options'); setIsQuantMenuOpen(false); }}
                       className={`w-full p-2 rounded-lg text-left transition-colors flex items-center justify-between ${
@@ -2919,7 +2929,7 @@ export const TradingTerminalView: React.FC<TradingTerminalViewProps> = ({
       {/* ========================================================================= */}
       {activeSubTab === 'options' && (
         <div className="rounded-2xl bg-zinc-900/60 border border-zinc-800 p-5 space-y-4 shadow-xl">
-          <div className="flex items-center justify-between border-b border-zinc-800 pb-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-zinc-800 pb-4">
             <div>
               <h3 className="text-base font-bold text-white flex items-center gap-2">
                 <Layers className="w-4 h-4 text-purple-400" />
@@ -2929,6 +2939,13 @@ export const TradingTerminalView: React.FC<TradingTerminalViewProps> = ({
                 Spot Price: ${currentPrice.toFixed(2)} · Greeks (Delta, Gamma, Vega, Theta), IV skew curve, and payoff profiles
               </p>
             </div>
+            <button
+              onClick={() => setActiveSubTab('tvm_options')}
+              className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
+            >
+              <Zap className="w-3.5 h-3.5" />
+              <span>Open Time · Vol · Momentum Model</span>
+            </button>
           </div>
 
           <OptionsSimulation
@@ -2954,6 +2971,17 @@ export const TradingTerminalView: React.FC<TradingTerminalViewProps> = ({
             } as any}
           />
         </div>
+      )}
+
+      {/* ========================================================================= */}
+      {/* SUB-TAB 4B: TIME, VOLATILITY & MOMENTUM OPTIONS PRICING ENGINE             */}
+      {/* ========================================================================= */}
+      {activeSubTab === 'tvm_options' && (
+        <TimeVolMomentumOptionsEngine
+          ticker={selectedTicker}
+          currentPrice={currentPrice}
+          historicalPrices={chartBars.map(b => b.price || b.close).filter(p => p > 0)}
+        />
       )}
 
       {/* ========================================================================= */}

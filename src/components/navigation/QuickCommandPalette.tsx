@@ -184,6 +184,17 @@ export const QuickCommandPalette: React.FC<QuickCommandPaletteProps> = ({
       }
     },
     {
+      id: 'tool-tvm-options',
+      category: 'QUANT_TOOL',
+      title: 'TVM Options Pricing Model',
+      subtitle: 'Time, Volatility & Momentum derivative pricing surfaces & Greeks',
+      icon: <Layers className="w-4 h-4 text-emerald-400" />,
+      action: () => {
+        onNavigateTab('quant');
+        onClose();
+      }
+    },
+    {
       id: 'tool-backtest',
       category: 'QUANT_TOOL',
       title: 'Quantitative Strategy Backtester',
