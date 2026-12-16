@@ -8,7 +8,7 @@ export const corsConfig: CorsOptions = {
   origin: true,
   credentials: true,
   methods: ["GET", "POST", "PUT", "DELETE", "OPTIONS"],
-  allowedHeaders: ["Content-Type", "Authorization", "X-Requested-With"]
+  allowedHeaders: ["Content-Type", "Authorization", "X-Requested-With", "X-Broker-Session"]
 };
 
 // Rate limiter for general public API endpoints with generous capacity for real-time quant streaming

@@ -26,7 +26,7 @@ interface QuickCommandPaletteProps {
   isOpen: boolean;
   onClose: () => void;
   onSelectTicker: (ticker: string) => void;
-  onNavigateTab: (tab: 'terminal' | 'quant' | 'analyst' | 'intraday' | 'brain' | 'news' | 'journal' | 'terms') => void;
+  onNavigateTab: (tab: 'terminal' | 'broker' | 'quant' | 'analyst' | 'intraday' | 'brain' | 'news' | 'journal' | 'terms') => void;
   onOpenVault: () => void;
   onOpenTearSheet: () => void;
   onSelectTerminalSubTab?: (subTab: string) => void;
@@ -98,6 +98,14 @@ export const QuickCommandPalette: React.FC<QuickCommandPaletteProps> = ({
       subtitle: 'Live interactive chart, execution DOM & order book',
       icon: <BarChart3 className="w-4 h-4 text-emerald-400" />,
       action: () => { onNavigateTab('terminal'); onClose(); }
+    },
+    {
+      id: 'nav-broker',
+      category: 'NAVIGATION',
+      title: 'Brokerage Desk (Alpaca Paper / Live)',
+      subtitle: 'Connect live account equity, positions, quotes & execute orders',
+      icon: <Lock className="w-4 h-4 text-emerald-400" />,
+      action: () => { onNavigateTab('broker'); onClose(); }
     },
     {
       id: 'nav-quant',

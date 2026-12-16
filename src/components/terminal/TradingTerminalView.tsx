@@ -94,12 +94,16 @@ interface TradingTerminalViewProps {
   selectedTicker: string;
   onSelectTicker: (ticker: string) => void;
   onNavigateToBrain?: () => void;
+  externalSubTab?: string | null;
+  onExternalSubTabHandled?: () => void;
 }
 
 export const TradingTerminalView: React.FC<TradingTerminalViewProps> = ({
   selectedTicker,
   onSelectTicker,
-  onNavigateToBrain
+  onNavigateToBrain,
+  externalSubTab,
+  onExternalSubTabHandled
 }) => {
   const [brainState, setBrainState] = useState<TraderBrainState>(() => quantTraderBrain.getState());
   
@@ -110,17 +114,35 @@ export const TradingTerminalView: React.FC<TradingTerminalViewProps> = ({
   const [isQuantMenuOpen, setIsQuantMenuOpen] = useState(false);
   const quantMenuRef = useRef<HTMLDivElement>(null);
 
-  // Close quant menu on outside click
+  useEffect(() => {
+    if (externalSubTab) {
+      setActiveSubTab(externalSubTab as any);
+      setIsQuantMenuOpen(false);
+      onExternalSubTabHandled?.();
+    }
+  }, [externalSubTab, onExternalSubTabHandled]);
+
+  // Close quant menu on outside click or Escape key
   useEffect(() => {
     const handleOutsideClick = (e: MouseEvent) => {
       if (quantMenuRef.current && !quantMenuRef.current.contains(e.target as Node)) {
         setIsQuantMenuOpen(false);
       }
     };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setIsQuantMenuOpen(false);
+        setIsSearchOpen(false);
+      }
+    };
     if (isQuantMenuOpen) {
       document.addEventListener('mousedown', handleOutsideClick);
     }
-    return () => document.removeEventListener('mousedown', handleOutsideClick);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handleOutsideClick);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
   }, [isQuantMenuOpen]);
 
   // Tear Sheet & Chart Visualizer Toggles
@@ -855,34 +877,30 @@ export const TradingTerminalView: React.FC<TradingTerminalViewProps> = ({
         {/* Streamlined Primary Sub-Tabs & Quant Labs Hub */}
         <div className="flex items-center gap-1.5 flex-wrap flex-1 min-w-0" ref={quantMenuRef}>
           {/* 1. Core Primary Tabs */}
-          <div className="flex items-center gap-1 p-1 rounded-xl bg-zinc-950 border border-zinc-800 text-xs font-bold font-mono">
+          <div className="flex items-center gap-1 p-1 rounded-xl bg-zinc-950 border border-zinc-800 text-xs font-medium overflow-x-auto no-scrollbar max-w-full">
           <button
             onClick={() => setActiveSubTab('chart')}
-            className={`px-3.5 py-2 rounded-lg transition-all flex items-center gap-2 shrink-0 whitespace-nowrap ${
+            className={`px-3 py-1.5 rounded-lg transition-colors flex items-center gap-1.5 shrink-0 whitespace-nowrap ${
               activeSubTab === 'chart'
-                ? 'bg-emerald-600 text-white shadow-sm shadow-emerald-950/40'
+                ? 'bg-emerald-600 text-white'
                 : 'text-zinc-400 hover:text-zinc-200 hover:bg-zinc-900'
             }`}
           >
-            <BarChart3 className="w-4 h-4" />
-            <span>Terminal & Live Chart</span>
+            <BarChart3 className="w-3.5 h-3.5" />
+            <span>Live Chart</span>
           </button>
 
           <button
             onClick={() => setActiveSubTab('intraday_picks')}
-            className={`px-3.5 py-2 rounded-lg transition-all flex items-center gap-2 relative shrink-0 whitespace-nowrap ${
+            className={`px-3 py-1.5 rounded-lg transition-colors flex items-center gap-1.5 relative shrink-0 whitespace-nowrap ${
               activeSubTab === 'intraday_picks'
-                ? 'bg-emerald-600 text-white shadow-sm shadow-emerald-950/40 ring-1 ring-emerald-400'
+                ? 'bg-emerald-600 text-white'
                 : 'text-zinc-400 hover:text-zinc-200 hover:bg-zinc-900'
             }`}
             title="Suggestive Intraday Trade Setups, Exact Buy Price, Out Price Cap & Everyday Research"
           >
-            <Target className="w-4 h-4 text-emerald-400" />
+            <Target className="w-3.5 h-3.5" />
             <span>Intraday Picks</span>
-            <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-            <span className="text-[10px] px-1.5 py-0.2 rounded bg-emerald-500/20 text-emerald-300 font-sans font-bold">
-              BUY WINDOWS
-            </span>
           </button>
 
             <button
@@ -943,7 +961,7 @@ export const TradingTerminalView: React.FC<TradingTerminalViewProps> = ({
             </button>
 
             {isQuantMenuOpen && (
-              <div className="absolute left-0 top-full mt-2 z-40 w-[340px] sm:w-[460px] p-4 rounded-2xl bg-zinc-950 border border-zinc-800 shadow-2xl backdrop-blur-xl animate-in fade-in slide-in-from-top-2 duration-150 space-y-3 font-mono text-xs">
+              <div className="fixed sm:absolute left-4 right-4 sm:left-0 sm:right-auto top-auto sm:top-full mt-2 z-50 sm:w-[460px] max-h-[75vh] overflow-y-auto p-4 rounded-2xl bg-zinc-950 border border-zinc-800 shadow-2xl space-y-3 font-mono text-xs">
                 <div className="flex items-center justify-between border-b border-zinc-800/80 pb-2">
                   <span className="font-bold text-white text-xs uppercase tracking-wider flex items-center gap-1.5">
                     <Sliders className="w-3.5 h-3.5 text-emerald-400" />

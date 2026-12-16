@@ -1,0 +1,2658 @@
+%PDF-1.4
+%‚„œ”
+1 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>
+endobj
+2 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>
+endobj
+3 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Courier /Encoding /WinAnsiEncoding >>
+endobj
+4 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Courier-Bold /Encoding /WinAnsiEncoding >>
+endobj
+5 0 obj
+<< /Type /Pages /Kids [ 7 0 R 9 0 R 11 0 R 13 0 R 15 0 R 17 0 R 19 0 R 21 0 R 23 0 R ] /Count 9 >>
+endobj
+6 0 obj
+<< /Length 8654 >>
+stream
+q
+0.043 0.071 0.125 rg
+0.00 412.00 612.00 380.00 re
+f
+Q
+q
+0.055 0.588 0.400 rg
+0.00 407.00 612.00 5.00 re
+f
+Q
+q
+0.055 0.588 0.400 rg
+43.50 712.00 m
+94.50 712.00 l
+95.33 712.00 96.00 712.67 96.00 713.50 c
+96.00 714.50 l
+96.00 715.33 95.33 716.00 94.50 716.00 c
+43.50 716.00 l
+42.67 716.00 42.00 715.33 42.00 714.50 c
+42.00 713.50 l
+42.00 712.67 42.67 712.00 43.50 712.00 c
+h
+f
+Q
+q
+0.031 0.529 0.678 rg
+103.50 712.00 m
+122.50 712.00 l
+123.33 712.00 124.00 712.67 124.00 713.50 c
+124.00 714.50 l
+124.00 715.33 123.33 716.00 122.50 716.00 c
+103.50 716.00 l
+102.67 716.00 102.00 715.33 102.00 714.50 c
+102.00 713.50 l
+102.00 712.67 102.67 712.00 103.50 712.00 c
+h
+f
+Q
+BT /F2 8.50 Tf 0.055 0.588 0.400 rg 1 0 0 1 42.00 690.00 Tm (SYSTEM ARCHITECTURE & TECHNICAL REFERENCE) Tj ET
+BT /F2 34.00 Tf 1.000 1.000 1.000 rg 1 0 0 1 42.00 636.00 Tm (QuantTrade Pro) Tj ET
+BT /F2 19.50 Tf 0.820 0.880 0.940 rg 1 0 0 1 42.00 600.00 Tm (Complete Application Structure,) Tj ET
+BT /F2 19.50 Tf 0.820 0.880 0.940 rg 1 0 0 1 42.00 575.00 Tm (Quant Engines, Data Feeds & Workflows) Tj ET
+BT /F1 9.60 Tf 0.700 0.770 0.850 rg 1 0 0 1 42.00 538.00 Tm (A structured blueprint of the QuantTrade Pro full-stack platform: React 19 + TypeScript frontend terminal, Express API) Tj ET
+BT /F1 9.60 Tf 0.700 0.770 0.850 rg 1 0 0 1 42.00 523.80 Tm (gateway & WebSocket hub, Python quantitative computation backend, 23-feed global news & catalyst noise filter, derivatives) Tj ET
+BT /F1 9.60 Tf 0.700 0.770 0.850 rg 1 0 0 1 42.00 509.60 Tm (pricing engines \(Black-Scholes, CRR, Monte Carlo & TVM\), SEC EDGAR fundamental valuation, AI Analyst Suite, SQLite) Tj ET
+BT /F1 9.60 Tf 0.700 0.770 0.850 rg 1 0 0 1 42.00 495.40 Tm (trade ledger, and AES-256-GCM browser security vault.) Tj ET
+q 0.200 0.270 0.360 RG 0.80 w 42.00 466.00 m 570.00 466.00 l S Q
+BT /F2 6.60 Tf 0.055 0.588 0.400 rg 1 0 0 1 42.00 447.00 Tm (EDITION) Tj ET
+BT /F2 8.40 Tf 1.000 1.000 1.000 rg 1 0 0 1 42.00 433.00 Tm (Architecture Guide v2.0) Tj ET
+BT /F2 6.60 Tf 0.055 0.588 0.400 rg 1 0 0 1 174.00 447.00 Tm (DATE) Tj ET
+BT /F2 8.40 Tf 1.000 1.000 1.000 rg 1 0 0 1 174.00 433.00 Tm (December 2026) Tj ET
+BT /F2 6.60 Tf 0.055 0.588 0.400 rg 1 0 0 1 306.00 447.00 Tm (STACK) Tj ET
+BT /F2 8.40 Tf 1.000 1.000 1.000 rg 1 0 0 1 306.00 433.00 Tm (React 19 + Node/Express + Python 3) Tj ET
+BT /F2 6.60 Tf 0.055 0.588 0.400 rg 1 0 0 1 438.00 447.00 Tm (PERSISTENCE) Tj ET
+BT /F2 8.40 Tf 1.000 1.000 1.000 rg 1 0 0 1 438.00 433.00 Tm (SQLite + LocalStorage + PWA) Tj ET
+q
+0.965 0.973 0.984 rg
+0.831 0.859 0.894 RG
+0.70 w
+46.50 304.00 m
+160.50 304.00 l
+162.99 304.00 165.00 306.01 165.00 308.50 c
+165.00 375.50 l
+165.00 377.99 162.99 380.00 160.50 380.00 c
+46.50 380.00 l
+44.01 380.00 42.00 377.99 42.00 375.50 c
+42.00 308.50 l
+42.00 306.01 44.01 304.00 46.50 304.00 c
+h
+B
+Q
+q
+0.055 0.588 0.400 rg
+42.00 376.50 123.00 3.50 re
+f
+Q
+BT /F2 14.00 Tf 0.043 0.071 0.125 rg 1 0 0 1 52.00 354.00 Tm (193 Files) Tj ET
+BT /F2 7.40 Tf 0.055 0.588 0.400 rg 1 0 0 1 52.00 336.00 Tm (89,366 TS/TSX LOC) Tj ET
+BT /F1 6.80 Tf 0.376 0.424 0.490 rg 1 0 0 1 52.00 320.00 Tm (Frontend UI, Hooks & Utils) Tj ET
+q
+0.965 0.973 0.984 rg
+0.831 0.859 0.894 RG
+0.70 w
+181.50 304.00 m
+295.50 304.00 l
+297.99 304.00 300.00 306.01 300.00 308.50 c
+300.00 375.50 l
+300.00 377.99 297.99 380.00 295.50 380.00 c
+181.50 380.00 l
+179.01 380.00 177.00 377.99 177.00 375.50 c
+177.00 308.50 l
+177.00 306.01 179.01 304.00 181.50 304.00 c
+h
+B
+Q
+q
+0.031 0.529 0.678 rg
+177.00 376.50 123.00 3.50 re
+f
+Q
+BT /F2 14.00 Tf 0.043 0.071 0.125 rg 1 0 0 1 187.00 354.00 Tm (13,554 LOC) Tj ET
+BT /F2 7.40 Tf 0.031 0.529 0.678 rg 1 0 0 1 187.00 336.00 Tm (18 Python Engines) Tj ET
+BT /F1 6.80 Tf 0.376 0.424 0.490 rg 1 0 0 1 187.00 320.00 Tm (Math, EDGAR, Feeds, SQLite) Tj ET
+q
+0.965 0.973 0.984 rg
+0.831 0.859 0.894 RG
+0.70 w
+316.50 304.00 m
+430.50 304.00 l
+432.99 304.00 435.00 306.01 435.00 308.50 c
+435.00 375.50 l
+435.00 377.99 432.99 380.00 430.50 380.00 c
+316.50 380.00 l
+314.01 380.00 312.00 377.99 312.00 375.50 c
+312.00 308.50 l
+312.00 306.01 314.01 304.00 316.50 304.00 c
+h
+B
+Q
+q
+0.282 0.294 0.710 rg
+312.00 376.50 123.00 3.50 re
+f
+Q
+BT /F2 14.00 Tf 0.043 0.071 0.125 rg 1 0 0 1 322.00 354.00 Tm (115 Routes) Tj ET
+BT /F2 7.40 Tf 0.282 0.294 0.710 rg 1 0 0 1 322.00 336.00 Tm (Express + Python API) Tj ET
+BT /F1 6.80 Tf 0.376 0.424 0.490 rg 1 0 0 1 322.00 320.00 Tm (REST Proxy + WebSockets) Tj ET
+q
+0.965 0.973 0.984 rg
+0.831 0.859 0.894 RG
+0.70 w
+451.50 304.00 m
+565.50 304.00 l
+567.99 304.00 570.00 306.01 570.00 308.50 c
+570.00 375.50 l
+570.00 377.99 567.99 380.00 565.50 380.00 c
+451.50 380.00 l
+449.01 380.00 447.00 377.99 447.00 375.50 c
+447.00 308.50 l
+447.00 306.01 449.01 304.00 451.50 304.00 c
+h
+B
+Q
+q
+0.749 0.439 0.039 rg
+447.00 376.50 123.00 3.50 re
+f
+Q
+BT /F2 14.00 Tf 0.043 0.071 0.125 rg 1 0 0 1 457.00 354.00 Tm (23 Feeds) Tj ET
+BT /F2 7.40 Tf 0.749 0.439 0.039 rg 1 0 0 1 457.00 336.00 Tm (Global News & Noise) Tj ET
+BT /F1 6.80 Tf 0.376 0.424 0.490 rg 1 0 0 1 457.00 320.00 Tm (Bloomberg, Gov, Wires) Tj ET
+BT /F2 7.80 Tf 0.376 0.424 0.490 rg 1 0 0 1 42.00 268.00 Tm (DOCUMENT CONTENTS) Tj ET
+q 0.831 0.859 0.894 RG 0.60 w 42.00 260.00 m 570.00 260.00 l S Q
+BT /F4 8.00 Tf 0.055 0.588 0.400 rg 1 0 0 1 42.00 240.00 Tm (01) Tj ET
+BT /F2 8.00 Tf 0.043 0.071 0.125 rg 1 0 0 1 64.00 240.00 Tm (Executive Overview & Platform Stack) Tj ET
+BT /F3 7.60 Tf 0.376 0.424 0.490 rg 1 0 0 1 260.64 240.00 Tm (Page 2) Tj ET
+q 0.831 0.859 0.894 RG 0.35 w 42.00 234.00 m 288.00 234.00 l S Q
+BT /F4 8.00 Tf 0.055 0.588 0.400 rg 1 0 0 1 42.00 216.00 Tm (02) Tj ET
+BT /F2 8.00 Tf 0.043 0.071 0.125 rg 1 0 0 1 64.00 216.00 Tm (End-to-End System Architecture Diagram) Tj ET
+BT /F3 7.60 Tf 0.376 0.424 0.490 rg 1 0 0 1 260.64 216.00 Tm (Page 2) Tj ET
+q 0.831 0.859 0.894 RG 0.35 w 42.00 210.00 m 288.00 210.00 l S Q
+BT /F4 8.00 Tf 0.055 0.588 0.400 rg 1 0 0 1 42.00 192.00 Tm (03) Tj ET
+BT /F2 8.00 Tf 0.043 0.071 0.125 rg 1 0 0 1 64.00 192.00 Tm (Frontend Workspaces & UI Map) Tj ET
+BT /F3 7.60 Tf 0.376 0.424 0.490 rg 1 0 0 1 260.64 192.00 Tm (Page 3) Tj ET
+q 0.831 0.859 0.894 RG 0.35 w 42.00 186.00 m 288.00 186.00 l S Q
+BT /F4 8.00 Tf 0.055 0.588 0.400 rg 1 0 0 1 42.00 168.00 Tm (04) Tj ET
+BT /F2 8.00 Tf 0.043 0.071 0.125 rg 1 0 0 1 64.00 168.00 Tm (Quantitative & Pricing Engines \(TS + Py\)) Tj ET
+BT /F3 7.60 Tf 0.376 0.424 0.490 rg 1 0 0 1 260.64 168.00 Tm (Page 4) Tj ET
+q 0.831 0.859 0.894 RG 0.35 w 42.00 162.00 m 288.00 162.00 l S Q
+BT /F4 8.00 Tf 0.055 0.588 0.400 rg 1 0 0 1 42.00 144.00 Tm (05) Tj ET
+BT /F2 8.00 Tf 0.043 0.071 0.125 rg 1 0 0 1 64.00 144.00 Tm (Time, Volatility & Momentum \(TVM\) Model) Tj ET
+BT /F3 7.60 Tf 0.376 0.424 0.490 rg 1 0 0 1 260.64 144.00 Tm (Page 5) Tj ET
+q 0.831 0.859 0.894 RG 0.35 w 42.00 138.00 m 288.00 138.00 l S Q
+BT /F4 8.00 Tf 0.031 0.529 0.678 rg 1 0 0 1 318.00 240.00 Tm (06) Tj ET
+BT /F2 8.00 Tf 0.043 0.071 0.125 rg 1 0 0 1 340.00 240.00 Tm (Global News Pipeline & Noise Filter) Tj ET
+BT /F3 7.60 Tf 0.376 0.424 0.490 rg 1 0 0 1 542.64 240.00 Tm (Page 6) Tj ET
+q 0.831 0.859 0.894 RG 0.35 w 318.00 234.00 m 570.00 234.00 l S Q
+BT /F4 8.00 Tf 0.031 0.529 0.678 rg 1 0 0 1 318.00 216.00 Tm (07) Tj ET
+BT /F2 8.00 Tf 0.043 0.071 0.125 rg 1 0 0 1 340.00 216.00 Tm (Python Core Modules & 115 API Routes) Tj ET
+BT /F3 7.60 Tf 0.376 0.424 0.490 rg 1 0 0 1 542.64 216.00 Tm (Page 7) Tj ET
+q 0.831 0.859 0.894 RG 0.35 w 318.00 210.00 m 570.00 210.00 l S Q
+BT /F4 8.00 Tf 0.031 0.529 0.678 rg 1 0 0 1 318.00 192.00 Tm (08) Tj ET
+BT /F2 8.00 Tf 0.043 0.071 0.125 rg 1 0 0 1 340.00 192.00 Tm (Database, Security Vault & Offline PWA) Tj ET
+BT /F3 7.60 Tf 0.376 0.424 0.490 rg 1 0 0 1 542.64 192.00 Tm (Page 8) Tj ET
+q 0.831 0.859 0.894 RG 0.35 w 318.00 186.00 m 570.00 186.00 l S Q
+BT /F4 8.00 Tf 0.031 0.529 0.678 rg 1 0 0 1 318.00 168.00 Tm (09) Tj ET
+BT /F2 8.00 Tf 0.043 0.071 0.125 rg 1 0 0 1 340.00 168.00 Tm (Testing, Limitations & Roadmap) Tj ET
+BT /F3 7.60 Tf 0.376 0.424 0.490 rg 1 0 0 1 542.64 168.00 Tm (Page 9) Tj ET
+q 0.831 0.859 0.894 RG 0.35 w 318.00 162.00 m 570.00 162.00 l S Q
+q
+0.043 0.071 0.125 rg
+46.00 52.00 m
+566.00 52.00 l
+568.21 52.00 570.00 53.79 570.00 56.00 c
+570.00 92.00 l
+570.00 94.21 568.21 96.00 566.00 96.00 c
+46.00 96.00 l
+43.79 96.00 42.00 94.21 42.00 92.00 c
+42.00 56.00 l
+42.00 53.79 43.79 52.00 46.00 52.00 c
+h
+f
+Q
+q
+0.055 0.588 0.400 rg
+42.00 93.00 528.00 3.00 re
+f
+Q
+BT /F2 6.90 Tf 0.055 0.588 0.400 rg 1 0 0 1 55.00 78.00 Tm (EDUCATIONAL & ACADEMIC RESEARCH NOTICE) Tj ET
+BT /F1 7.30 Tf 0.820 0.870 0.930 rg 1 0 0 1 55.00 64.00 Tm (All models, backtests, options valuations, and signals in QuantTrade Pro are strictly for research and educational use -- not financial advice.) Tj ET
+endstream
+endobj
+7 0 obj
+<< /Type /Page /Parent 5 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 1 0 R /F2 2 0 R /F3 3 0 R /F4 4 0 R >> >> /Contents 6 0 R >>
+endobj
+8 0 obj
+<< /Length 20914 >>
+stream
+q 0.831 0.859 0.894 RG 0.60 w 42.00 756.00 m 570.00 756.00 l S Q
+BT /F2 6.70 Tf 0.376 0.424 0.490 rg 1 0 0 1 42.00 763.00 Tm (QUANTTRADE PRO  |  SYSTEM ARCHITECTURE & TECHNICAL GUIDE) Tj ET
+BT /F2 6.70 Tf 0.055 0.588 0.400 rg 1 0 0 1 471.18 763.00 Tm (01-02  Overview & Architecture) Tj ET
+q
+0.055 0.588 0.400 rg
+43.00 733.50 m
+69.00 733.50 l
+69.55 733.50 70.00 733.95 70.00 734.50 c
+70.00 735.30 l
+70.00 735.85 69.55 736.30 69.00 736.30 c
+43.00 736.30 l
+42.45 736.30 42.00 735.85 42.00 735.30 c
+42.00 734.50 l
+42.00 733.95 42.45 733.50 43.00 733.50 c
+h
+f
+Q
+BT /F2 7.00 Tf 0.055 0.588 0.400 rg 1 0 0 1 42.00 723.00 Tm (SECTION 01) Tj ET
+BT /F2 14.00 Tf 0.043 0.071 0.125 rg 1 0 0 1 42.00 707.00 Tm (Executive Overview & Platform Stack) Tj ET
+BT /F1 8.20 Tf 0.376 0.424 0.490 rg 1 0 0 1 42.00 694.50 Tm (How QuantTrade Pro combines live market ingestion, deterministic quantitative math, adaptive learning, and multi-device delivery.) Tj ET
+q 0.831 0.859 0.894 RG 0.60 w 42.00 680.20 m 570.00 680.20 l S Q
+BT /F1 7.50 Tf 0.102 0.129 0.169 rg 1 0 0 1 42.00 669.20 Tm (QuantTrade Pro is a full-stack quantitative research and trading workbench unifying real-time multi-source market data, derivatives valuation, statistical) Tj ET
+BT /F1 7.50 Tf 0.102 0.129 0.169 rg 1 0 0 1 42.00 659.40 Tm (diagnostics, global macro news filtering, SEC fundamental analysis, and simulated execution journaling inside a single web, desktop, or Android PWA. It separates) Tj ET
+BT /F1 7.50 Tf 0.102 0.129 0.169 rg 1 0 0 1 42.00 649.60 Tm (presentation \(React 19 + TypeScript\), gateway orchestration \(Node.js/Express + WebSockets\), and numerical computing \(Python 3 backend daemon + SQLite\).) Tj ET
+q
+0.043 0.071 0.125 rg
+42.00 620.80 528.00 16.50 re
+f
+Q
+BT /F2 6.25 Tf 1.000 1.000 1.000 rg 1 0 0 1 46.00 626.30 Tm (Layer) Tj ET
+BT /F2 6.25 Tf 1.000 1.000 1.000 rg 1 0 0 1 126.00 626.30 Tm (Technology Stack) Tj ET
+BT /F2 6.25 Tf 1.000 1.000 1.000 rg 1 0 0 1 278.00 626.30 Tm (Measured Footprint) Tj ET
+BT /F2 6.25 Tf 1.000 1.000 1.000 rg 1 0 0 1 386.00 626.30 Tm (Primary Responsibility) Tj ET
+q
+1.000 1.000 1.000 rg
+42.00 606.30 528.00 14.50 re
+f
+Q
+q 0.831 0.859 0.894 RG 0.35 w 42.00 606.30 m 570.00 606.30 l S Q
+BT /F2 6.35 Tf 0.043 0.071 0.125 rg 1 0 0 1 46.00 611.85 Tm (Presentation SPA) Tj ET
+BT /F1 6.35 Tf 0.102 0.129 0.169 rg 1 0 0 1 126.00 611.85 Tm (React 19, Vite 6, Tailwind v4, TS 5.8) Tj ET
+BT /F1 6.35 Tf 0.102 0.129 0.169 rg 1 0 0 1 278.00 611.85 Tm (193 files \(89,366 LOC\)) Tj ET
+BT /F1 6.35 Tf 0.102 0.129 0.169 rg 1 0 0 1 386.00 611.85 Tm (Interactive terminal, D3/Recharts/3D views, Cmd+K palette) Tj ET
+q
+0.965 0.973 0.984 rg
+42.00 585.80 528.00 20.50 re
+f
+Q
+q 0.831 0.859 0.894 RG 0.35 w 42.00 585.80 m 570.00 585.80 l S Q
+BT /F2 6.35 Tf 0.043 0.071 0.125 rg 1 0 0 1 46.00 597.35 Tm (Visualization) Tj ET
+BT /F1 6.35 Tf 0.102 0.129 0.169 rg 1 0 0 1 126.00 597.35 Tm (D3 v7, Recharts 3, Lightweight Charts, Three.js,) Tj ET
+BT /F1 6.35 Tf 0.102 0.129 0.169 rg 1 0 0 1 126.00 588.70 Tm (Leaflet) Tj ET
+BT /F1 6.35 Tf 0.102 0.129 0.169 rg 1 0 0 1 278.00 597.35 Tm (25+ visual modules) Tj ET
+BT /F1 6.35 Tf 0.102 0.129 0.169 rg 1 0 0 1 386.00 597.35 Tm (TVM surfaces, payoff curves, candlesticks, shipping & 3D globe) Tj ET
+q
+1.000 1.000 1.000 rg
+42.00 571.30 528.00 14.50 re
+f
+Q
+q 0.831 0.859 0.894 RG 0.35 w 42.00 571.30 m 570.00 571.30 l S Q
+BT /F2 6.35 Tf 0.043 0.071 0.125 rg 1 0 0 1 46.00 576.85 Tm (Node API Gateway) Tj ET
+BT /F1 6.35 Tf 0.102 0.129 0.169 rg 1 0 0 1 126.00 576.85 Tm (Express 4, Helmet, CORS, Rate Limit, ws) Tj ET
+BT /F1 6.35 Tf 0.102 0.129 0.169 rg 1 0 0 1 278.00 576.85 Tm (backend/server.ts \(367 LOC\)) Tj ET
+BT /F1 6.35 Tf 0.102 0.129 0.169 rg 1 0 0 1 386.00 576.85 Tm (Port 3000 entrypoint, WebSocket ticks, Gemini proxy, /api proxy) Tj ET
+q
+0.965 0.973 0.984 rg
+42.00 550.80 528.00 20.50 re
+f
+Q
+q 0.831 0.859 0.894 RG 0.35 w 42.00 550.80 m 570.00 550.80 l S Q
+BT /F2 6.35 Tf 0.043 0.071 0.125 rg 1 0 0 1 46.00 562.35 Tm (Python Quant Core) Tj ET
+BT /F1 6.35 Tf 0.102 0.129 0.169 rg 1 0 0 1 126.00 562.35 Tm (Python 3 ThreadingMixIn HTTP server) Tj ET
+BT /F1 6.35 Tf 0.102 0.129 0.169 rg 1 0 0 1 278.00 562.35 Tm (18 modules \(13,554 LOC\)) Tj ET
+BT /F1 6.35 Tf 0.102 0.129 0.169 rg 1 0 0 1 386.00 562.35 Tm (115 REST endpoints: quotes, options, EDGAR, RSS, backtest,) Tj ET
+BT /F1 6.35 Tf 0.102 0.129 0.169 rg 1 0 0 1 386.00 553.70 Tm (MPT) Tj ET
+q
+1.000 1.000 1.000 rg
+42.00 536.30 528.00 14.50 re
+f
+Q
+q 0.831 0.859 0.894 RG 0.35 w 42.00 536.30 m 570.00 536.30 l S Q
+BT /F2 6.35 Tf 0.043 0.071 0.125 rg 1 0 0 1 46.00 541.85 Tm (Persistence & Cache) Tj ET
+BT /F1 6.35 Tf 0.102 0.129 0.169 rg 1 0 0 1 126.00 541.85 Tm (SQLite \(quant_ledger.db\) + localStorage + Workbox) Tj ET
+BT /F1 6.35 Tf 0.102 0.129 0.169 rg 1 0 0 1 278.00 541.85 Tm (3 SQLite tables + PWA) Tj ET
+BT /F1 6.35 Tf 0.102 0.129 0.169 rg 1 0 0 1 386.00 541.85 Tm (Active/closed trades, equity meta, offline vault & API cache) Tj ET
+q
+0.965 0.973 0.984 rg
+42.00 521.80 528.00 14.50 re
+f
+Q
+q 0.831 0.859 0.894 RG 0.35 w 42.00 521.80 m 570.00 521.80 l S Q
+BT /F2 6.35 Tf 0.043 0.071 0.125 rg 1 0 0 1 46.00 527.35 Tm (Security & Keys) Tj ET
+BT /F1 6.35 Tf 0.102 0.129 0.169 rg 1 0 0 1 126.00 527.35 Tm (Web Crypto API \(PBKDF2 + AES-256-GCM\)) Tj ET
+BT /F1 6.35 Tf 0.102 0.129 0.169 rg 1 0 0 1 278.00 527.35 Tm (securityVaultService.ts) Tj ET
+BT /F1 6.35 Tf 0.102 0.129 0.169 rg 1 0 0 1 386.00 527.35 Tm (Zero-knowledge API key vault, threat audit, rate limiting) Tj ET
+q
+0.031 0.529 0.678 rg
+43.00 510.30 m
+69.00 510.30 l
+69.55 510.30 70.00 510.75 70.00 511.30 c
+70.00 512.10 l
+70.00 512.65 69.55 513.10 69.00 513.10 c
+43.00 513.10 l
+42.45 513.10 42.00 512.65 42.00 512.10 c
+42.00 511.30 l
+42.00 510.75 42.45 510.30 43.00 510.30 c
+h
+f
+Q
+BT /F2 7.00 Tf 0.031 0.529 0.678 rg 1 0 0 1 42.00 499.80 Tm (SECTION 02) Tj ET
+BT /F2 14.00 Tf 0.043 0.071 0.125 rg 1 0 0 1 42.00 483.80 Tm (End-to-End System Architecture Diagram) Tj ET
+BT /F1 8.20 Tf 0.376 0.424 0.490 rg 1 0 0 1 42.00 471.30 Tm (Data flow, real-time WebSocket streaming, and process supervision across all four runtime tiers.) Tj ET
+q 0.831 0.859 0.894 RG 0.60 w 42.00 457.00 m 570.00 457.00 l S Q
+q
+0.965 0.973 0.984 rg
+0.831 0.859 0.894 RG
+0.80 w
+47.00 228.00 m
+565.00 228.00 l
+567.76 228.00 570.00 230.24 570.00 233.00 c
+570.00 441.00 l
+570.00 443.76 567.76 446.00 565.00 446.00 c
+47.00 446.00 l
+44.24 446.00 42.00 443.76 42.00 441.00 c
+42.00 233.00 l
+42.00 230.24 44.24 228.00 47.00 228.00 c
+h
+B
+Q
+BT /F2 6.00 Tf 0.376 0.424 0.490 rg 1 0 0 1 52.00 435.50 Tm (TIER 4: EXTERNAL LIVE DATA SOURCES & REGULATORS) Tj ET
+q
+1.000 1.000 1.000 rg
+0.055 0.588 0.400 RG
+0.90 w
+55.00 408.00 m
+144.20 408.00 l
+145.86 408.00 147.20 409.34 147.20 411.00 c
+147.20 428.00 l
+147.20 429.66 145.86 431.00 144.20 431.00 c
+55.00 431.00 l
+53.34 431.00 52.00 429.66 52.00 428.00 c
+52.00 411.00 l
+52.00 409.34 53.34 408.00 55.00 408.00 c
+h
+B
+Q
+BT /F2 6.00 Tf 0.043 0.071 0.125 rg 1 0 0 1 79.55 421.50 Tm (Market Quotes) Tj ET
+BT /F1 5.10 Tf 0.376 0.424 0.490 rg 1 0 0 1 67.98 413.00 Tm (Yahoo v8 / CNBC / Coinbase) Tj ET
+q 0.055 0.588 0.400 RG 0.85 w 99.60 408.00 m 99.60 396.00 l S Q
+q 0.055 0.588 0.400 rg 99.60 396.00 m 101.23 398.98 l 97.97 398.98 l h f Q
+q
+1.000 1.000 1.000 rg
+0.031 0.529 0.678 RG
+0.90 w
+158.20 408.00 m
+247.40 408.00 l
+249.06 408.00 250.40 409.34 250.40 411.00 c
+250.40 428.00 l
+250.40 429.66 249.06 431.00 247.40 431.00 c
+158.20 431.00 l
+156.54 431.00 155.20 429.66 155.20 428.00 c
+155.20 411.00 l
+155.20 409.34 156.54 408.00 158.20 408.00 c
+h
+B
+Q
+BT /F2 6.00 Tf 0.043 0.071 0.125 rg 1 0 0 1 182.32 421.50 Tm (Options Chains) Tj ET
+BT /F1 5.10 Tf 0.376 0.424 0.490 rg 1 0 0 1 173.07 413.00 Tm (Nasdaq Option Chain REST) Tj ET
+q 0.031 0.529 0.678 RG 0.85 w 202.80 408.00 m 202.80 396.00 l S Q
+q 0.031 0.529 0.678 rg 202.80 396.00 m 204.43 398.98 l 201.17 398.98 l h f Q
+q
+1.000 1.000 1.000 rg
+0.282 0.294 0.710 RG
+0.90 w
+261.40 408.00 m
+350.60 408.00 l
+352.26 408.00 353.60 409.34 353.60 411.00 c
+353.60 428.00 l
+353.60 429.66 352.26 431.00 350.60 431.00 c
+261.40 431.00 l
+259.74 431.00 258.40 429.66 258.40 428.00 c
+258.40 411.00 l
+258.40 409.34 259.74 408.00 261.40 408.00 c
+h
+B
+Q
+BT /F2 6.00 Tf 0.043 0.071 0.125 rg 1 0 0 1 279.32 421.50 Tm (SEC EDGAR XBRL) Tj ET
+BT /F1 5.10 Tf 0.376 0.424 0.490 rg 1 0 0 1 270.86 413.00 Tm (CompanyFacts / 10-K / Form 4) Tj ET
+q 0.282 0.294 0.710 RG 0.85 w 306.00 408.00 m 306.00 396.00 l S Q
+q 0.282 0.294 0.710 rg 306.00 396.00 m 307.63 398.98 l 304.37 398.98 l h f Q
+q
+1.000 1.000 1.000 rg
+0.749 0.439 0.039 RG
+0.90 w
+364.60 408.00 m
+453.80 408.00 l
+455.46 408.00 456.80 409.34 456.80 411.00 c
+456.80 428.00 l
+456.80 429.66 455.46 431.00 453.80 431.00 c
+364.60 431.00 l
+362.94 431.00 361.60 429.66 361.60 428.00 c
+361.60 411.00 l
+361.60 409.34 362.94 408.00 364.60 408.00 c
+h
+B
+Q
+BT /F2 6.00 Tf 0.043 0.071 0.125 rg 1 0 0 1 379.97 421.50 Tm (23 Global RSS Feeds) Tj ET
+BT /F1 5.10 Tf 0.376 0.424 0.490 rg 1 0 0 1 375.53 413.00 Tm (Bloomberg / Fed / SEC / ECB) Tj ET
+q 0.749 0.439 0.039 RG 0.85 w 409.20 408.00 m 409.20 396.00 l S Q
+q 0.749 0.439 0.039 rg 409.20 396.00 m 410.83 398.98 l 407.57 398.98 l h f Q
+q
+1.000 1.000 1.000 rg
+0.733 0.137 0.247 RG
+0.90 w
+467.80 408.00 m
+557.00 408.00 l
+558.66 408.00 560.00 409.34 560.00 411.00 c
+560.00 428.00 l
+560.00 429.66 558.66 431.00 557.00 431.00 c
+467.80 431.00 l
+466.14 431.00 464.80 429.66 464.80 428.00 c
+464.80 411.00 l
+464.80 409.34 466.14 408.00 467.80 408.00 c
+h
+B
+Q
+BT /F2 6.00 Tf 0.043 0.071 0.125 rg 1 0 0 1 484.67 421.50 Tm (Gemini AI \(Optional\)) Tj ET
+BT /F1 5.10 Tf 0.376 0.424 0.490 rg 1 0 0 1 482.35 413.00 Tm (Server-Side Analyst Proxy) Tj ET
+q 0.733 0.137 0.247 RG 0.85 w 512.40 408.00 m 512.40 396.00 l S Q
+q 0.733 0.137 0.247 rg 512.40 396.00 m 514.03 398.98 l 510.77 398.98 l h f Q
+BT /F2 6.00 Tf 0.031 0.529 0.678 rg 1 0 0 1 52.00 387.00 Tm (TIER 3: PYTHON 3 QUANTITATIVE BACKEND DAEMON  \(127.0.0.1:5050  |  Supervised by server.ts\)) Tj ET
+q
+0.918 0.969 0.988 rg
+0.031 0.529 0.678 RG
+1.00 w
+56.00 339.00 m
+430.00 339.00 l
+432.21 339.00 434.00 340.79 434.00 343.00 c
+434.00 378.00 l
+434.00 380.21 432.21 382.00 430.00 382.00 c
+56.00 382.00 l
+53.79 382.00 52.00 380.21 52.00 378.00 c
+52.00 343.00 l
+52.00 340.79 53.79 339.00 56.00 339.00 c
+h
+B
+Q
+q
+1.000 1.000 1.000 rg
+0.031 0.529 0.678 RG
+0.50 w
+64.50 345.00 m
+145.50 345.00 l
+146.88 345.00 148.00 346.12 148.00 347.50 c
+148.00 373.50 l
+148.00 374.88 146.88 376.00 145.50 376.00 c
+64.50 376.00 l
+63.12 376.00 62.00 374.88 62.00 373.50 c
+62.00 347.50 l
+62.00 346.12 63.12 345.00 64.50 345.00 c
+h
+B
+Q
+BT /F2 5.90 Tf 0.043 0.071 0.125 rg 1 0 0 1 77.44 366.00 Tm (Multi-Source Engine) Tj ET
+BT /F1 5.20 Tf 0.376 0.424 0.490 rg 1 0 0 1 84.56 356.50 Tm (Kalman consensus) Tj ET
+BT /F1 5.20 Tf 0.376 0.424 0.490 rg 1 0 0 1 87.07 348.50 Tm (outlier rejection) Tj ET
+q
+1.000 1.000 1.000 rg
+0.031 0.529 0.678 RG
+0.50 w
+156.50 345.00 m
+237.50 345.00 l
+238.88 345.00 240.00 346.12 240.00 347.50 c
+240.00 373.50 l
+240.00 374.88 238.88 376.00 237.50 376.00 c
+156.50 376.00 l
+155.12 376.00 154.00 374.88 154.00 373.50 c
+154.00 347.50 l
+154.00 346.12 155.12 345.00 156.50 345.00 c
+h
+B
+Q
+BT /F2 5.90 Tf 0.043 0.071 0.125 rg 1 0 0 1 174.61 366.00 Tm (Quant & Options) Tj ET
+BT /F1 5.20 Tf 0.376 0.424 0.490 rg 1 0 0 1 177.38 356.50 Tm (MPT, ADF, BSM,) Tj ET
+BT /F1 5.20 Tf 0.376 0.424 0.490 rg 1 0 0 1 177.07 348.50 Tm (CRR, Monte Carlo) Tj ET
+q
+1.000 1.000 1.000 rg
+0.031 0.529 0.678 RG
+0.50 w
+248.50 345.00 m
+329.50 345.00 l
+330.88 345.00 332.00 346.12 332.00 347.50 c
+332.00 373.50 l
+332.00 374.88 330.88 376.00 329.50 376.00 c
+248.50 376.00 l
+247.12 376.00 246.00 374.88 246.00 373.50 c
+246.00 347.50 l
+246.00 346.12 247.12 345.00 248.50 345.00 c
+h
+B
+Q
+BT /F2 5.90 Tf 0.043 0.071 0.125 rg 1 0 0 1 267.76 366.00 Tm (AI Analyst Suite) Tj ET
+BT /F1 5.20 Tf 0.376 0.424 0.490 rg 1 0 0 1 265.11 356.50 Tm (Earnings NLP, Fraud) Tj ET
+BT /F1 5.20 Tf 0.376 0.424 0.490 rg 1 0 0 1 264.91 348.50 Tm (M-Score, Rebalancer) Tj ET
+q
+1.000 1.000 1.000 rg
+0.031 0.529 0.678 RG
+0.50 w
+340.50 345.00 m
+421.50 345.00 l
+422.88 345.00 424.00 346.12 424.00 347.50 c
+424.00 373.50 l
+424.00 374.88 422.88 376.00 421.50 376.00 c
+340.50 376.00 l
+339.12 376.00 338.00 374.88 338.00 373.50 c
+338.00 347.50 l
+338.00 346.12 339.12 345.00 340.50 345.00 c
+h
+B
+Q
+BT /F2 5.90 Tf 0.043 0.071 0.125 rg 1 0 0 1 357.60 366.00 Tm (News Noise Filter) Tj ET
+BT /F1 5.20 Tf 0.376 0.424 0.490 rg 1 0 0 1 365.22 356.50 Tm (23 RSS wires,) Tj ET
+BT /F1 5.20 Tf 0.376 0.424 0.490 rg 1 0 0 1 361.81 348.50 Tm (Catalyst vs Noise) Tj ET
+q
+0.996 0.965 0.902 rg
+0.749 0.439 0.039 RG
+1.00 w
+450.00 339.00 m
+556.00 339.00 l
+558.21 339.00 560.00 340.79 560.00 343.00 c
+560.00 378.00 l
+560.00 380.21 558.21 382.00 556.00 382.00 c
+450.00 382.00 l
+447.79 382.00 446.00 380.21 446.00 378.00 c
+446.00 343.00 l
+446.00 340.79 447.79 339.00 450.00 339.00 c
+h
+B
+Q
+BT /F2 6.20 Tf 0.043 0.071 0.125 rg 1 0 0 1 476.31 370.50 Tm (SQLite Ledger DB) Tj ET
+BT /F3 5.40 Tf 0.749 0.439 0.039 rg 1 0 0 1 478.70 361.00 Tm (quant_ledger.db) Tj ET
+BT /F1 5.10 Tf 0.376 0.424 0.490 rg 1 0 0 1 478.65 352.50 Tm (active / closed_trades) Tj ET
+BT /F1 5.10 Tf 0.376 0.424 0.490 rg 1 0 0 1 474.64 345.00 Tm (ledger_meta | state JSON) Tj ET
+q 0.749 0.439 0.039 RG 1.00 w 434.00 363.00 m 446.00 363.00 l S Q
+q 0.749 0.439 0.039 rg 446.00 363.00 m 443.10 364.58 l 443.10 361.42 l h f Q
+q 0.749 0.439 0.039 RG 1.00 w 446.00 357.00 m 434.00 357.00 l S Q
+q 0.749 0.439 0.039 rg 434.00 357.00 m 436.90 355.42 l 436.90 358.58 l h f Q
+q 0.282 0.294 0.710 RG 1.00 w 192.00 339.00 m 192.00 322.00 l S Q
+q 0.282 0.294 0.710 rg 192.00 322.00 m 193.68 325.07 l 190.32 325.07 l h f Q
+q 0.282 0.294 0.710 RG 1.00 w 272.00 322.00 m 272.00 339.00 l S Q
+q 0.282 0.294 0.710 rg 272.00 339.00 m 270.32 335.93 l 273.68 335.93 l h f Q
+BT /F3 5.50 Tf 0.282 0.294 0.710 rg 1 0 0 1 284.00 327.50 Tm (HTTP JSON Proxy \(/api/* -> :5050\)) Tj ET
+BT /F2 6.00 Tf 0.282 0.294 0.710 rg 1 0 0 1 52.00 315.00 Tm (TIER 2: NODE.JS / EXPRESS API GATEWAY  \(0.0.0.0:3000\)) Tj ET
+q
+0.937 0.941 0.988 rg
+0.282 0.294 0.710 RG
+1.00 w
+56.00 278.00 m
+556.00 278.00 l
+558.21 278.00 560.00 279.79 560.00 282.00 c
+560.00 306.00 l
+560.00 308.21 558.21 310.00 556.00 310.00 c
+56.00 310.00 l
+53.79 310.00 52.00 308.21 52.00 306.00 c
+52.00 282.00 l
+52.00 279.79 53.79 278.00 56.00 278.00 c
+h
+B
+Q
+q
+1.000 1.000 1.000 rg
+0.282 0.294 0.710 RG
+0.50 w
+64.50 283.00 m
+175.50 283.00 l
+176.88 283.00 178.00 284.12 178.00 285.50 c
+178.00 302.50 l
+178.00 303.88 176.88 305.00 175.50 305.00 c
+64.50 305.00 l
+63.12 305.00 62.00 303.88 62.00 302.50 c
+62.00 285.50 l
+62.00 284.12 63.12 283.00 64.50 283.00 c
+h
+B
+Q
+BT /F2 5.70 Tf 0.043 0.071 0.125 rg 1 0 0 1 88.41 295.50 Tm (Helmet + CORS + Limits) Tj ET
+BT /F1 5.10 Tf 0.376 0.424 0.490 rg 1 0 0 1 92.83 287.00 Tm (vaultLimiter & aiLimiter) Tj ET
+q
+1.000 1.000 1.000 rg
+0.282 0.294 0.710 RG
+0.50 w
+188.50 283.00 m
+299.50 283.00 l
+300.88 283.00 302.00 284.12 302.00 285.50 c
+302.00 302.50 l
+302.00 303.88 300.88 305.00 299.50 305.00 c
+188.50 305.00 l
+187.12 305.00 186.00 303.88 186.00 302.50 c
+186.00 285.50 l
+186.00 284.12 187.12 283.00 188.50 283.00 c
+h
+B
+Q
+BT /F2 5.70 Tf 0.043 0.071 0.125 rg 1 0 0 1 212.90 295.50 Tm (Gemini AI Proxy Routes) Tj ET
+BT /F1 5.10 Tf 0.376 0.424 0.490 rg 1 0 0 1 216.93 287.00 Tm (/api/analyst/* & /status) Tj ET
+q
+1.000 1.000 1.000 rg
+0.282 0.294 0.710 RG
+0.50 w
+312.50 283.00 m
+423.50 283.00 l
+424.88 283.00 426.00 284.12 426.00 285.50 c
+426.00 302.50 l
+426.00 303.88 424.88 305.00 423.50 305.00 c
+312.50 305.00 l
+311.12 305.00 310.00 303.88 310.00 302.50 c
+310.00 285.50 l
+310.00 284.12 311.12 283.00 312.50 283.00 c
+h
+B
+Q
+BT /F2 5.70 Tf 0.043 0.071 0.125 rg 1 0 0 1 336.50 295.50 Tm (WebSocket Manager \(ws\)) Tj ET
+BT /F1 5.10 Tf 0.376 0.424 0.490 rg 1 0 0 1 339.85 287.00 Tm (Real-time broadcast ticks) Tj ET
+q
+1.000 1.000 1.000 rg
+0.282 0.294 0.710 RG
+0.50 w
+436.50 283.00 m
+547.50 283.00 l
+548.88 283.00 550.00 284.12 550.00 285.50 c
+550.00 302.50 l
+550.00 303.88 548.88 305.00 547.50 305.00 c
+436.50 305.00 l
+435.12 305.00 434.00 303.88 434.00 302.50 c
+434.00 285.50 l
+434.00 284.12 435.12 283.00 436.50 283.00 c
+h
+B
+Q
+BT /F2 5.70 Tf 0.043 0.071 0.125 rg 1 0 0 1 465.35 295.50 Tm (Vite / Static Serving) Tj ET
+BT /F1 5.10 Tf 0.376 0.424 0.490 rg 1 0 0 1 465.44 287.00 Tm (Dev middleware or /dist) Tj ET
+q 0.055 0.588 0.400 RG 1.00 w 222.00 278.00 m 222.00 262.00 l S Q
+q 0.055 0.588 0.400 rg 222.00 262.00 m 223.68 265.07 l 220.32 265.07 l h f Q
+q 0.055 0.588 0.400 RG 1.00 w 352.00 262.00 m 352.00 278.00 l S Q
+q 0.055 0.588 0.400 rg 352.00 278.00 m 350.32 274.93 l 353.68 274.93 l h f Q
+BT /F3 5.50 Tf 0.055 0.588 0.400 rg 1 0 0 1 364.00 267.50 Tm (REST + WebSocket + Workbox) Tj ET
+q
+0.918 0.976 0.953 rg
+0.055 0.588 0.400 RG
+1.00 w
+56.00 234.00 m
+556.00 234.00 l
+558.21 234.00 560.00 235.79 560.00 238.00 c
+560.00 256.00 l
+560.00 258.21 558.21 260.00 556.00 260.00 c
+56.00 260.00 l
+53.79 260.00 52.00 258.21 52.00 256.00 c
+52.00 238.00 l
+52.00 235.79 53.79 234.00 56.00 234.00 c
+h
+B
+Q
+BT /F2 6.10 Tf 0.043 0.071 0.125 rg 1 0 0 1 62.00 250.00 Tm (TIER 1: CLIENT BROWSER / PWA / ANDROID \(REACT 19 + VITE 6 + TAILWIND V4\)) Tj ET
+BT /F1 6.00 Tf 0.055 0.588 0.400 rg 1 0 0 1 62.00 240.50 Tm (Terminal  |  Quant Analysis  |  AI Analyst  |  Intraday Picks  |  Trader Brain  |  Global News  |  Trade Log  |  AES-256 Vault) Tj ET
+BT /F2 9.60 Tf 0.043 0.071 0.125 rg 1 0 0 1 42.00 216.00 Tm (How Requests Flow Through the Dual-Backend Stack) Tj ET
+q
+0.055 0.588 0.400 rg
+46.70 205.60 m
+46.70 205.60 l
+47.64 205.60 48.40 206.36 48.40 207.30 c
+48.40 207.30 l
+48.40 208.24 47.64 209.00 46.70 209.00 c
+46.70 209.00 l
+45.76 209.00 45.00 208.24 45.00 207.30 c
+45.00 207.30 l
+45.00 206.36 45.76 205.60 46.70 205.60 c
+h
+f
+Q
+BT /F2 7.20 Tf 0.043 0.071 0.125 rg 1 0 0 1 54.00 204.00 Tm (Single Port Entry \(3000\): ) Tj ET
+BT /F1 7.20 Tf 0.102 0.129 0.169 rg 1 0 0 1 138.35 204.00 Tm (Browsers, PWA service workers, and Capacitor Android clients connect exclusively to Express on port 3000.) Tj ET
+q
+0.055 0.588 0.400 rg
+46.70 194.50 m
+46.70 194.50 l
+47.64 194.50 48.40 195.26 48.40 196.20 c
+48.40 196.20 l
+48.40 197.14 47.64 197.90 46.70 197.90 c
+46.70 197.90 l
+45.76 197.90 45.00 197.14 45.00 196.20 c
+45.00 196.20 l
+45.00 195.26 45.76 194.50 46.70 194.50 c
+h
+f
+Q
+BT /F2 7.20 Tf 0.043 0.071 0.125 rg 1 0 0 1 54.00 192.90 Tm (Python Process Supervision: ) Tj ET
+BT /F1 7.20 Tf 0.102 0.129 0.169 rg 1 0 0 1 150.51 192.90 Tm (backend/server.ts spawns python3 backend/server.py --port 5050 and auto-respawns it in 800ms on exit.) Tj ET
+q
+0.055 0.588 0.400 rg
+46.70 183.40 m
+46.70 183.40 l
+47.64 183.40 48.40 184.16 48.40 185.10 c
+48.40 185.10 l
+48.40 186.04 47.64 186.80 46.70 186.80 c
+46.70 186.80 l
+45.76 186.80 45.00 186.04 45.00 185.10 c
+45.00 185.10 l
+45.00 184.16 45.76 183.40 46.70 183.40 c
+h
+f
+Q
+BT /F2 7.20 Tf 0.043 0.071 0.125 rg 1 0 0 1 54.00 181.80 Tm (Hybrid Route Dispatch: ) Tj ET
+BT /F1 7.20 Tf 0.102 0.129 0.169 rg 1 0 0 1 131.48 181.80 Tm (Express enforces security headers, Gemini AI enrichment \(/api/analyst/*\), and WebSocket fan-out; all other /api/* traffic proxies straight to) Tj ET
+BT /F1 7.20 Tf 0.102 0.129 0.169 rg 1 0 0 1 54.00 172.30 Tm (Python.) Tj ET
+q
+0.055 0.588 0.400 rg
+46.70 162.80 m
+46.70 162.80 l
+47.64 162.80 48.40 163.56 48.40 164.50 c
+48.40 164.50 l
+48.40 165.44 47.64 166.20 46.70 166.20 c
+46.70 166.20 l
+45.76 166.20 45.00 165.44 45.00 164.50 c
+45.00 164.50 l
+45.00 163.56 45.76 162.80 46.70 162.80 c
+h
+f
+Q
+BT /F2 7.20 Tf 0.043 0.071 0.125 rg 1 0 0 1 54.00 161.20 Tm (Offline Resilience: ) Tj ET
+BT /F1 7.20 Tf 0.102 0.129 0.169 rg 1 0 0 1 116.14 161.20 Tm (Workbox NetworkFirst caches /api/stock/* and /api/market/* responses alongside offlineMarketVaultService and localStorage snapshots.) Tj ET
+q
+0.918 0.976 0.953 rg
+0.055 0.588 0.400 RG
+0.60 w
+45.50 103.60 m
+566.50 103.60 l
+568.43 103.60 570.00 105.17 570.00 107.10 c
+570.00 145.70 l
+570.00 147.63 568.43 149.20 566.50 149.20 c
+45.50 149.20 l
+43.57 149.20 42.00 147.63 42.00 145.70 c
+42.00 107.10 l
+42.00 105.17 43.57 103.60 45.50 103.60 c
+h
+B
+Q
+q
+0.055 0.588 0.400 rg
+42.00 146.60 528.00 2.60 re
+f
+Q
+BT /F2 7.90 Tf 0.043 0.071 0.125 rg 1 0 0 1 53.00 135.70 Tm (Key Architectural Strength: Deterministic Math First, Optional AI Layer) Tj ET
+BT /F1 7.00 Tf 0.102 0.129 0.169 rg 1 0 0 1 53.00 124.20 Tm (Core quantitative outputs -- OHLCV diagnostics, Hurst exponent, Markowitz Efficient Frontier, Beneish M-Score, Black-Scholes/TVM pricing, and news RSS ingestion) Tj ET
+BT /F1 7.00 Tf 0.102 0.129 0.169 rg 1 0 0 1 53.00 114.40 Tm (-- execute deterministically without requiring external LLM keys. Server-side Gemini routes enhance narrative synthesis when GEMINI_API_KEY is configured.) Tj ET
+q 0.831 0.859 0.894 RG 0.5 w 42.00 37.0 m 570.00 37.0 l S Q
+BT /F1 6.7 Tf 0.550 0.600 0.665 rg 1 0 0 1 42.00 25.0 Tm (QuantTrade Pro  |  Educational & Academic Research Platform  |  December 2026) Tj ET
+BT /F1 6.7 Tf 0.550 0.600 0.665 rg 1 0 0 1 537.77 25.0 Tm (Page 2 of 9) Tj ET
+endstream
+endobj
+9 0 obj
+<< /Type /Page /Parent 5 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 1 0 R /F2 2 0 R /F3 3 0 R /F4 4 0 R >> >> /Contents 8 0 R >>
+endobj
+10 0 obj
+<< /Length 14856 >>
+stream
+q 0.831 0.859 0.894 RG 0.60 w 42.00 756.00 m 570.00 756.00 l S Q
+BT /F2 6.70 Tf 0.376 0.424 0.490 rg 1 0 0 1 42.00 763.00 Tm (QUANTTRADE PRO  |  SYSTEM ARCHITECTURE & TECHNICAL GUIDE) Tj ET
+BT /F2 6.70 Tf 0.055 0.588 0.400 rg 1 0 0 1 492.39 763.00 Tm (03  Frontend Workspaces) Tj ET
+q
+0.055 0.588 0.400 rg
+43.00 733.50 m
+69.00 733.50 l
+69.55 733.50 70.00 733.95 70.00 734.50 c
+70.00 735.30 l
+70.00 735.85 69.55 736.30 69.00 736.30 c
+43.00 736.30 l
+42.45 736.30 42.00 735.85 42.00 735.30 c
+42.00 734.50 l
+42.00 733.95 42.45 733.50 43.00 733.50 c
+h
+f
+Q
+BT /F2 7.00 Tf 0.055 0.588 0.400 rg 1 0 0 1 42.00 723.00 Tm (SECTION 03) Tj ET
+BT /F2 14.00 Tf 0.043 0.071 0.125 rg 1 0 0 1 42.00 707.00 Tm (Frontend Workspaces & User Interface Map) Tj ET
+BT /F1 8.20 Tf 0.376 0.424 0.490 rg 1 0 0 1 42.00 694.50 Tm (Complete taxonomy of all 8 primary views in src/App.tsx, Terminal Quant Labs sub-tabs, and global modals.) Tj ET
+q 0.831 0.859 0.894 RG 0.60 w 42.00 680.20 m 570.00 680.20 l S Q
+BT /F1 7.40 Tf 0.102 0.129 0.169 rg 1 0 0 1 42.00 669.20 Tm (Navigation runs from a persistent top bar in src/App.tsx with active ticker synchronization \(persisted via URL ?ticker= and localStorage) Tj ET
+BT /F1 7.40 Tf 0.102 0.129 0.169 rg 1 0 0 1 42.00 659.50 Tm (quant_terminal_active_ticker\), a Cmd+K / Ctrl+K Quick Command Palette, live portfolio PnL readout, Risk Tear Sheet modal, and AES-256-GCM Security Vault) Tj ET
+BT /F1 7.40 Tf 0.102 0.129 0.169 rg 1 0 0 1 42.00 649.80 Tm (modal.) Tj ET
+q
+0.043 0.071 0.125 rg
+42.00 621.10 528.00 16.50 re
+f
+Q
+BT /F2 6.25 Tf 1.000 1.000 1.000 rg 1 0 0 1 46.00 626.60 Tm (Primary Tab) Tj ET
+BT /F2 6.25 Tf 1.000 1.000 1.000 rg 1 0 0 1 110.00 626.60 Tm (Root Component) Tj ET
+BT /F2 6.25 Tf 1.000 1.000 1.000 rg 1 0 0 1 246.00 626.60 Tm (Key Capabilities & Sub-Modules) Tj ET
+BT /F2 6.25 Tf 1.000 1.000 1.000 rg 1 0 0 1 478.00 626.60 Tm (Primary Data Sources) Tj ET
+q
+1.000 1.000 1.000 rg
+42.00 600.60 528.00 20.50 re
+f
+Q
+q 0.831 0.859 0.894 RG 0.35 w 42.00 600.60 m 570.00 600.60 l S Q
+BT /F2 6.35 Tf 0.043 0.071 0.125 rg 1 0 0 1 46.00 612.15 Tm (Terminal) Tj ET
+BT /F1 6.35 Tf 0.102 0.129 0.169 rg 1 0 0 1 110.00 612.15 Tm (terminal/TradingTerminalView.tsx) Tj ET
+BT /F1 6.35 Tf 0.102 0.129 0.169 rg 1 0 0 1 246.00 612.15 Tm (Live chart \(EMA/BB/Volume\), Fourier toggle, Sentiment Gauge, Quick Search,) Tj ET
+BT /F1 6.35 Tf 0.102 0.129 0.169 rg 1 0 0 1 246.00 603.50 Tm (continuous correction feed, plus Quant Labs dropdown \(17 sub-tabs\).) Tj ET
+BT /F1 6.35 Tf 0.102 0.129 0.169 rg 1 0 0 1 478.00 612.15 Tm (Live ticks, /api/stock/*,) Tj ET
+BT /F1 6.35 Tf 0.102 0.129 0.169 rg 1 0 0 1 478.00 603.50 Tm (correction) Tj ET
+q
+0.965 0.973 0.984 rg
+42.00 571.45 528.00 29.15 re
+f
+Q
+q 0.831 0.859 0.894 RG 0.35 w 42.00 571.45 m 570.00 571.45 l S Q
+BT /F2 6.35 Tf 0.043 0.071 0.125 rg 1 0 0 1 46.00 591.65 Tm (Quant Analysis) Tj ET
+BT /F1 6.35 Tf 0.102 0.129 0.169 rg 1 0 0 1 110.00 591.65 Tm (quant/QuantAnalysisWorkspace.tsx) Tj ET
+BT /F1 6.35 Tf 0.102 0.129 0.169 rg 1 0 0 1 246.00 591.65 Tm (Time-Series & Risk Diagnostics \(Hurst R/S, Sharpe, Omega\), Strategy) Tj ET
+BT /F1 6.35 Tf 0.102 0.129 0.169 rg 1 0 0 1 246.00 583.00 Tm (Backtester, Pairs Cointegration & VaR, MPT & Correlations, TVM/Nasdaq) Tj ET
+BT /F1 6.35 Tf 0.102 0.129 0.169 rg 1 0 0 1 246.00 574.35 Tm (Options & SEC Fair Value.) Tj ET
+BT /F1 6.35 Tf 0.102 0.129 0.169 rg 1 0 0 1 478.00 591.65 Tm (/api/quant/*, /api/stock/*,) Tj ET
+BT /F1 6.35 Tf 0.102 0.129 0.169 rg 1 0 0 1 478.00 583.00 Tm (EDGAR) Tj ET
+q
+1.000 1.000 1.000 rg
+42.00 542.30 528.00 29.15 re
+f
+Q
+q 0.831 0.859 0.894 RG 0.35 w 42.00 542.30 m 570.00 542.30 l S Q
+BT /F2 6.35 Tf 0.043 0.071 0.125 rg 1 0 0 1 46.00 562.50 Tm (AI Analyst) Tj ET
+BT /F1 6.35 Tf 0.102 0.129 0.169 rg 1 0 0 1 110.00 562.50 Tm (analyst/AnalystSuiteWorkspace.tsx) Tj ET
+BT /F1 6.35 Tf 0.102 0.129 0.169 rg 1 0 0 1 246.00 562.50 Tm (01. Earnings Call Analyzer \(Loughran-McDonald + Q&A delta\), 02. NL Portfolio) Tj ET
+BT /F1 6.35 Tf 0.102 0.129 0.169 rg 1 0 0 1 246.00 553.85 Tm (Rebalancer \(252D covar\), 03. MD&A Fraud Detector \(Beneish M-Score, Sloan) Tj ET
+BT /F1 6.35 Tf 0.102 0.129 0.169 rg 1 0 0 1 246.00 545.20 Tm (Accruals\).) Tj ET
+BT /F1 6.35 Tf 0.102 0.129 0.169 rg 1 0 0 1 478.00 562.50 Tm (/api/analyst/*, SEC) Tj ET
+BT /F1 6.35 Tf 0.102 0.129 0.169 rg 1 0 0 1 478.00 553.85 Tm (10-K/10-Q/8-K) Tj ET
+q
+0.965 0.973 0.984 rg
+42.00 521.80 528.00 20.50 re
+f
+Q
+q 0.831 0.859 0.894 RG 0.35 w 42.00 521.80 m 570.00 521.80 l S Q
+BT /F2 6.35 Tf 0.043 0.071 0.125 rg 1 0 0 1 46.00 533.35 Tm (Intraday Picks) Tj ET
+BT /F1 6.35 Tf 0.102 0.129 0.169 rg 1 0 0 1 110.00 533.35 Tm (terminal/IntradaySuggestiveTradeView.tsx) Tj ET
+BT /F1 6.35 Tf 0.102 0.129 0.169 rg 1 0 0 1 246.00 533.35 Tm (Intraday setups with entry buy zones, out-price caps, R/R targets, time windows,) Tj ET
+BT /F1 6.35 Tf 0.102 0.129 0.169 rg 1 0 0 1 246.00 524.70 Tm (and one-click execution to QuantTraderBrain paper account.) Tj ET
+BT /F1 6.35 Tf 0.102 0.129 0.169 rg 1 0 0 1 478.00 533.35 Tm (intradayStrategyEngine.ts) Tj ET
+q
+1.000 1.000 1.000 rg
+42.00 492.65 528.00 29.15 re
+f
+Q
+q 0.831 0.859 0.894 RG 0.35 w 42.00 492.65 m 570.00 492.65 l S Q
+BT /F2 6.35 Tf 0.043 0.071 0.125 rg 1 0 0 1 46.00 512.85 Tm (Trader Brain) Tj ET
+BT /F1 6.35 Tf 0.102 0.129 0.169 rg 1 0 0 1 110.00 512.85 Tm (terminal/TraderBrainView.tsx) Tj ET
+BT /F1 6.35 Tf 0.102 0.129 0.169 rg 1 0 0 1 246.00 512.85 Tm (6 factor weights \(Momentum, Mean Rev, Breakout, News, Vol Penalty, SMC\),) Tj ET
+BT /F1 6.35 Tf 0.102 0.129 0.169 rg 1 0 0 1 246.00 504.20 Tm (mistake root-cause post-mortem, success attribution, correlation matrix, RL) Tj ET
+BT /F1 6.35 Tf 0.102 0.129 0.169 rg 1 0 0 1 246.00 495.55 Tm (reset.) Tj ET
+BT /F1 6.35 Tf 0.102 0.129 0.169 rg 1 0 0 1 478.00 512.85 Tm (QuantTraderBrain, learning svc) Tj ET
+q
+0.965 0.973 0.984 rg
+42.00 472.15 528.00 20.50 re
+f
+Q
+q 0.831 0.859 0.894 RG 0.35 w 42.00 472.15 m 570.00 472.15 l S Q
+BT /F2 6.35 Tf 0.043 0.071 0.125 rg 1 0 0 1 46.00 483.70 Tm (Global News) Tj ET
+BT /F1 6.35 Tf 0.102 0.129 0.169 rg 1 0 0 1 110.00 483.70 Tm (terminal/NewsCatalystView.tsx) Tj ET
+BT /F1 6.35 Tf 0.102 0.129 0.169 rg 1 0 0 1 246.00 483.70 Tm (Live wire filtered by All / Bloomberg / Gov & Central Banks / Financial Wires /) Tj ET
+BT /F1 6.35 Tf 0.102 0.129 0.169 rg 1 0 0 1 246.00 475.05 Tm (Regional, region selector, noise-vs-catalyst ratio, ticker impact map.) Tj ET
+BT /F1 6.35 Tf 0.102 0.129 0.169 rg 1 0 0 1 478.00 483.70 Tm (/api/market/global-news-scan) Tj ET
+q
+1.000 1.000 1.000 rg
+42.00 451.65 528.00 20.50 re
+f
+Q
+q 0.831 0.859 0.894 RG 0.35 w 42.00 451.65 m 570.00 451.65 l S Q
+BT /F2 6.35 Tf 0.043 0.071 0.125 rg 1 0 0 1 46.00 463.20 Tm (Trade Log) Tj ET
+BT /F1 6.35 Tf 0.102 0.129 0.169 rg 1 0 0 1 110.00 463.20 Tm (terminal/TradeJournalView.tsx) Tj ET
+BT /F1 6.35 Tf 0.102 0.129 0.169 rg 1 0 0 1 246.00 463.20 Tm (Performance overview banner, Executed Trades vs. Historical Price Timeline) Tj ET
+BT /F1 6.35 Tf 0.102 0.129 0.169 rg 1 0 0 1 246.00 454.55 Tm (\(Recharts ComposedChart\), filterable closed/active trade ledger.) Tj ET
+BT /F1 6.35 Tf 0.102 0.129 0.169 rg 1 0 0 1 478.00 463.20 Tm (QuantTraderBrain +) Tj ET
+BT /F1 6.35 Tf 0.102 0.129 0.169 rg 1 0 0 1 478.00 454.55 Tm (/api/ledger) Tj ET
+q
+0.965 0.973 0.984 rg
+42.00 431.15 528.00 20.50 re
+f
+Q
+q 0.831 0.859 0.894 RG 0.35 w 42.00 431.15 m 570.00 431.15 l S Q
+BT /F2 6.35 Tf 0.043 0.071 0.125 rg 1 0 0 1 46.00 442.70 Tm (Terms & Legal) Tj ET
+BT /F1 6.35 Tf 0.102 0.129 0.169 rg 1 0 0 1 110.00 442.70 Tm (legal/TermsAndConditionsView.tsx) Tj ET
+BT /F1 6.35 Tf 0.102 0.129 0.169 rg 1 0 0 1 246.00 442.70 Tm (Academic research license terms, non-advisory disclosures, simulation) Tj ET
+BT /F1 6.35 Tf 0.102 0.129 0.169 rg 1 0 0 1 246.00 434.05 Tm (disclaimers, and data attribution notices.) Tj ET
+BT /F1 6.35 Tf 0.102 0.129 0.169 rg 1 0 0 1 478.00 442.70 Tm (Static legal content) Tj ET
+BT /F2 9.60 Tf 0.043 0.071 0.125 rg 1 0 0 1 42.00 418.15 Tm (Trading Terminal Quant Labs Sub-Tabs \(Categorized Menu\)) Tj ET
+q
+0.043 0.071 0.125 rg
+42.00 389.65 528.00 16.50 re
+f
+Q
+BT /F2 6.25 Tf 1.000 1.000 1.000 rg 1 0 0 1 46.00 395.15 Tm (Lab Category) Tj ET
+BT /F2 6.25 Tf 1.000 1.000 1.000 rg 1 0 0 1 140.00 395.15 Tm (Sub-Tab / Component) Tj ET
+BT /F2 6.25 Tf 1.000 1.000 1.000 rg 1 0 0 1 306.00 395.15 Tm (Analytical Purpose) Tj ET
+q
+1.000 1.000 1.000 rg
+42.00 369.35 528.00 20.30 re
+f
+Q
+q 0.831 0.859 0.894 RG 0.35 w 42.00 369.35 m 570.00 369.35 l S Q
+BT /F2 6.35 Tf 0.043 0.071 0.125 rg 1 0 0 1 46.00 380.70 Tm (Core Chart & Signals) Tj ET
+BT /F1 6.35 Tf 0.102 0.129 0.169 rg 1 0 0 1 140.00 380.70 Tm (chart / fourier / projection / intraday_picks) Tj ET
+BT /F1 6.35 Tf 0.102 0.129 0.169 rg 1 0 0 1 306.00 380.70 Tm (OHLCV terminal chart, Discrete Fourier low-pass filtering, ML scenario projections, intraday) Tj ET
+BT /F1 6.35 Tf 0.102 0.129 0.169 rg 1 0 0 1 306.00 372.05 Tm (setups.) Tj ET
+q
+0.965 0.973 0.984 rg
+42.00 349.05 528.00 20.30 re
+f
+Q
+q 0.831 0.859 0.894 RG 0.35 w 42.00 349.05 m 570.00 349.05 l S Q
+BT /F2 6.35 Tf 0.043 0.071 0.125 rg 1 0 0 1 46.00 360.40 Tm (Microstructure & Flow) Tj ET
+BT /F1 6.35 Tf 0.102 0.129 0.169 rg 1 0 0 1 140.00 360.40 Tm (VolumeLensOrderFlowView.tsx) Tj ET
+BT /F1 6.35 Tf 0.102 0.129 0.169 rg 1 0 0 1 306.00 360.40 Tm (Footprint bid x ask volume clusters, diagonal imbalance \(>= 300%\), CVD divergence, DOM) Tj ET
+BT /F1 6.35 Tf 0.102 0.129 0.169 rg 1 0 0 1 306.00 351.75 Tm (ladder.) Tj ET
+q
+1.000 1.000 1.000 rg
+42.00 334.55 528.00 14.50 re
+f
+Q
+q 0.831 0.859 0.894 RG 0.35 w 42.00 334.55 m 570.00 334.55 l S Q
+BT /F2 6.35 Tf 0.043 0.071 0.125 rg 1 0 0 1 46.00 340.10 Tm (Microstructure & Flow) Tj ET
+BT /F1 6.35 Tf 0.102 0.129 0.169 rg 1 0 0 1 140.00 340.10 Tm (MarketMicrostructureVolumeProfile.tsx) Tj ET
+BT /F1 6.35 Tf 0.102 0.129 0.169 rg 1 0 0 1 306.00 340.10 Tm (Volume Profile \(POC, VAH, VAL\) and L2 liquidity depth visualization.) Tj ET
+q
+0.965 0.973 0.984 rg
+42.00 320.05 528.00 14.50 re
+f
+Q
+q 0.831 0.859 0.894 RG 0.35 w 42.00 320.05 m 570.00 320.05 l S Q
+BT /F2 6.35 Tf 0.043 0.071 0.125 rg 1 0 0 1 46.00 325.60 Tm (Microstructure & Flow) Tj ET
+BT /F1 6.35 Tf 0.102 0.129 0.169 rg 1 0 0 1 140.00 325.60 Tm (TechnicalPatternScannerUtility.tsx) Tj ET
+BT /F1 6.35 Tf 0.102 0.129 0.169 rg 1 0 0 1 306.00 325.60 Tm (Automated swing extrema detection, geometric chart patterns, linear regression channels.) Tj ET
+q
+1.000 1.000 1.000 rg
+42.00 299.75 528.00 20.30 re
+f
+Q
+q 0.831 0.859 0.894 RG 0.35 w 42.00 299.75 m 570.00 299.75 l S Q
+BT /F2 6.35 Tf 0.043 0.071 0.125 rg 1 0 0 1 46.00 311.10 Tm (Options & Derivatives) Tj ET
+BT /F1 6.35 Tf 0.102 0.129 0.169 rg 1 0 0 1 140.00 311.10 Tm (TimeVolMomentumOptionsEngine.tsx) Tj ET
+BT /F1 6.35 Tf 0.102 0.129 0.169 rg 1 0 0 1 306.00 311.10 Tm (Time, Volatility & Momentum \(TVM\) pricing studio with D3 matrix heatmap, DTE & spot) Tj ET
+BT /F1 6.35 Tf 0.102 0.129 0.169 rg 1 0 0 1 306.00 302.45 Tm (curves.) Tj ET
+q
+0.965 0.973 0.984 rg
+42.00 279.45 528.00 20.30 re
+f
+Q
+q 0.831 0.859 0.894 RG 0.35 w 42.00 279.45 m 570.00 279.45 l S Q
+BT /F2 6.35 Tf 0.043 0.071 0.125 rg 1 0 0 1 46.00 290.80 Tm (Options & Derivatives) Tj ET
+BT /F1 6.35 Tf 0.102 0.129 0.169 rg 1 0 0 1 140.00 290.80 Tm (OptionsSimulation.tsx \(options\)) Tj ET
+BT /F1 6.35 Tf 0.102 0.129 0.169 rg 1 0 0 1 306.00 290.80 Tm (Nasdaq live option chain, IV smile curve, BSM, CRR American, Antithetic MC, Asian/Barrier) Tj ET
+BT /F1 6.35 Tf 0.102 0.129 0.169 rg 1 0 0 1 306.00 282.15 Tm (exotics.) Tj ET
+q
+1.000 1.000 1.000 rg
+42.00 264.95 528.00 14.50 re
+f
+Q
+q 0.831 0.859 0.894 RG 0.35 w 42.00 264.95 m 570.00 264.95 l S Q
+BT /F2 6.35 Tf 0.043 0.071 0.125 rg 1 0 0 1 46.00 270.50 Tm (Options & Derivatives) Tj ET
+BT /F1 6.35 Tf 0.102 0.129 0.169 rg 1 0 0 1 140.00 270.50 Tm (TradingTerminalDeltaGammaGauge.tsx) Tj ET
+BT /F1 6.35 Tf 0.102 0.129 0.169 rg 1 0 0 1 306.00 270.50 Tm (Portfolio Delta-Gamma risk sensitivity and dynamic delta-hedging gauge.) Tj ET
+q
+0.965 0.973 0.984 rg
+42.00 250.45 528.00 14.50 re
+f
+Q
+q 0.831 0.859 0.894 RG 0.35 w 42.00 250.45 m 570.00 250.45 l S Q
+BT /F2 6.35 Tf 0.043 0.071 0.125 rg 1 0 0 1 46.00 256.00 Tm (Options & Derivatives) Tj ET
+BT /F1 6.35 Tf 0.102 0.129 0.169 rg 1 0 0 1 140.00 256.00 Tm (MultiLegOptionsStrategyBuilder.tsx) Tj ET
+BT /F1 6.35 Tf 0.102 0.129 0.169 rg 1 0 0 1 306.00 256.00 Tm (8 archetypes \(Iron Condor, Straddle, Collar, Spreads\) with D3 Expiration vs T+0 payoff, POP.) Tj ET
+q
+1.000 1.000 1.000 rg
+42.00 235.95 528.00 14.50 re
+f
+Q
+q 0.831 0.859 0.894 RG 0.35 w 42.00 235.95 m 570.00 235.95 l S Q
+BT /F2 6.35 Tf 0.043 0.071 0.125 rg 1 0 0 1 46.00 241.50 Tm (ML, Backtest & Risk) Tj ET
+BT /F1 6.35 Tf 0.102 0.129 0.169 rg 1 0 0 1 140.00 241.50 Tm (LondonStrategicEdgeView.tsx) Tj ET
+BT /F1 6.35 Tf 0.102 0.129 0.169 rg 1 0 0 1 306.00 241.50 Tm (LSE open-source asset connectors, macro series, and ensemble ML forecast framing.) Tj ET
+q
+0.965 0.973 0.984 rg
+42.00 221.45 528.00 14.50 re
+f
+Q
+q 0.831 0.859 0.894 RG 0.35 w 42.00 221.45 m 570.00 221.45 l S Q
+BT /F2 6.35 Tf 0.043 0.071 0.125 rg 1 0 0 1 46.00 227.00 Tm (ML, Backtest & Risk) Tj ET
+BT /F1 6.35 Tf 0.102 0.129 0.169 rg 1 0 0 1 140.00 227.00 Tm (StrategyBacktestingModule.tsx) Tj ET
+BT /F1 6.35 Tf 0.102 0.129 0.169 rg 1 0 0 1 306.00 227.00 Tm (Event-driven backtester with slippage, commissions, and Half-Kelly sizing.) Tj ET
+q
+1.000 1.000 1.000 rg
+42.00 206.95 528.00 14.50 re
+f
+Q
+q 0.831 0.859 0.894 RG 0.35 w 42.00 206.95 m 570.00 206.95 l S Q
+BT /F2 6.35 Tf 0.043 0.071 0.125 rg 1 0 0 1 46.00 212.50 Tm (ML, Backtest & Risk) Tj ET
+BT /F1 6.35 Tf 0.102 0.129 0.169 rg 1 0 0 1 140.00 212.50 Tm (MacroStressTestingEngine / Sentiment) Tj ET
+BT /F1 6.35 Tf 0.102 0.129 0.169 rg 1 0 0 1 306.00 212.50 Tm (Macro shock stress tests, Market Sentiment Heatmap, Gauge, and Global Radar universe.) Tj ET
+BT /F2 9.60 Tf 0.043 0.071 0.125 rg 1 0 0 1 42.00 193.95 Tm (Additional Shared & Finviz Suite Components \(src/components/\)) Tj ET
+BT /F1 7.40 Tf 0.102 0.129 0.169 rg 1 0 0 1 42.00 181.95 Tm (Beyond the primary tabs, src/components/ includes a 16-component Finviz suite \(src/components/finviz/: Screener, Heatmap Treemap, Multi-Chart Grid, Calendar,) Tj ET
+BT /F1 7.40 Tf 0.102 0.129 0.169 rg 1 0 0 1 42.00 172.15 Tm (Insiders, Whale Radar, Forex, Futures, Crypto\), maritime logistics tracking \(ShippingMap.tsx with Leaflet\), a 3D globe news scanner \(GlobalNewsScan3D.tsx using) Tj ET
+BT /F1 7.40 Tf 0.102 0.129 0.169 rg 1 0 0 1 42.00 162.35 Tm (Three.js\), PythonCodeHub.tsx, DataValidityAndMicroCalibration.tsx, InstitutionalRiskTearSheet.tsx \(PDF/CSV modal\), and HFTBacktestEngine.tsx.) Tj ET
+q 0.831 0.859 0.894 RG 0.5 w 42.00 37.0 m 570.00 37.0 l S Q
+BT /F1 6.7 Tf 0.550 0.600 0.665 rg 1 0 0 1 42.00 25.0 Tm (QuantTrade Pro  |  Educational & Academic Research Platform  |  December 2026) Tj ET
+BT /F1 6.7 Tf 0.550 0.600 0.665 rg 1 0 0 1 537.77 25.0 Tm (Page 3 of 9) Tj ET
+endstream
+endobj
+11 0 obj
+<< /Type /Page /Parent 5 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 1 0 R /F2 2 0 R /F3 3 0 R /F4 4 0 R >> >> /Contents 10 0 R >>
+endobj
+12 0 obj
+<< /Length 12346 >>
+stream
+q 0.831 0.859 0.894 RG 0.60 w 42.00 756.00 m 570.00 756.00 l S Q
+BT /F2 6.70 Tf 0.376 0.424 0.490 rg 1 0 0 1 42.00 763.00 Tm (QUANTTRADE PRO  |  SYSTEM ARCHITECTURE & TECHNICAL GUIDE) Tj ET
+BT /F2 6.70 Tf 0.055 0.588 0.400 rg 1 0 0 1 490.62 763.00 Tm (04  Quant & Math Engines) Tj ET
+q
+0.282 0.294 0.710 rg
+43.00 733.50 m
+69.00 733.50 l
+69.55 733.50 70.00 733.95 70.00 734.50 c
+70.00 735.30 l
+70.00 735.85 69.55 736.30 69.00 736.30 c
+43.00 736.30 l
+42.45 736.30 42.00 735.85 42.00 735.30 c
+42.00 734.50 l
+42.00 733.95 42.45 733.50 43.00 733.50 c
+h
+f
+Q
+BT /F2 7.00 Tf 0.282 0.294 0.710 rg 1 0 0 1 42.00 723.00 Tm (SECTION 04) Tj ET
+BT /F2 14.00 Tf 0.043 0.071 0.125 rg 1 0 0 1 42.00 707.00 Tm (Quantitative, Statistical & Pricing Engines) Tj ET
+BT /F1 8.20 Tf 0.376 0.424 0.490 rg 1 0 0 1 42.00 694.50 Tm (Mathematical models across client-side TypeScript utilities \(src/utils/\) and server-side Python engines \(python/\).) Tj ET
+q 0.831 0.859 0.894 RG 0.60 w 42.00 680.20 m 570.00 680.20 l S Q
+BT /F2 9.60 Tf 0.043 0.071 0.125 rg 1 0 0 1 42.00 665.20 Tm (Client-Side Quantitative Utilities \(src/utils/\)) Tj ET
+q
+0.043 0.071 0.125 rg
+42.00 636.70 528.00 16.50 re
+f
+Q
+BT /F2 6.50 Tf 1.000 1.000 1.000 rg 1 0 0 1 47.00 642.20 Tm (Module) Tj ET
+BT /F2 6.50 Tf 1.000 1.000 1.000 rg 1 0 0 1 175.00 642.20 Tm (Key Algorithms & Exports) Tj ET
+BT /F2 6.50 Tf 1.000 1.000 1.000 rg 1 0 0 1 377.00 642.20 Tm (Formula / Analytical Basis) Tj ET
+q
+1.000 1.000 1.000 rg
+42.00 613.90 528.00 22.80 re
+f
+Q
+q 0.831 0.859 0.894 RG 0.35 w 42.00 613.90 m 570.00 613.90 l S Q
+BT /F2 6.60 Tf 0.043 0.071 0.125 rg 1 0 0 1 47.00 627.50 Tm (tvmOptionsEngine.ts) Tj ET
+BT /F1 6.60 Tf 0.102 0.129 0.169 rg 1 0 0 1 175.00 627.50 Tm (calibrateTVMFromHistory, priceTVMOption, DTE/Spot curves,) Tj ET
+BT /F1 6.60 Tf 0.102 0.129 0.169 rg 1 0 0 1 175.00 618.60 Tm (2D matrix, strike ladder) Tj ET
+BT /F1 6.60 Tf 0.102 0.129 0.169 rg 1 0 0 1 377.00 627.50 Tm (EWMA vol, decaying momentum drift, skew/convexity, Corrado-Su) Tj ET
+BT /F1 6.60 Tf 0.102 0.129 0.169 rg 1 0 0 1 377.00 618.60 Tm (tail tilt, finite-diff Greeks incl. Momo.) Tj ET
+q
+0.965 0.973 0.984 rg
+42.00 591.10 528.00 22.80 re
+f
+Q
+q 0.831 0.859 0.894 RG 0.35 w 42.00 591.10 m 570.00 591.10 l S Q
+BT /F2 6.60 Tf 0.043 0.071 0.125 rg 1 0 0 1 47.00 604.70 Tm (quantBooksEngine.ts) Tj ET
+BT /F1 6.60 Tf 0.102 0.129 0.169 rg 1 0 0 1 175.00 604.70 Tm (blackScholesGreeks, calculateImpliedVolatility, binomialTreeCRR,) Tj ET
+BT /F1 6.60 Tf 0.102 0.129 0.169 rg 1 0 0 1 175.00 595.80 Tm (monteCarloAntithetic, asian/barrier) Tj ET
+BT /F1 6.60 Tf 0.102 0.129 0.169 rg 1 0 0 1 377.00 604.70 Tm (Hull BSM & Greeks, Newton-Raphson/bisection IV, CRR American) Tj ET
+BT /F1 6.60 Tf 0.102 0.129 0.169 rg 1 0 0 1 377.00 595.80 Tm (early exercise, Joshi MC & exotics.) Tj ET
+q
+1.000 1.000 1.000 rg
+42.00 568.30 528.00 22.80 re
+f
+Q
+q 0.831 0.859 0.894 RG 0.35 w 42.00 568.30 m 570.00 568.30 l S Q
+BT /F2 6.60 Tf 0.043 0.071 0.125 rg 1 0 0 1 47.00 581.90 Tm (quantBooksEngine.ts \(Risk\)) Tj ET
+BT /F1 6.60 Tf 0.102 0.129 0.169 rg 1 0 0 1 175.00 581.90 Tm (calculateComprehensiveRisk, calibrateOrnsteinUhlenbeck,) Tj ET
+BT /F1 6.60 Tf 0.102 0.129 0.169 rg 1 0 0 1 175.00 573.00 Tm (simulateMertonJumpDiffusion) Tj ET
+BT /F1 6.60 Tf 0.102 0.129 0.169 rg 1 0 0 1 377.00 581.90 Tm (Parametric/Hist/Cornish-Fisher VaR, CVaR, skew/kurtosis, OU) Tj ET
+BT /F1 6.60 Tf 0.102 0.129 0.169 rg 1 0 0 1 377.00 573.00 Tm (half-life, Poisson jump diffusion.) Tj ET
+q
+0.965 0.973 0.984 rg
+42.00 545.50 528.00 22.80 re
+f
+Q
+q 0.831 0.859 0.894 RG 0.35 w 42.00 545.50 m 570.00 545.50 l S Q
+BT /F2 6.60 Tf 0.043 0.071 0.125 rg 1 0 0 1 47.00 559.10 Tm (backtestEngine.ts) Tj ET
+BT /F1 6.60 Tf 0.102 0.129 0.169 rg 1 0 0 1 175.00 559.10 Tm (BarData, SimulatedTick, TradeRecord, multi-indicator rules,) Tj ET
+BT /F1 6.60 Tf 0.102 0.129 0.169 rg 1 0 0 1 175.00 550.20 Tm (friction engine) Tj ET
+BT /F1 6.60 Tf 0.102 0.129 0.169 rg 1 0 0 1 377.00 559.10 Tm (Event-driven bar backtesting with commissions, slippage, spread,) Tj ET
+BT /F1 6.60 Tf 0.102 0.129 0.169 rg 1 0 0 1 377.00 550.20 Tm (stop-loss/take-profit.) Tj ET
+q
+1.000 1.000 1.000 rg
+42.00 522.70 528.00 22.80 re
+f
+Q
+q 0.831 0.859 0.894 RG 0.35 w 42.00 522.70 m 570.00 522.70 l S Q
+BT /F2 6.60 Tf 0.043 0.071 0.125 rg 1 0 0 1 47.00 536.30 Tm (hftEngine.ts) Tj ET
+BT /F1 6.60 Tf 0.102 0.129 0.169 rg 1 0 0 1 175.00 536.30 Tm (HFT_STRATEGIES, HFTParameters, HFTEquityPoint,) Tj ET
+BT /F1 6.60 Tf 0.102 0.129 0.169 rg 1 0 0 1 175.00 527.40 Tm (HFTBacktestSummary) Tj ET
+BT /F1 6.60 Tf 0.102 0.129 0.169 rg 1 0 0 1 377.00 536.30 Tm (Intraday / high-frequency microstructure simulation across) Tj ET
+BT /F1 6.60 Tf 0.102 0.129 0.169 rg 1 0 0 1 377.00 527.40 Tm (multiple timeframe presets.) Tj ET
+q
+0.965 0.973 0.984 rg
+42.00 499.90 528.00 22.80 re
+f
+Q
+q 0.831 0.859 0.894 RG 0.35 w 42.00 499.90 m 570.00 499.90 l S Q
+BT /F2 6.60 Tf 0.043 0.071 0.125 rg 1 0 0 1 47.00 513.50 Tm (patternRecognition.ts) Tj ET
+BT /F1 6.60 Tf 0.102 0.129 0.169 rg 1 0 0 1 175.00 513.50 Tm (findLocalExtrema, calculateLinearRegression, ChartPattern,) Tj ET
+BT /F1 6.60 Tf 0.102 0.129 0.169 rg 1 0 0 1 175.00 504.60 Tm (detectAutomatedPatterns) Tj ET
+BT /F1 6.60 Tf 0.102 0.129 0.169 rg 1 0 0 1 377.00 513.50 Tm (Automated geometric chart pattern recognition and linear) Tj ET
+BT /F1 6.60 Tf 0.102 0.129 0.169 rg 1 0 0 1 377.00 504.60 Tm (regression channels.) Tj ET
+q
+1.000 1.000 1.000 rg
+42.00 477.10 528.00 22.80 re
+f
+Q
+q 0.831 0.859 0.894 RG 0.35 w 42.00 477.10 m 570.00 477.10 l S Q
+BT /F2 6.60 Tf 0.043 0.071 0.125 rg 1 0 0 1 47.00 490.70 Tm (projectionEngine.ts) Tj ET
+BT /F1 6.60 Tf 0.102 0.129 0.169 rg 1 0 0 1 175.00 490.70 Tm (calculateAdvancedProjection, multi-model horizons & confidence) Tj ET
+BT /F1 6.60 Tf 0.102 0.129 0.169 rg 1 0 0 1 175.00 481.80 Tm (bands) Tj ET
+BT /F1 6.60 Tf 0.102 0.129 0.169 rg 1 0 0 1 377.00 490.70 Tm (Forward scenario projection engine synthesizing trend, volatility,) Tj ET
+BT /F1 6.60 Tf 0.102 0.129 0.169 rg 1 0 0 1 377.00 481.80 Tm (and statistical bounds.) Tj ET
+q
+0.965 0.973 0.984 rg
+42.00 454.30 528.00 22.80 re
+f
+Q
+q 0.831 0.859 0.894 RG 0.35 w 42.00 454.30 m 570.00 454.30 l S Q
+BT /F2 6.60 Tf 0.043 0.071 0.125 rg 1 0 0 1 47.00 467.90 Tm (vortexEngine.ts) Tj ET
+BT /F1 6.60 Tf 0.102 0.129 0.169 rg 1 0 0 1 175.00 467.90 Tm (calculateVortexIndicator, VortexRegime, PhasePlanePoint,) Tj ET
+BT /F1 6.60 Tf 0.102 0.129 0.169 rg 1 0 0 1 175.00 459.00 Tm (runQuantVortexProjection) Tj ET
+BT /F1 6.60 Tf 0.102 0.129 0.169 rg 1 0 0 1 377.00 467.90 Tm (Vortex Indicator \(+VI/-VI\) regime classification and phase-plane) Tj ET
+BT /F1 6.60 Tf 0.102 0.129 0.169 rg 1 0 0 1 377.00 459.00 Tm (trajectory projection.) Tj ET
+q
+1.000 1.000 1.000 rg
+42.00 431.50 528.00 22.80 re
+f
+Q
+q 0.831 0.859 0.894 RG 0.35 w 42.00 431.50 m 570.00 431.50 l S Q
+BT /F2 6.60 Tf 0.043 0.071 0.125 rg 1 0 0 1 47.00 445.10 Tm (simulations.ts) Tj ET
+BT /F1 6.60 Tf 0.102 0.129 0.169 rg 1 0 0 1 175.00 445.10 Tm (runMonteCarlo \(SimulationResult\)) Tj ET
+BT /F1 6.60 Tf 0.102 0.129 0.169 rg 1 0 0 1 377.00 445.10 Tm (Multi-path stochastic GBM simulation returning percentile cones) Tj ET
+BT /F1 6.60 Tf 0.102 0.129 0.169 rg 1 0 0 1 377.00 436.20 Tm (\(p5/p25/median/p75/p95\).) Tj ET
+q
+0.965 0.973 0.984 rg
+42.00 408.70 528.00 22.80 re
+f
+Q
+q 0.831 0.859 0.894 RG 0.35 w 42.00 408.70 m 570.00 408.70 l S Q
+BT /F2 6.60 Tf 0.043 0.071 0.125 rg 1 0 0 1 47.00 422.30 Tm (intelligentSearch.ts) Tj ET
+BT /F1 6.60 Tf 0.102 0.129 0.169 rg 1 0 0 1 175.00 422.30 Tm (damerauLevenshteinDistance, findNearestRelevantMatch,) Tj ET
+BT /F1 6.60 Tf 0.102 0.129 0.169 rg 1 0 0 1 175.00 413.40 Tm (LSE_OPEN_INSTRUMENTS) Tj ET
+BT /F1 6.60 Tf 0.102 0.129 0.169 rg 1 0 0 1 377.00 422.30 Tm (Typo-tolerant fuzzy ticker/company search with similarity) Tj ET
+BT /F1 6.60 Tf 0.102 0.129 0.169 rg 1 0 0 1 377.00 413.40 Tm (scoring.) Tj ET
+q
+1.000 1.000 1.000 rg
+42.00 385.90 528.00 22.80 re
+f
+Q
+q 0.831 0.859 0.894 RG 0.35 w 42.00 385.90 m 570.00 385.90 l S Q
+BT /F2 6.60 Tf 0.043 0.071 0.125 rg 1 0 0 1 47.00 399.50 Tm (tradePerformanceAnalytics.ts) Tj ET
+BT /F1 6.60 Tf 0.102 0.129 0.169 rg 1 0 0 1 175.00 399.50 Tm (buildTradePerformanceBreakdown \(PnL, Win/Loss, daily/weekly) Tj ET
+BT /F1 6.60 Tf 0.102 0.129 0.169 rg 1 0 0 1 175.00 390.60 Tm (buckets\)) Tj ET
+BT /F1 6.60 Tf 0.102 0.129 0.169 rg 1 0 0 1 377.00 399.50 Tm (Deterministic aggregation of closedTrades + activeTrades for) Tj ET
+BT /F1 6.60 Tf 0.102 0.129 0.169 rg 1 0 0 1 377.00 390.60 Tm (realized/unrealized PnL.) Tj ET
+q
+0.965 0.973 0.984 rg
+42.00 363.10 528.00 22.80 re
+f
+Q
+q 0.831 0.859 0.894 RG 0.35 w 42.00 363.10 m 570.00 363.10 l S Q
+BT /F2 6.60 Tf 0.043 0.071 0.125 rg 1 0 0 1 47.00 376.70 Tm (tradeTimelineMapper.ts) Tj ET
+BT /F1 6.60 Tf 0.102 0.129 0.169 rg 1 0 0 1 175.00 376.70 Tm (buildTradeTimelineData \(HistoricalPriceBar +) Tj ET
+BT /F1 6.60 Tf 0.102 0.129 0.169 rg 1 0 0 1 175.00 367.80 Tm (TradeExecutionPoint spans\)) Tj ET
+BT /F1 6.60 Tf 0.102 0.129 0.169 rg 1 0 0 1 377.00 376.70 Tm (Maps executed entry/exit timestamps and levels directly onto) Tj ET
+BT /F1 6.60 Tf 0.102 0.129 0.169 rg 1 0 0 1 377.00 367.80 Tm (ticker OHLCV timelines.) Tj ET
+BT /F2 9.60 Tf 0.043 0.071 0.125 rg 1 0 0 1 42.00 350.10 Tm (Core Mathematical Formulations) Tj ET
+q
+0.945 0.957 0.973 rg
+0.831 0.859 0.894 RG
+0.55 w
+45.00 246.25 m
+567.00 246.25 l
+568.66 246.25 570.00 247.59 570.00 249.25 c
+570.00 335.10 l
+570.00 336.76 568.66 338.10 567.00 338.10 c
+45.00 338.10 l
+43.34 338.10 42.00 336.76 42.00 335.10 c
+42.00 249.25 l
+42.00 247.59 43.34 246.25 45.00 246.25 c
+h
+B
+Q
+BT /F2 6.70 Tf 0.376 0.424 0.490 rg 1 0 0 1 51.00 326.60 Tm (KEY QUANTITATIVE MODELS ACROSS QUANTTRADE PRO) Tj ET
+q 0.831 0.859 0.894 RG 0.40 w 42.00 322.60 m 570.00 322.60 l S Q
+BT /F3 6.55 Tf 0.043 0.071 0.125 rg 1 0 0 1 51.00 313.60 Tm (1. RiskMetrics EWMA Volatility:   var_t = 0.94 * var_\(t-1\) + 0.06 * r_\(t-1\)^2   \(annualized * sqrt\(252\)\)) Tj ET
+BT /F3 6.55 Tf 0.043 0.071 0.125 rg 1 0 0 1 51.00 304.05 Tm (2. Ornstein-Uhlenbeck Mean Rev:   dX_t  = kappa * \(theta - X_t\) * dt + sigma * dW_t   |  half-life = ln\(2\)/kappa) Tj ET
+BT /F3 6.55 Tf 0.043 0.071 0.125 rg 1 0 0 1 51.00 294.50 Tm (3. Merton Jump Diffusion:         dS/S  = \(mu - lambda*k\) * dt + sigma * dW_t + \(Y - 1\) * dN_t) Tj ET
+BT /F3 6.55 Tf 0.043 0.071 0.125 rg 1 0 0 1 51.00 284.95 Tm (4. Cornish-Fisher Fat-Tail VaR:   z_CF  = z + \(z^2-1\)S/6 + \(z^3-3z\)\(K-3\)/24 - \(2z^3-5z\)S^2/36) Tj ET
+BT /F3 6.55 Tf 0.043 0.071 0.125 rg 1 0 0 1 51.00 275.40 Tm (5. Hurst Exponent \(R/S Method\):   H < 0.45 Mean-Reverting | 0.45-0.55 Random Walk | H > 0.55 Trending) Tj ET
+BT /F3 6.55 Tf 0.043 0.071 0.125 rg 1 0 0 1 51.00 265.85 Tm (6. Half-Kelly Capital Sizing:     f*    = 0.5 * \(p * b - q\) / b   \(capped dynamically by vol & drawdown\)) Tj ET
+BT /F3 6.55 Tf 0.043 0.071 0.125 rg 1 0 0 1 51.00 256.30 Tm (7. Beneish M-Score \(Forensic\):    8-variable earnings-manipulation index computed from SEC XBRL filings) Tj ET
+BT /F2 9.60 Tf 0.043 0.071 0.125 rg 1 0 0 1 42.00 233.25 Tm (Adaptive Decision Loop \(QuantTraderBrain.ts + continuous_learning_engine.py\)) Tj ET
+BT /F1 8.20 Tf 0.102 0.129 0.169 rg 1 0 0 1 42.00 221.25 Tm (QuantTraderBrain tracks 6 factor weights \(momentum, mean_reversion, pattern_breakout, news_catalyst, volatility_penalty, smc_structure\), 10) Tj ET
+BT /F1 8.20 Tf 0.102 0.129 0.169 rg 1 0 0 1 42.00 209.85 Tm (dynamic strategy parameters \(GARCH vol ceiling, Kalman drift threshold, OU z-score trigger, VWAP breakout multiplier, ADX lock, SMC tolerance,) Tj ET
+BT /F1 8.20 Tf 0.102 0.129 0.169 rg 1 0 0 1 42.00 198.45 Tm (Half-Kelly fraction, ATR stop buffer, news threshold, reward multiple\), active/closed trades, hedge audit log, and mistake/success post-mortems.) Tj ET
+BT /F1 8.20 Tf 0.102 0.129 0.169 rg 1 0 0 1 42.00 187.05 Tm (Closed losses tag root causes \(FALSE_BREAKOUT, TREND_FADING, NEWS_WHIPSAW, STOP_TOO_TIGHT, OVERSIZED_POSITION,) Tj ET
+BT /F1 8.20 Tf 0.102 0.129 0.169 rg 1 0 0 1 42.00 175.65 Tm (LOW_VOLUME_TRAP\) to tighten rules and reward improved RL policy parameters.) Tj ET
+q 0.831 0.859 0.894 RG 0.5 w 42.00 37.0 m 570.00 37.0 l S Q
+BT /F1 6.7 Tf 0.550 0.600 0.665 rg 1 0 0 1 42.00 25.0 Tm (QuantTrade Pro  |  Educational & Academic Research Platform  |  December 2026) Tj ET
+BT /F1 6.7 Tf 0.550 0.600 0.665 rg 1 0 0 1 537.77 25.0 Tm (Page 4 of 9) Tj ET
+endstream
+endobj
+13 0 obj
+<< /Type /Page /Parent 5 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 1 0 R /F2 2 0 R /F3 3 0 R /F4 4 0 R >> >> /Contents 12 0 R >>
+endobj
+14 0 obj
+<< /Length 12262 >>
+stream
+q 0.831 0.859 0.894 RG 0.60 w 42.00 756.00 m 570.00 756.00 l S Q
+BT /F2 6.70 Tf 0.376 0.424 0.490 rg 1 0 0 1 42.00 763.00 Tm (QUANTTRADE PRO  |  SYSTEM ARCHITECTURE & TECHNICAL GUIDE) Tj ET
+BT /F2 6.70 Tf 0.055 0.588 0.400 rg 1 0 0 1 498.57 763.00 Tm (05  TVM Options Model) Tj ET
+q
+0.055 0.588 0.400 rg
+43.00 733.50 m
+69.00 733.50 l
+69.55 733.50 70.00 733.95 70.00 734.50 c
+70.00 735.30 l
+70.00 735.85 69.55 736.30 69.00 736.30 c
+43.00 736.30 l
+42.45 736.30 42.00 735.85 42.00 735.30 c
+42.00 734.50 l
+42.00 733.95 42.45 733.50 43.00 733.50 c
+h
+f
+Q
+BT /F2 7.00 Tf 0.055 0.588 0.400 rg 1 0 0 1 42.00 723.00 Tm (SECTION 05) Tj ET
+BT /F2 14.00 Tf 0.043 0.071 0.125 rg 1 0 0 1 42.00 707.00 Tm (Time, Volatility & Momentum \(TVM\) Options Model) Tj ET
+BT /F1 8.20 Tf 0.376 0.424 0.490 rg 1 0 0 1 42.00 694.50 Tm (Architecture of src/utils/tvmOptionsEngine.ts and its interactive D3 studio \(TimeVolMomentumOptionsEngine.tsx\).) Tj ET
+q 0.831 0.859 0.894 RG 0.60 w 42.00 680.20 m 570.00 680.20 l S Q
+BT /F1 8.20 Tf 0.102 0.129 0.169 rg 1 0 0 1 42.00 669.20 Tm (Standard Black-Scholes-Merton \(BSM\) assumes constant volatility across strikes/maturities and pure risk-neutral drift equal to r. TVM extends) Tj ET
+BT /F1 8.20 Tf 0.102 0.129 0.169 rg 1 0 0 1 42.00 657.80 Tm (BSM with three empirically calibrated factors -- Time decay horizon \(DTE\), Volatility term structure & skew, and Momentum drift with higher-moment) Tj ET
+BT /F1 8.20 Tf 0.102 0.129 0.169 rg 1 0 0 1 42.00 646.40 Tm (tail tilt -- converging identically to textbook BSM when momentum = 0, skew = 0, and volatility is flat.) Tj ET
+q
+0.945 0.957 0.973 rg
+0.831 0.859 0.894 RG
+0.55 w
+45.00 520.85 m
+567.00 520.85 l
+568.66 520.85 570.00 522.19 570.00 523.85 c
+570.00 627.00 l
+570.00 628.66 568.66 630.00 567.00 630.00 c
+45.00 630.00 l
+43.34 630.00 42.00 628.66 42.00 627.00 c
+42.00 523.85 l
+42.00 522.19 43.34 520.85 45.00 520.85 c
+h
+B
+Q
+BT /F2 6.70 Tf 0.376 0.424 0.490 rg 1 0 0 1 51.00 618.50 Tm (TVM FOUR-STAGE PRICING EQUATIONS  \(src/utils/tvmOptionsEngine.ts\)) Tj ET
+q 0.831 0.859 0.894 RG 0.40 w 42.00 614.50 m 570.00 614.50 l S Q
+BT /F3 6.35 Tf 0.043 0.071 0.125 rg 1 0 0 1 51.00 605.50 Tm (STEP 1 - Volatility Term Blend:    termVol = baseVol + \(ewmaVol - longRunVol\) * 0.45 * \(1 - exp\(-k*T\)\) / \(k*T\)) Tj ET
+BT /F3 6.35 Tf 0.043 0.071 0.125 rg 1 0 0 1 51.00 596.15 Tm (STEP 2 - Moneyness Skew & Smile:   effSkew = skewBeta - 0.06 * wM * M) Tj ET
+BT /F3 6.35 Tf 0.043 0.071 0.125 rg 1 0 0 1 51.00 586.80 Tm (                                   effVol  = termVol * clamp\(1 + effSkew*ln\(K/S\) + convexity*ln\(K/S\)^2, 0.55, 1.85\)) Tj ET
+BT /F3 6.35 Tf 0.043 0.071 0.125 rg 1 0 0 1 51.00 577.45 Tm (STEP 3 - Decaying Momentum Drift:  decay   = \(1 - exp\(-T/tauM\)\) / \(T/tauM\)       [tauM = halfLifeDays / 365]) Tj ET
+BT /F3 6.35 Tf 0.043 0.071 0.125 rg 1 0 0 1 51.00 568.10 Tm (                                   drift   = r + wM * M * effVol * 0.65 * decay) Tj ET
+BT /F3 6.35 Tf 0.043 0.071 0.125 rg 1 0 0 1 51.00 558.75 Tm (                                   F_spot  = S * exp\(\(drift - r\) * T\)) Tj ET
+BT /F3 6.35 Tf 0.043 0.071 0.125 rg 1 0 0 1 51.00 549.40 Tm (STEP 4 - Corrado-Su Higher Moment: gamma1  = 0.38 * wM * M * sqrt\(decay\)         [Skewness wing tilt]) Tj ET
+BT /F3 6.35 Tf 0.043 0.071 0.125 rg 1 0 0 1 51.00 540.05 Tm (                                   gamma2  = 0.45 * wM * |M| * sqrt\(decay\)       [Excess kurtosis tails]) Tj ET
+BT /F3 6.35 Tf 0.043 0.071 0.125 rg 1 0 0 1 51.00 530.70 Tm (                                   P_TVM   = max\(intrinsic, BSM\(F_spot, K, T, r, effVol\) + skewAdj + kurtAdj\)) Tj ET
+q
+0.043 0.071 0.125 rg
+42.00 495.35 528.00 16.50 re
+f
+Q
+BT /F2 6.70 Tf 1.000 1.000 1.000 rg 1 0 0 1 47.00 500.85 Tm (TVM Feature / Visual) Tj ET
+BT /F2 6.70 Tf 1.000 1.000 1.000 rg 1 0 0 1 169.00 500.85 Tm (Implementation Detail) Tj ET
+BT /F2 6.70 Tf 1.000 1.000 1.000 rg 1 0 0 1 405.00 500.85 Tm (Trader Insight Provided) Tj ET
+q
+1.000 1.000 1.000 rg
+42.00 463.05 528.00 32.30 re
+f
+Q
+q 0.831 0.859 0.894 RG 0.35 w 42.00 463.05 m 570.00 463.05 l S Q
+BT /F2 6.80 Tf 0.043 0.071 0.125 rg 1 0 0 1 47.00 485.95 Tm (Historical Auto-Calibration) Tj ET
+BT /F1 6.80 Tf 0.102 0.129 0.169 rg 1 0 0 1 169.00 485.95 Tm (calibrateTVMFromHistory\(prices\): 20D/60D/long-run realized vol, EWMA) Tj ET
+BT /F1 6.80 Tf 0.102 0.129 0.169 rg 1 0 0 1 169.00 476.85 Tm (\(lambda=0.94\), ROC-20/60, EMA 12/26 spread, RSI\(14\), normalized M in) Tj ET
+BT /F1 6.80 Tf 0.102 0.129 0.169 rg 1 0 0 1 169.00 467.75 Tm ([-1, +1].) Tj ET
+BT /F1 6.80 Tf 0.102 0.129 0.169 rg 1 0 0 1 405.00 485.95 Tm (Anchors inputs directly to live volatility & momentum) Tj ET
+BT /F1 6.80 Tf 0.102 0.129 0.169 rg 1 0 0 1 405.00 476.85 Tm (regime \(Strong Bull -> Strong Bear\).) Tj ET
+q
+0.965 0.973 0.984 rg
+42.00 439.85 528.00 23.20 re
+f
+Q
+q 0.831 0.859 0.894 RG 0.35 w 42.00 439.85 m 570.00 439.85 l S Q
+BT /F2 6.80 Tf 0.043 0.071 0.125 rg 1 0 0 1 47.00 453.65 Tm (Additive Value Bridge) Tj ET
+BT /F1 6.80 Tf 0.102 0.129 0.169 rg 1 0 0 1 169.00 453.65 Tm (Intrinsic + BSM Time/Vol + Vol Skew & Term + Momentum & Tail Skew =) Tj ET
+BT /F1 6.80 Tf 0.102 0.129 0.169 rg 1 0 0 1 169.00 444.55 Tm (TVM Fair Value.) Tj ET
+BT /F1 6.80 Tf 0.102 0.129 0.169 rg 1 0 0 1 405.00 453.65 Tm (Shows exact dollar contribution of volatility shape vs) Tj ET
+BT /F1 6.80 Tf 0.102 0.129 0.169 rg 1 0 0 1 405.00 444.55 Tm (directional momentum.) Tj ET
+q
+1.000 1.000 1.000 rg
+42.00 416.65 528.00 23.20 re
+f
+Q
+q 0.831 0.859 0.894 RG 0.35 w 42.00 416.65 m 570.00 416.65 l S Q
+BT /F2 6.80 Tf 0.043 0.071 0.125 rg 1 0 0 1 47.00 430.45 Tm (Finite-Difference Greeks) Tj ET
+BT /F1 6.80 Tf 0.102 0.129 0.169 rg 1 0 0 1 169.00 430.45 Tm (Central finite differences compute Delta, Gamma, Theta \(/day\), Vega \(/1%) Tj ET
+BT /F1 6.80 Tf 0.102 0.129 0.169 rg 1 0 0 1 169.00 421.35 Tm (vol\), Rho \(/1% rate\), and Momo Psi \(/+0.10 M\).) Tj ET
+BT /F1 6.80 Tf 0.102 0.129 0.169 rg 1 0 0 1 405.00 430.45 Tm (Quantifies contract sensitivity to momentum shifts) Tj ET
+BT /F1 6.80 Tf 0.102 0.129 0.169 rg 1 0 0 1 405.00 421.35 Tm (alongside BSM Greeks.) Tj ET
+q
+0.965 0.973 0.984 rg
+42.00 393.45 528.00 23.20 re
+f
+Q
+q 0.831 0.859 0.894 RG 0.35 w 42.00 393.45 m 570.00 393.45 l S Q
+BT /F2 6.80 Tf 0.043 0.071 0.125 rg 1 0 0 1 47.00 407.25 Tm (D3 2D Surface Heatmap) Tj ET
+BT /F1 6.80 Tf 0.102 0.129 0.169 rg 1 0 0 1 169.00 407.25 Tm (Switchable Time x Momentum, Vol x Momentum, Strike x Time matrices;) Tj ET
+BT /F1 6.80 Tf 0.102 0.129 0.169 rg 1 0 0 1 169.00 398.15 Tm (rose/emerald diverging fill.) Tj ET
+BT /F1 6.80 Tf 0.102 0.129 0.169 rg 1 0 0 1 405.00 407.25 Tm (Highlights strikes/DTEs with edge vs BSM; clicking) Tj ET
+BT /F1 6.80 Tf 0.102 0.129 0.169 rg 1 0 0 1 405.00 398.15 Tm (any cell snaps all sliders.) Tj ET
+q
+1.000 1.000 1.000 rg
+42.00 370.25 528.00 23.20 re
+f
+Q
+q 0.831 0.859 0.894 RG 0.35 w 42.00 370.25 m 570.00 370.25 l S Q
+BT /F2 6.80 Tf 0.043 0.071 0.125 rg 1 0 0 1 47.00 384.05 Tm (D3 DTE Decay Curve) Tj ET
+BT /F1 6.80 Tf 0.102 0.129 0.169 rg 1 0 0 1 169.00 384.05 Tm (1D-180D sweep plotting TVM price vs dashed BSM baseline with shaded edge) Tj ET
+BT /F1 6.80 Tf 0.102 0.129 0.169 rg 1 0 0 1 169.00 374.95 Tm (area & active DTE dot.) Tj ET
+BT /F1 6.80 Tf 0.102 0.129 0.169 rg 1 0 0 1 405.00 384.05 Tm (Visualizes monotonic decay of momentum premium) Tj ET
+BT /F1 6.80 Tf 0.102 0.129 0.169 rg 1 0 0 1 405.00 374.95 Tm (across expiration horizons.) Tj ET
+q
+0.965 0.973 0.984 rg
+42.00 347.05 528.00 23.20 re
+f
+Q
+q 0.831 0.859 0.894 RG 0.35 w 42.00 347.05 m 570.00 347.05 l S Q
+BT /F2 6.80 Tf 0.043 0.071 0.125 rg 1 0 0 1 47.00 360.85 Tm (D3 Spot Regime Envelope) Tj ET
+BT /F1 6.80 Tf 0.102 0.129 0.169 rg 1 0 0 1 169.00 360.85 Tm (Plots Active TVM, Bull \(+0.75\), Bear \(-0.75\), BSM baseline, and expiry) Tj ET
+BT /F1 6.80 Tf 0.102 0.129 0.169 rg 1 0 0 1 169.00 351.75 Tm (intrinsic across +/-22% spot.) Tj ET
+BT /F1 6.80 Tf 0.102 0.129 0.169 rg 1 0 0 1 405.00 360.85 Tm (Illustrates directional convexity and payoff asymmetry) Tj ET
+BT /F1 6.80 Tf 0.102 0.129 0.169 rg 1 0 0 1 405.00 351.75 Tm (across regimes.) Tj ET
+q
+1.000 1.000 1.000 rg
+42.00 323.85 528.00 23.20 re
+f
+Q
+q 0.831 0.859 0.894 RG 0.35 w 42.00 323.85 m 570.00 323.85 l S Q
+BT /F2 6.80 Tf 0.043 0.071 0.125 rg 1 0 0 1 47.00 337.65 Tm (Strike Valuation Ladder) Tj ET
+BT /F1 6.80 Tf 0.102 0.129 0.169 rg 1 0 0 1 169.00 337.65 Tm (11-strike table around spot: Moneyness, Eff. Vol, BSM, TVM, Edge \($/%\),) Tj ET
+BT /F1 6.80 Tf 0.102 0.129 0.169 rg 1 0 0 1 169.00 328.55 Tm (Prob ITM, Delta, Theta, Vega, Momo.) Tj ET
+BT /F1 6.80 Tf 0.102 0.129 0.169 rg 1 0 0 1 405.00 337.65 Tm (One-click row selection updates every chart and) Tj ET
+BT /F1 6.80 Tf 0.102 0.129 0.169 rg 1 0 0 1 405.00 328.55 Tm (attribution readout.) Tj ET
+q
+0.918 0.969 0.988 rg
+0.031 0.529 0.678 RG
+0.60 w
+45.50 257.05 m
+566.50 257.05 l
+568.43 257.05 570.00 258.62 570.00 260.55 c
+570.00 311.35 l
+570.00 313.28 568.43 314.85 566.50 314.85 c
+45.50 314.85 l
+43.57 314.85 42.00 313.28 42.00 311.35 c
+42.00 260.55 l
+42.00 258.62 43.57 257.05 45.50 257.05 c
+h
+B
+Q
+q
+0.031 0.529 0.678 rg
+42.00 312.25 528.00 2.60 re
+f
+Q
+BT /F2 7.90 Tf 0.043 0.071 0.125 rg 1 0 0 1 53.00 301.35 Tm (Workspace Access & Verified Unit Tests) Tj ET
+BT /F1 7.80 Tf 0.102 0.129 0.169 rg 1 0 0 1 53.00 289.85 Tm (Mounted in two places: \(1\) Quant Analysis -> Options & SEC Valuation -> TVM Model \(default sub-tab\), and \(2\) Terminal -> Quant Labs -> TVM) Tj ET
+BT /F1 7.80 Tf 0.102 0.129 0.169 rg 1 0 0 1 53.00 279.25 Tm (Pricing Model. Backed by 5 Vitest unit tests in src/utils/tvmOptionsEngine.test.ts verifying exact BSM convergence, call/put directional edge, additive) Tj ET
+BT /F1 7.80 Tf 0.102 0.129 0.169 rg 1 0 0 1 53.00 268.65 Tm (attribution, DTE decay, calibration, and matrix safety.) Tj ET
+BT /F2 9.60 Tf 0.043 0.071 0.125 rg 1 0 0 1 42.00 244.05 Tm (4 One-Click Scenario Presets) Tj ET
+q
+0.055 0.588 0.400 rg
+46.70 233.65 m
+46.70 233.65 l
+47.64 233.65 48.40 234.41 48.40 235.35 c
+48.40 235.35 l
+48.40 236.29 47.64 237.05 46.70 237.05 c
+46.70 237.05 l
+45.76 237.05 45.00 236.29 45.00 235.35 c
+45.00 235.35 l
+45.00 234.41 45.76 233.65 46.70 233.65 c
+h
+f
+Q
+BT /F2 7.90 Tf 0.043 0.071 0.125 rg 1 0 0 1 54.00 232.05 Tm (Calibrated: ) Tj ET
+BT /F1 7.90 Tf 0.102 0.129 0.169 rg 1 0 0 1 95.63 232.05 Tm (Resets every slider to the active ticker's empirical 20D/EWMA vol, RSI/ROC momentum, and suggested skew slope.) Tj ET
+q
+0.055 0.588 0.400 rg
+46.70 220.05 m
+46.70 220.05 l
+47.64 220.05 48.40 220.81 48.40 221.75 c
+48.40 221.75 l
+48.40 222.69 47.64 223.45 46.70 223.45 c
+46.70 223.45 l
+45.76 223.45 45.00 222.69 45.00 221.75 c
+45.00 221.75 l
+45.00 220.81 45.76 220.05 46.70 220.05 c
+h
+f
+Q
+BT /F2 7.90 Tf 0.043 0.071 0.125 rg 1 0 0 1 54.00 218.45 Tm (Bull Breakout: ) Tj ET
+BT /F1 7.90 Tf 0.102 0.129 0.169 rg 1 0 0 1 107.34 218.45 Tm (Sets M = +0.80, conviction 1.15x, 28D half-life, expanded vol \(+15-25%\), and flatter downside skew \(-0.08\).) Tj ET
+q
+0.055 0.588 0.400 rg
+46.70 206.45 m
+46.70 206.45 l
+47.64 206.45 48.40 207.21 48.40 208.15 c
+48.40 208.15 l
+48.40 209.09 47.64 209.85 46.70 209.85 c
+46.70 209.85 l
+45.76 209.85 45.00 209.09 45.00 208.15 c
+45.00 208.15 l
+45.00 207.21 45.76 206.45 46.70 206.45 c
+h
+f
+Q
+BT /F2 7.90 Tf 0.043 0.071 0.125 rg 1 0 0 1 54.00 204.85 Tm (Crash Skew: ) Tj ET
+BT /F1 7.90 Tf 0.102 0.129 0.169 rg 1 0 0 1 100.21 204.85 Tm (Sets M = -0.85, conviction 1.15x, 18D half-life, crisis vol spike \(+35-45%\), and steep put skew \(-0.28\).) Tj ET
+q
+0.055 0.588 0.400 rg
+46.70 192.85 m
+46.70 192.85 l
+47.64 192.85 48.40 193.61 48.40 194.55 c
+48.40 194.55 l
+48.40 195.49 47.64 196.25 46.70 196.25 c
+46.70 196.25 l
+45.76 196.25 45.00 195.49 45.00 194.55 c
+45.00 194.55 l
+45.00 193.61 45.76 192.85 46.70 192.85 c
+h
+f
+Q
+BT /F2 7.90 Tf 0.043 0.071 0.125 rg 1 0 0 1 54.00 191.25 Tm (Pure BSM: ) Tj ET
+BT /F1 7.90 Tf 0.102 0.129 0.169 rg 1 0 0 1 95.63 191.25 Tm (Zeroes momentum score/weight, flattens EWMA = long-run vol, and sets skew/convexity = 0 for textbook BSM output.) Tj ET
+q 0.831 0.859 0.894 RG 0.5 w 42.00 37.0 m 570.00 37.0 l S Q
+BT /F1 6.7 Tf 0.550 0.600 0.665 rg 1 0 0 1 42.00 25.0 Tm (QuantTrade Pro  |  Educational & Academic Research Platform  |  December 2026) Tj ET
+BT /F1 6.7 Tf 0.550 0.600 0.665 rg 1 0 0 1 537.77 25.0 Tm (Page 5 of 9) Tj ET
+endstream
+endobj
+15 0 obj
+<< /Type /Page /Parent 5 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 1 0 R /F2 2 0 R /F3 3 0 R /F4 4 0 R >> >> /Contents 14 0 R >>
+endobj
+16 0 obj
+<< /Length 13668 >>
+stream
+q 0.831 0.859 0.894 RG 0.60 w 42.00 756.00 m 570.00 756.00 l S Q
+BT /F2 6.70 Tf 0.376 0.424 0.490 rg 1 0 0 1 42.00 763.00 Tm (QUANTTRADE PRO  |  SYSTEM ARCHITECTURE & TECHNICAL GUIDE) Tj ET
+BT /F2 6.70 Tf 0.055 0.588 0.400 rg 1 0 0 1 475.71 763.00 Tm (06  Global News & Noise Filter) Tj ET
+q
+0.749 0.439 0.039 rg
+43.00 733.50 m
+69.00 733.50 l
+69.55 733.50 70.00 733.95 70.00 734.50 c
+70.00 735.30 l
+70.00 735.85 69.55 736.30 69.00 736.30 c
+43.00 736.30 l
+42.45 736.30 42.00 735.85 42.00 735.30 c
+42.00 734.50 l
+42.00 733.95 42.45 733.50 43.00 733.50 c
+h
+f
+Q
+BT /F2 7.00 Tf 0.749 0.439 0.039 rg 1 0 0 1 42.00 723.00 Tm (SECTION 06) Tj ET
+BT /F2 14.00 Tf 0.043 0.071 0.125 rg 1 0 0 1 42.00 707.00 Tm (Global News Pipeline & Stock Noise Filter) Tj ET
+BT /F1 8.20 Tf 0.376 0.424 0.490 rg 1 0 0 1 42.00 694.50 Tm (Concurrent ingestion across 23 live RSS/Atom feeds with taxonomy mapping and Catalyst vs. Noise classification.) Tj ET
+q 0.831 0.859 0.894 RG 0.60 w 42.00 680.20 m 570.00 680.20 l S Q
+BT /F1 8.20 Tf 0.102 0.129 0.169 rg 1 0 0 1 42.00 669.20 Tm (python/news_scanner.py concurrently fetches 23 key-free public RSS/Atom wires via ThreadPoolExecutor, normalizes timestamps, scores lexicon) Tj ET
+BT /F1 8.20 Tf 0.102 0.129 0.169 rg 1 0 0 1 42.00 657.80 Tm (sentiment, maps keywords to impacted tickers, and separates structural catalysts \(CATALYST_SIGNAL\) from routine daily market chatter) Tj ET
+BT /F1 8.20 Tf 0.102 0.129 0.169 rg 1 0 0 1 42.00 646.40 Tm (\(MARKET_NOISE\).) Tj ET
+q
+0.043 0.071 0.125 rg
+42.00 613.50 528.00 16.50 re
+f
+Q
+BT /F2 6.80 Tf 1.000 1.000 1.000 rg 1 0 0 1 47.00 619.00 Tm (Source Tier \(4 Groups\)) Tj ET
+BT /F2 6.80 Tf 1.000 1.000 1.000 rg 1 0 0 1 151.71 619.00 Tm (Feeds) Tj ET
+BT /F2 6.80 Tf 1.000 1.000 1.000 rg 1 0 0 1 183.00 619.00 Tm (Configured Live RSS / Atom Channels \(python/news_scanner.py\)) Tj ET
+BT /F2 6.80 Tf 1.000 1.000 1.000 rg 1 0 0 1 491.00 619.00 Tm (Region) Tj ET
+q
+1.000 1.000 1.000 rg
+42.00 599.00 528.00 14.50 re
+f
+Q
+q 0.831 0.859 0.894 RG 0.35 w 42.00 599.00 m 570.00 599.00 l S Q
+BT /F2 6.90 Tf 0.043 0.071 0.125 rg 1 0 0 1 47.00 604.00 Tm (BLOOMBERG) Tj ET
+BT /F1 6.90 Tf 0.102 0.129 0.169 rg 1 0 0 1 159.14 604.00 Tm (4) Tj ET
+BT /F1 6.90 Tf 0.102 0.129 0.169 rg 1 0 0 1 183.00 604.00 Tm (Bloomberg Markets, Bloomberg Politics, Bloomberg Economics, Bloomberg Technology) Tj ET
+BT /F1 6.90 Tf 0.102 0.129 0.169 rg 1 0 0 1 491.00 604.00 Tm (Global) Tj ET
+q
+0.965 0.973 0.984 rg
+42.00 575.60 528.00 23.40 re
+f
+Q
+q 0.831 0.859 0.894 RG 0.35 w 42.00 575.60 m 570.00 575.60 l S Q
+BT /F2 6.90 Tf 0.043 0.071 0.125 rg 1 0 0 1 47.00 589.50 Tm (GOV_CENTRAL_BANK) Tj ET
+BT /F1 6.90 Tf 0.102 0.129 0.169 rg 1 0 0 1 159.14 589.50 Tm (6) Tj ET
+BT /F1 6.90 Tf 0.102 0.129 0.169 rg 1 0 0 1 183.00 589.50 Tm (Federal Reserve Press Releases, U.S. SEC Press Releases, U.S. CFTC, European Central Bank) Tj ET
+BT /F1 6.90 Tf 0.102 0.129 0.169 rg 1 0 0 1 183.00 580.30 Tm (\(ECB\), Bank of England \(BoE\), Global Gov & Central Banks Wire \(Fed/Treasury/tariffs/MoF\)) Tj ET
+BT /F1 6.90 Tf 0.102 0.129 0.169 rg 1 0 0 1 491.00 589.50 Tm (NA / EU / Global) Tj ET
+q
+1.000 1.000 1.000 rg
+42.00 552.20 528.00 23.40 re
+f
+Q
+q 0.831 0.859 0.894 RG 0.35 w 42.00 552.20 m 570.00 552.20 l S Q
+BT /F2 6.90 Tf 0.043 0.071 0.125 rg 1 0 0 1 47.00 566.10 Tm (FINANCIAL_WIRE) Tj ET
+BT /F1 6.90 Tf 0.102 0.129 0.169 rg 1 0 0 1 159.14 566.10 Tm (7) Tj ET
+BT /F1 6.90 Tf 0.102 0.129 0.169 rg 1 0 0 1 183.00 566.10 Tm (Financial Times Markets, CNBC Top News, CNBC World, CNBC Economy, MarketWatch Top Stories,) Tj ET
+BT /F1 6.90 Tf 0.102 0.129 0.169 rg 1 0 0 1 183.00 556.90 Tm (BBC Business, Yahoo Finance \(SPY, QQQ, NVDA, AAPL, TSLA, MSFT, GLD, USO, BTC-USD\)) Tj ET
+BT /F1 6.90 Tf 0.102 0.129 0.169 rg 1 0 0 1 491.00 566.10 Tm (NA / EU / Global) Tj ET
+q
+0.965 0.973 0.984 rg
+42.00 537.70 528.00 14.50 re
+f
+Q
+q 0.831 0.859 0.894 RG 0.35 w 42.00 537.70 m 570.00 537.70 l S Q
+BT /F2 6.90 Tf 0.043 0.071 0.125 rg 1 0 0 1 47.00 542.70 Tm (GLOBAL_REGIONAL) Tj ET
+BT /F1 6.90 Tf 0.102 0.129 0.169 rg 1 0 0 1 159.14 542.70 Tm (6) Tj ET
+BT /F1 6.90 Tf 0.102 0.129 0.169 rg 1 0 0 1 183.00 542.70 Tm (Google Business US, UK & EU, Asia-Pacific \(Singapore\), India, Australia, Canada) Tj ET
+BT /F1 6.90 Tf 0.102 0.129 0.169 rg 1 0 0 1 491.00 542.70 Tm (Regional) Tj ET
+BT /F2 9.60 Tf 0.043 0.071 0.125 rg 1 0 0 1 42.00 524.70 Tm (Noise-Filtering & Catalyst Mapping Pipeline) Tj ET
+q
+0.965 0.973 0.984 rg
+0.831 0.859 0.894 RG
+0.70 w
+46.00 436.70 m
+566.00 436.70 l
+568.21 436.70 570.00 438.49 570.00 440.70 c
+570.00 504.70 l
+570.00 506.91 568.21 508.70 566.00 508.70 c
+46.00 508.70 l
+43.79 508.70 42.00 506.91 42.00 504.70 c
+42.00 440.70 l
+42.00 438.49 43.79 436.70 46.00 436.70 c
+h
+B
+Q
+q
+1.000 1.000 1.000 rg
+0.749 0.439 0.039 RG
+0.90 w
+55.00 451.70 m
+141.00 451.70 l
+142.66 451.70 144.00 453.04 144.00 454.70 c
+144.00 490.70 l
+144.00 492.36 142.66 493.70 141.00 493.70 c
+55.00 493.70 l
+53.34 493.70 52.00 492.36 52.00 490.70 c
+52.00 454.70 l
+52.00 453.04 53.34 451.70 55.00 451.70 c
+h
+B
+Q
+BT /F2 6.50 Tf 0.043 0.071 0.125 rg 1 0 0 1 86.02 479.70 Tm (1. Fetch) Tj ET
+BT /F1 5.50 Tf 0.376 0.424 0.490 rg 1 0 0 1 74.73 467.70 Tm (23 RSS/Atom feeds) Tj ET
+BT /F1 5.50 Tf 0.376 0.424 0.490 rg 1 0 0 1 80.06 458.70 Tm (via ThreadPool) Tj ET
+q 0.376 0.424 0.490 RG 0.90 w 144.00 472.70 m 156.00 472.70 l S Q
+q 0.376 0.424 0.490 rg 156.00 472.70 m 153.02 474.33 l 153.02 471.07 l h f Q
+q
+1.000 1.000 1.000 rg
+0.031 0.529 0.678 RG
+0.90 w
+159.00 451.70 m
+245.00 451.70 l
+246.66 451.70 248.00 453.04 248.00 454.70 c
+248.00 490.70 l
+248.00 492.36 246.66 493.70 245.00 493.70 c
+159.00 493.70 l
+157.34 493.70 156.00 492.36 156.00 490.70 c
+156.00 454.70 l
+156.00 453.04 157.34 451.70 159.00 451.70 c
+h
+B
+Q
+BT /F2 6.50 Tf 0.043 0.071 0.125 rg 1 0 0 1 183.00 479.70 Tm (2. Normalize) Tj ET
+BT /F1 5.50 Tf 0.376 0.424 0.490 rg 1 0 0 1 176.14 467.70 Tm (XML/HTML unescape) Tj ET
+BT /F1 5.50 Tf 0.376 0.424 0.490 rg 1 0 0 1 182.64 458.70 Tm (UTC timestamps) Tj ET
+q 0.376 0.424 0.490 RG 0.90 w 248.00 472.70 m 260.00 472.70 l S Q
+q 0.376 0.424 0.490 rg 260.00 472.70 m 257.02 474.33 l 257.02 471.07 l h f Q
+q
+1.000 1.000 1.000 rg
+0.282 0.294 0.710 RG
+0.90 w
+263.00 451.70 m
+349.00 451.70 l
+350.66 451.70 352.00 453.04 352.00 454.70 c
+352.00 490.70 l
+352.00 492.36 350.66 493.70 349.00 493.70 c
+263.00 493.70 l
+261.34 493.70 260.00 492.36 260.00 490.70 c
+260.00 454.70 l
+260.00 453.04 261.34 451.70 263.00 451.70 c
+h
+B
+Q
+BT /F2 6.50 Tf 0.043 0.071 0.125 rg 1 0 0 1 287.28 479.70 Tm (3. Taxonomy) Tj ET
+BT /F1 5.50 Tf 0.376 0.424 0.490 rg 1 0 0 1 282.30 467.70 Tm (6 sectors -> tickers) Tj ET
+BT /F1 5.50 Tf 0.376 0.424 0.490 rg 1 0 0 1 282.69 458.70 Tm (\(Semis, Macro, Oil\)) Tj ET
+q 0.376 0.424 0.490 RG 0.90 w 352.00 472.70 m 364.00 472.70 l S Q
+q 0.376 0.424 0.490 rg 364.00 472.70 m 361.02 474.33 l 361.02 471.07 l h f Q
+q
+1.000 1.000 1.000 rg
+0.055 0.588 0.400 RG
+0.90 w
+367.00 451.70 m
+453.00 451.70 l
+454.66 451.70 456.00 453.04 456.00 454.70 c
+456.00 490.70 l
+456.00 492.36 454.66 493.70 453.00 493.70 c
+367.00 493.70 l
+365.34 493.70 364.00 492.36 364.00 490.70 c
+364.00 454.70 l
+364.00 453.04 365.34 451.70 367.00 451.70 c
+h
+B
+Q
+BT /F2 6.50 Tf 0.043 0.071 0.125 rg 1 0 0 1 394.66 479.70 Tm (4. Lexicon) Tj ET
+BT /F1 5.50 Tf 0.376 0.424 0.490 rg 1 0 0 1 386.23 467.70 Tm (Positive vs Negative) Tj ET
+BT /F1 5.50 Tf 0.376 0.424 0.490 rg 1 0 0 1 390.25 458.70 Tm (financial wordlist) Tj ET
+q 0.376 0.424 0.490 RG 0.90 w 456.00 472.70 m 468.00 472.70 l S Q
+q 0.376 0.424 0.490 rg 468.00 472.70 m 465.02 474.33 l 465.02 471.07 l h f Q
+q
+1.000 1.000 1.000 rg
+0.043 0.071 0.125 RG
+0.90 w
+471.00 451.70 m
+557.00 451.70 l
+558.66 451.70 560.00 453.04 560.00 454.70 c
+560.00 490.70 l
+560.00 492.36 558.66 493.70 557.00 493.70 c
+471.00 493.70 l
+469.34 493.70 468.00 492.36 468.00 490.70 c
+468.00 454.70 l
+468.00 453.04 469.34 451.70 471.00 451.70 c
+h
+B
+Q
+BT /F2 6.50 Tf 0.043 0.071 0.125 rg 1 0 0 1 498.38 479.70 Tm (5. Classify) Tj ET
+BT /F1 5.50 Tf 0.376 0.424 0.490 rg 1 0 0 1 488.93 467.70 Tm (CATALYST_SIGNAL) Tj ET
+BT /F1 5.50 Tf 0.376 0.424 0.490 rg 1 0 0 1 490.24 458.70 Tm (vs MARKET_NOISE) Tj ET
+BT /F2 9.60 Tf 0.043 0.071 0.125 rg 1 0 0 1 42.00 420.70 Tm (6 Global Market Taxonomy Buckets & Mapped Tickers) Tj ET
+q
+0.043 0.071 0.125 rg
+42.00 392.20 528.00 16.50 re
+f
+Q
+BT /F2 6.70 Tf 1.000 1.000 1.000 rg 1 0 0 1 47.00 397.70 Tm (Taxonomy Bucket) Tj ET
+BT /F2 6.70 Tf 1.000 1.000 1.000 rg 1 0 0 1 175.00 397.70 Tm (Trigger Keywords) Tj ET
+BT /F2 6.70 Tf 1.000 1.000 1.000 rg 1 0 0 1 407.00 397.70 Tm (Mapped Representative Tickers) Tj ET
+q
+1.000 1.000 1.000 rg
+42.00 377.70 528.00 14.50 re
+f
+Q
+q 0.831 0.859 0.894 RG 0.35 w 42.00 377.70 m 570.00 377.70 l S Q
+BT /F2 6.80 Tf 0.043 0.071 0.125 rg 1 0 0 1 47.00 382.80 Tm (SEMICONDUCTORS) Tj ET
+BT /F1 6.80 Tf 0.102 0.129 0.169 rg 1 0 0 1 175.00 382.80 Tm (tsmc, nvidia, asml, wafer, gpu, broadcom, amd, intel, micron) Tj ET
+BT /F1 6.80 Tf 0.102 0.129 0.169 rg 1 0 0 1 407.00 382.80 Tm (NVDA, TSM, ASML, AMD, AVGO, INTC, MU) Tj ET
+q
+0.965 0.973 0.984 rg
+42.00 363.20 528.00 14.50 re
+f
+Q
+q 0.831 0.859 0.894 RG 0.35 w 42.00 363.20 m 570.00 363.20 l S Q
+BT /F2 6.80 Tf 0.043 0.071 0.125 rg 1 0 0 1 47.00 368.30 Tm (ENERGY_AND_COMMODITIES) Tj ET
+BT /F1 6.80 Tf 0.102 0.129 0.169 rg 1 0 0 1 175.00 368.30 Tm (opec, crude, brent, wti, natural gas, uranium, lng, gold, copper) Tj ET
+BT /F1 6.80 Tf 0.102 0.129 0.169 rg 1 0 0 1 407.00 368.30 Tm (XOM, CVX, USO, GLD, SLV, UNG) Tj ET
+q
+1.000 1.000 1.000 rg
+42.00 348.70 528.00 14.50 re
+f
+Q
+q 0.831 0.859 0.894 RG 0.35 w 42.00 348.70 m 570.00 348.70 l S Q
+BT /F2 6.80 Tf 0.043 0.071 0.125 rg 1 0 0 1 47.00 353.80 Tm (CENTRAL_BANKS_MACRO) Tj ET
+BT /F1 6.80 Tf 0.102 0.129 0.169 rg 1 0 0 1 175.00 353.80 Tm (federal reserve, powell, rate cut/hike, cpi, inflation, ecb, boe, tariff, gdp) Tj ET
+BT /F1 6.80 Tf 0.102 0.129 0.169 rg 1 0 0 1 407.00 353.80 Tm (SPY, QQQ, TLT, GLD, IWM) Tj ET
+q
+0.965 0.973 0.984 rg
+42.00 334.20 528.00 14.50 re
+f
+Q
+q 0.831 0.859 0.894 RG 0.35 w 42.00 334.20 m 570.00 334.20 l S Q
+BT /F2 6.80 Tf 0.043 0.071 0.125 rg 1 0 0 1 47.00 339.30 Tm (MARITIME_SUPPLY_CHAIN) Tj ET
+BT /F1 6.80 Tf 0.102 0.129 0.169 rg 1 0 0 1 175.00 339.30 Tm (suez, panama canal, red sea, freight, shipping, port, maersk) Tj ET
+BT /F1 6.80 Tf 0.102 0.129 0.169 rg 1 0 0 1 407.00 339.30 Tm (ZIM, MATX, UPS, FDX) Tj ET
+q
+1.000 1.000 1.000 rg
+42.00 319.70 528.00 14.50 re
+f
+Q
+q 0.831 0.859 0.894 RG 0.35 w 42.00 319.70 m 570.00 319.70 l S Q
+BT /F2 6.80 Tf 0.043 0.071 0.125 rg 1 0 0 1 47.00 324.80 Tm (EV_AND_CLEAN_TECH) Tj ET
+BT /F1 6.80 Tf 0.102 0.129 0.169 rg 1 0 0 1 175.00 324.80 Tm (tesla, electric vehicle, byd, lithium, battery, solar, robotaxi) Tj ET
+BT /F1 6.80 Tf 0.102 0.129 0.169 rg 1 0 0 1 407.00 324.80 Tm (TSLA, RIVN, ALB, ENPH, FSLR) Tj ET
+q
+0.965 0.973 0.984 rg
+42.00 305.20 528.00 14.50 re
+f
+Q
+q 0.831 0.859 0.894 RG 0.35 w 42.00 305.20 m 570.00 305.20 l S Q
+BT /F2 6.80 Tf 0.043 0.071 0.125 rg 1 0 0 1 47.00 310.30 Tm (GLOBAL_EQUITIES) Tj ET
+BT /F1 6.80 Tf 0.102 0.129 0.169 rg 1 0 0 1 175.00 310.30 Tm (apple, microsoft, alphabet, amazon, meta, earnings, ipo, merger) Tj ET
+BT /F1 6.80 Tf 0.102 0.129 0.169 rg 1 0 0 1 407.00 310.30 Tm (SPY, AAPL, MSFT, AMZN, GOOGL, META) Tj ET
+BT /F2 9.60 Tf 0.043 0.071 0.125 rg 1 0 0 1 42.00 292.20 Tm (Catalyst vs. Noise Classifier Rules & UI Behavior) Tj ET
+q
+0.055 0.588 0.400 rg
+46.70 281.80 m
+46.70 281.80 l
+47.64 281.80 48.40 282.56 48.40 283.50 c
+48.40 283.50 l
+48.40 284.44 47.64 285.20 46.70 285.20 c
+46.70 285.20 l
+45.76 285.20 45.00 284.44 45.00 283.50 c
+45.00 283.50 l
+45.00 282.56 45.76 281.80 46.70 281.80 c
+h
+f
+Q
+BT /F2 7.90 Tf 0.043 0.071 0.125 rg 1 0 0 1 54.00 280.20 Tm (CATALYST_SIGNAL Triggers: ) Tj ET
+BT /F1 7.90 Tf 0.102 0.129 0.169 rg 1 0 0 1 169.22 280.20 Tm (Rate decisions, bps changes, FOMC, SEC charges/enforcement, CFTC actions, tariffs, sanctions, export controls,) Tj ET
+BT /F1 7.90 Tf 0.102 0.129 0.169 rg 1 0 0 1 54.00 269.40 Tm (antitrust probes, bankruptcy/default, M&A, earnings beats/misses, guidance revisions, FDA approvals, OPEC shocks.) Tj ET
+q
+0.733 0.137 0.247 rg
+46.70 257.40 m
+46.70 257.40 l
+47.64 257.40 48.40 258.16 48.40 259.10 c
+48.40 259.10 l
+48.40 260.04 47.64 260.80 46.70 260.80 c
+46.70 260.80 l
+45.76 260.80 45.00 260.04 45.00 259.10 c
+45.00 259.10 l
+45.00 258.16 45.76 257.40 46.70 257.40 c
+h
+f
+Q
+BT /F2 7.90 Tf 0.043 0.071 0.125 rg 1 0 0 1 54.00 255.80 Tm (MARKET_NOISE Triggers: ) Tj ET
+BT /F1 7.90 Tf 0.102 0.129 0.169 rg 1 0 0 1 154.72 255.80 Tm (Daily markets wraps, futures previews, 'investors await', 'what to watch', opinion/editorials, podcasts, newsletters,) Tj ET
+BT /F1 7.90 Tf 0.102 0.129 0.169 rg 1 0 0 1 54.00 245.00 Tm (conferences, rumors, speculative 'could/might/may' headlines.) Tj ET
+q
+0.031 0.529 0.678 rg
+46.70 233.00 m
+46.70 233.00 l
+47.64 233.00 48.40 233.76 48.40 234.70 c
+48.40 234.70 l
+48.40 235.64 47.64 236.40 46.70 236.40 c
+46.70 236.40 l
+45.76 236.40 45.00 235.64 45.00 234.70 c
+45.00 234.70 l
+45.00 233.76 45.76 233.00 46.70 233.00 c
+h
+f
+Q
+BT /F2 7.90 Tf 0.043 0.071 0.125 rg 1 0 0 1 54.00 231.40 Tm (Auto-Refresh & Safety: ) Tj ET
+BT /F1 7.90 Tf 0.102 0.129 0.169 rg 1 0 0 1 140.18 231.40 Tm (NewsCatalystView.tsx polls every 45s, computes live Noise % vs Signal % for active filters, validates external links strictly to) Tj ET
+BT /F1 7.90 Tf 0.102 0.129 0.169 rg 1 0 0 1 54.00 220.60 Tm (http:/https:, and links directly to impacted ticker charts.) Tj ET
+q 0.831 0.859 0.894 RG 0.5 w 42.00 37.0 m 570.00 37.0 l S Q
+BT /F1 6.7 Tf 0.550 0.600 0.665 rg 1 0 0 1 42.00 25.0 Tm (QuantTrade Pro  |  Educational & Academic Research Platform  |  December 2026) Tj ET
+BT /F1 6.7 Tf 0.550 0.600 0.665 rg 1 0 0 1 537.77 25.0 Tm (Page 6 of 9) Tj ET
+endstream
+endobj
+17 0 obj
+<< /Type /Page /Parent 5 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 1 0 R /F2 2 0 R /F3 3 0 R /F4 4 0 R >> >> /Contents 16 0 R >>
+endobj
+18 0 obj
+<< /Length 15210 >>
+stream
+q 0.831 0.859 0.894 RG 0.60 w 42.00 756.00 m 570.00 756.00 l S Q
+BT /F2 6.70 Tf 0.376 0.424 0.490 rg 1 0 0 1 42.00 763.00 Tm (QUANTTRADE PRO  |  SYSTEM ARCHITECTURE & TECHNICAL GUIDE) Tj ET
+BT /F2 6.70 Tf 0.055 0.588 0.400 rg 1 0 0 1 490.30 763.00 Tm (07  Backend & API Routes) Tj ET
+q
+0.031 0.529 0.678 rg
+43.00 733.50 m
+69.00 733.50 l
+69.55 733.50 70.00 733.95 70.00 734.50 c
+70.00 735.30 l
+70.00 735.85 69.55 736.30 69.00 736.30 c
+43.00 736.30 l
+42.45 736.30 42.00 735.85 42.00 735.30 c
+42.00 734.50 l
+42.00 733.95 42.45 733.50 43.00 733.50 c
+h
+f
+Q
+BT /F2 7.00 Tf 0.031 0.529 0.678 rg 1 0 0 1 42.00 723.00 Tm (SECTION 07) Tj ET
+BT /F2 14.00 Tf 0.043 0.071 0.125 rg 1 0 0 1 42.00 707.00 Tm (Python Quantitative Core & API Gateway Surface) Tj ET
+BT /F1 8.20 Tf 0.376 0.424 0.490 rg 1 0 0 1 42.00 694.50 Tm (Inventory of all Python backend engines, external data hosts, and 115 REST endpoints proxied through Express.) Tj ET
+q 0.831 0.859 0.894 RG 0.60 w 42.00 680.20 m 570.00 680.20 l S Q
+q
+0.043 0.071 0.125 rg
+42.00 652.70 528.00 16.50 re
+f
+Q
+BT /F2 6.25 Tf 1.000 1.000 1.000 rg 1 0 0 1 47.00 658.20 Tm (Python Module) Tj ET
+BT /F2 6.25 Tf 1.000 1.000 1.000 rg 1 0 0 1 205.27 658.20 Tm (Lines) Tj ET
+BT /F2 6.25 Tf 1.000 1.000 1.000 rg 1 0 0 1 231.00 658.20 Tm (Domain & Core Capabilities) Tj ET
+q
+1.000 1.000 1.000 rg
+42.00 631.60 528.00 21.10 re
+f
+Q
+q 0.831 0.859 0.894 RG 0.35 w 42.00 631.60 m 570.00 631.60 l S Q
+BT /F2 6.35 Tf 0.043 0.071 0.125 rg 1 0 0 1 47.00 643.75 Tm (backend/server.py) Tj ET
+BT /F1 6.35 Tf 0.102 0.129 0.169 rg 1 0 0 1 205.47 643.75 Tm (2,873) Tj ET
+BT /F1 6.35 Tf 0.102 0.129 0.169 rg 1 0 0 1 231.00 643.75 Tm (Multi-threaded HTTP server \(port 5050\); orchestrates 115 API routes, live quote consensus, SEC Form 4, historical) Tj ET
+BT /F1 6.35 Tf 0.102 0.129 0.169 rg 1 0 0 1 231.00 635.10 Tm (bars.) Tj ET
+q
+0.965 0.973 0.984 rg
+42.00 610.50 528.00 21.10 re
+f
+Q
+q 0.831 0.859 0.894 RG 0.35 w 42.00 610.50 m 570.00 610.50 l S Q
+BT /F2 6.35 Tf 0.043 0.071 0.125 rg 1 0 0 1 47.00 622.65 Tm (quant_portfolio_suite.py) Tj ET
+BT /F1 6.35 Tf 0.102 0.129 0.169 rg 1 0 0 1 205.47 622.65 Tm (1,964) Tj ET
+BT /F1 6.35 Tf 0.102 0.129 0.169 rg 1 0 0 1 231.00 622.65 Tm (Hurst R/S, Sharpe/Sortino/Omega, momentum backtest, Monte Carlo VaR, pairs \(OLS/ADF\), Markowitz MPT,) Tj ET
+BT /F1 6.35 Tf 0.102 0.129 0.169 rg 1 0 0 1 231.00 614.00 Tm (correlation matrix, Delta-Gamma.) Tj ET
+q
+1.000 1.000 1.000 rg
+42.00 589.40 528.00 21.10 re
+f
+Q
+q 0.831 0.859 0.894 RG 0.35 w 42.00 589.40 m 570.00 589.40 l S Q
+BT /F2 6.35 Tf 0.043 0.071 0.125 rg 1 0 0 1 47.00 601.55 Tm (institutional_analyst_suite.py) Tj ET
+BT /F1 6.35 Tf 0.102 0.129 0.169 rg 1 0 0 1 205.47 601.55 Tm (1,353) Tj ET
+BT /F1 6.35 Tf 0.102 0.129 0.169 rg 1 0 0 1 231.00 601.55 Tm (Earnings Call Analyzer \(Loughran-McDonald\), NL Portfolio Rebalancer \(252D covar\), MD&A Fraud Detector \(Beneish,) Tj ET
+BT /F1 6.35 Tf 0.102 0.129 0.169 rg 1 0 0 1 231.00 592.90 Tm (Sloan, Altman\).) Tj ET
+q
+0.965 0.973 0.984 rg
+42.00 574.90 528.00 14.50 re
+f
+Q
+q 0.831 0.859 0.894 RG 0.35 w 42.00 574.90 m 570.00 574.90 l S Q
+BT /F2 6.35 Tf 0.043 0.071 0.125 rg 1 0 0 1 47.00 580.45 Tm (finviz_engine.py) Tj ET
+BT /F1 6.35 Tf 0.102 0.129 0.169 rg 1 0 0 1 205.47 580.45 Tm (1,304) Tj ET
+BT /F1 6.35 Tf 0.102 0.129 0.169 rg 1 0 0 1 231.00 580.45 Tm (Screener, sector/group heatmaps, treemaps, crypto/forex/futures tables, pattern scanner, Form 4 insider tracker.) Tj ET
+q
+1.000 1.000 1.000 rg
+42.00 560.40 528.00 14.50 re
+f
+Q
+q 0.831 0.859 0.894 RG 0.35 w 42.00 560.40 m 570.00 560.40 l S Q
+BT /F2 6.35 Tf 0.043 0.071 0.125 rg 1 0 0 1 47.00 565.95 Tm (news_scanner.py) Tj ET
+BT /F1 6.35 Tf 0.102 0.129 0.169 rg 1 0 0 1 210.71 565.95 Tm (833) Tj ET
+BT /F1 6.35 Tf 0.102 0.129 0.169 rg 1 0 0 1 231.00 565.95 Tm (23 concurrent RSS/Atom feeds, taxonomy-to-ticker mapping, lexicon sentiment, Catalyst vs Noise classifier.) Tj ET
+q
+0.965 0.973 0.984 rg
+42.00 545.90 528.00 14.50 re
+f
+Q
+q 0.831 0.859 0.894 RG 0.35 w 42.00 545.90 m 570.00 545.90 l S Q
+BT /F2 6.35 Tf 0.043 0.071 0.125 rg 1 0 0 1 47.00 551.45 Tm (sec_edgar_engine.py) Tj ET
+BT /F1 6.35 Tf 0.102 0.129 0.169 rg 1 0 0 1 210.71 551.45 Tm (801) Tj ET
+BT /F1 6.35 Tf 0.102 0.129 0.169 rg 1 0 0 1 231.00 551.45 Tm (Deterministic CompanyFacts XBRL & Nasdaq summary extraction; DCF, Graham intrinsic fair value, financial ratios.) Tj ET
+q
+1.000 1.000 1.000 rg
+42.00 531.40 528.00 14.50 re
+f
+Q
+q 0.831 0.859 0.894 RG 0.35 w 42.00 531.40 m 570.00 531.40 l S Q
+BT /F2 6.35 Tf 0.043 0.071 0.125 rg 1 0 0 1 47.00 536.95 Tm (volume_lens_engine.py) Tj ET
+BT /F1 6.35 Tf 0.102 0.129 0.169 rg 1 0 0 1 210.71 536.95 Tm (785) Tj ET
+BT /F1 6.35 Tf 0.102 0.129 0.169 rg 1 0 0 1 231.00 536.95 Tm (Footprint bid x ask clusters, >=300% diagonal imbalances, CVD divergence, DOM ladder, futures universe.) Tj ET
+q
+0.965 0.973 0.984 rg
+42.00 516.90 528.00 14.50 re
+f
+Q
+q 0.831 0.859 0.894 RG 0.35 w 42.00 516.90 m 570.00 516.90 l S Q
+BT /F2 6.35 Tf 0.043 0.071 0.125 rg 1 0 0 1 47.00 522.45 Tm (ledger_store.py) Tj ET
+BT /F1 6.35 Tf 0.102 0.129 0.169 rg 1 0 0 1 210.71 522.45 Tm (573) Tj ET
+BT /F1 6.35 Tf 0.102 0.129 0.169 rg 1 0 0 1 231.00 522.45 Tm (Thread-safe SQLite store \(backend/quant_ledger.db\) persisting active_trades, closed_trades, and ledger_meta.) Tj ET
+q
+1.000 1.000 1.000 rg
+42.00 502.40 528.00 14.50 re
+f
+Q
+q 0.831 0.859 0.894 RG 0.35 w 42.00 502.40 m 570.00 502.40 l S Q
+BT /F2 6.35 Tf 0.043 0.071 0.125 rg 1 0 0 1 47.00 507.95 Tm (london_strategic_edge_engine.py) Tj ET
+BT /F1 6.35 Tf 0.102 0.129 0.169 rg 1 0 0 1 210.71 507.95 Tm (431) Tj ET
+BT /F1 6.35 Tf 0.102 0.129 0.169 rg 1 0 0 1 231.00 507.95 Tm (LSE open data connectors, macro series \(CPI, yields, Baltic index\), ensemble ML forecast framing.) Tj ET
+q
+0.965 0.973 0.984 rg
+42.00 487.90 528.00 14.50 re
+f
+Q
+q 0.831 0.859 0.894 RG 0.35 w 42.00 487.90 m 570.00 487.90 l S Q
+BT /F2 6.35 Tf 0.043 0.071 0.125 rg 1 0 0 1 47.00 493.45 Tm (continuous_learning_engine.py) Tj ET
+BT /F1 6.35 Tf 0.102 0.129 0.169 rg 1 0 0 1 210.71 493.45 Tm (431) Tj ET
+BT /F1 6.35 Tf 0.102 0.129 0.169 rg 1 0 0 1 231.00 493.45 Tm (Online daily epoch tracker, SPY bar comparison, news reliability weights, persistent state JSON.) Tj ET
+q
+1.000 1.000 1.000 rg
+42.00 473.40 528.00 14.50 re
+f
+Q
+q 0.831 0.859 0.894 RG 0.35 w 42.00 473.40 m 570.00 473.40 l S Q
+BT /F2 6.35 Tf 0.043 0.071 0.125 rg 1 0 0 1 47.00 478.95 Tm (data_calibration_engine.py) Tj ET
+BT /F1 6.35 Tf 0.102 0.129 0.169 rg 1 0 0 1 210.71 478.95 Tm (425) Tj ET
+BT /F1 6.35 Tf 0.102 0.129 0.169 rg 1 0 0 1 231.00 478.95 Tm (Multi-source quote consensus, outlier rejection, Kalman filter micro-calibration, OFI telemetry.) Tj ET
+q
+0.965 0.973 0.984 rg
+42.00 458.90 528.00 14.50 re
+f
+Q
+q 0.831 0.859 0.894 RG 0.35 w 42.00 458.90 m 570.00 458.90 l S Q
+BT /F2 6.35 Tf 0.043 0.071 0.125 rg 1 0 0 1 47.00 464.45 Tm (supply_chain.py) Tj ET
+BT /F1 6.35 Tf 0.102 0.129 0.169 rg 1 0 0 1 210.71 464.45 Tm (374) Tj ET
+BT /F1 6.35 Tf 0.102 0.129 0.169 rg 1 0 0 1 231.00 464.45 Tm (Maritime chokepoints \(Suez, Panama, Malacca, Hormuz, Bab-el-Mandeb\), congestion, vessel correlations.) Tj ET
+q
+1.000 1.000 1.000 rg
+42.00 444.40 528.00 14.50 re
+f
+Q
+q 0.831 0.859 0.894 RG 0.35 w 42.00 444.40 m 570.00 444.40 l S Q
+BT /F2 6.35 Tf 0.043 0.071 0.125 rg 1 0 0 1 47.00 449.95 Tm (nasdaq_options_engine.py) Tj ET
+BT /F1 6.35 Tf 0.102 0.129 0.169 rg 1 0 0 1 210.71 449.95 Tm (365) Tj ET
+BT /F1 6.35 Tf 0.102 0.129 0.169 rg 1 0 0 1 231.00 449.95 Tm (Live Nasdaq Option Chain REST API, bisection IV inversion, Greeks; explicit isModelEstimate=True fallback.) Tj ET
+q
+0.965 0.973 0.984 rg
+42.00 429.90 528.00 14.50 re
+f
+Q
+q 0.831 0.859 0.894 RG 0.35 w 42.00 429.90 m 570.00 429.90 l S Q
+BT /F2 6.35 Tf 0.043 0.071 0.125 rg 1 0 0 1 47.00 435.45 Tm (projection_engine.py) Tj ET
+BT /F1 6.35 Tf 0.102 0.129 0.169 rg 1 0 0 1 210.71 435.45 Tm (357) Tj ET
+BT /F1 6.35 Tf 0.102 0.129 0.169 rg 1 0 0 1 231.00 435.45 Tm (GBM + Jump Diffusion Monte Carlo, FFT spectral filter, Fuzzy Logic centroid inference, VaR/CVaR.) Tj ET
+q
+1.000 1.000 1.000 rg
+42.00 415.40 528.00 14.50 re
+f
+Q
+q 0.831 0.859 0.894 RG 0.35 w 42.00 415.40 m 570.00 415.40 l S Q
+BT /F2 6.35 Tf 0.043 0.071 0.125 rg 1 0 0 1 47.00 420.95 Tm (backtest_engine.py) Tj ET
+BT /F1 6.35 Tf 0.102 0.129 0.169 rg 1 0 0 1 210.71 420.95 Tm (255) Tj ET
+BT /F1 6.35 Tf 0.102 0.129 0.169 rg 1 0 0 1 231.00 420.95 Tm (Event-driven bar simulator with slippage, bid-ask spread, commissions, Kelly sizing, Sharpe/Sortino.) Tj ET
+q
+0.965 0.973 0.984 rg
+42.00 400.90 528.00 14.50 re
+f
+Q
+q 0.831 0.859 0.894 RG 0.35 w 42.00 400.90 m 570.00 400.90 l S Q
+BT /F2 6.35 Tf 0.043 0.071 0.125 rg 1 0 0 1 47.00 406.45 Tm (main.py) Tj ET
+BT /F1 6.35 Tf 0.102 0.129 0.169 rg 1 0 0 1 210.71 406.45 Tm (246) Tj ET
+BT /F1 6.35 Tf 0.102 0.129 0.169 rg 1 0 0 1 231.00 406.45 Tm (Unified CLI runner \(status, project, news daemon\) for headless Python operation.) Tj ET
+q
+1.000 1.000 1.000 rg
+42.00 386.40 528.00 14.50 re
+f
+Q
+q 0.831 0.859 0.894 RG 0.35 w 42.00 386.40 m 570.00 386.40 l S Q
+BT /F2 6.35 Tf 0.043 0.071 0.125 rg 1 0 0 1 47.00 391.95 Tm (options_pricing.py) Tj ET
+BT /F1 6.35 Tf 0.102 0.129 0.169 rg 1 0 0 1 210.71 391.95 Tm (161) Tj ET
+BT /F1 6.35 Tf 0.102 0.129 0.169 rg 1 0 0 1 231.00 391.95 Tm (Analytical European Black-Scholes-Merton pricing, Greeks, Newton-Raphson IV solver, smile curves.) Tj ET
+BT /F2 9.60 Tf 0.043 0.071 0.125 rg 1 0 0 1 42.00 373.40 Tm (API Endpoint Families \(115 Python Routes + 6 Express Routes\)) Tj ET
+q
+0.043 0.071 0.125 rg
+42.00 344.90 528.00 16.50 re
+f
+Q
+BT /F2 6.25 Tf 1.000 1.000 1.000 rg 1 0 0 1 47.00 350.40 Tm (Route Prefix / Family) Tj ET
+BT /F2 6.25 Tf 1.000 1.000 1.000 rg 1 0 0 1 165.00 350.40 Tm (Representative Endpoints) Tj ET
+BT /F2 6.25 Tf 1.000 1.000 1.000 rg 1 0 0 1 459.00 350.40 Tm (Owner & Notes) Tj ET
+q
+1.000 1.000 1.000 rg
+42.00 330.40 528.00 14.50 re
+f
+Q
+q 0.831 0.859 0.894 RG 0.35 w 42.00 330.40 m 570.00 330.40 l S Q
+BT /F2 6.35 Tf 0.043 0.071 0.125 rg 1 0 0 1 47.00 335.95 Tm (Market & Live Quotes) Tj ET
+BT /F1 6.35 Tf 0.102 0.129 0.169 rg 1 0 0 1 165.00 335.95 Tm (/api/market/overview, /live-quotes, /live-stream-ticks, /futures, /global-state, /supply-chain, /dom/*) Tj ET
+BT /F1 6.35 Tf 0.102 0.129 0.169 rg 1 0 0 1 459.00 335.95 Tm (Python + Node WS) Tj ET
+q
+0.965 0.973 0.984 rg
+42.00 315.90 528.00 14.50 re
+f
+Q
+q 0.831 0.859 0.894 RG 0.35 w 42.00 315.90 m 570.00 315.90 l S Q
+BT /F2 6.35 Tf 0.043 0.071 0.125 rg 1 0 0 1 47.00 321.45 Tm (Stock Data & Valuation) Tj ET
+BT /F1 6.35 Tf 0.102 0.129 0.169 rg 1 0 0 1 165.00 321.45 Tm (/api/stock/quote/:t, /history/:t, /search, /fundamentals/:t, /fairvalue/:t, /options/:t, /insider/:t) Tj ET
+BT /F1 6.35 Tf 0.102 0.129 0.169 rg 1 0 0 1 459.00 321.45 Tm (Yahoo/CNBC/Nasdaq/SEC) Tj ET
+q
+1.000 1.000 1.000 rg
+42.00 294.80 528.00 21.10 re
+f
+Q
+q 0.831 0.859 0.894 RG 0.35 w 42.00 294.80 m 570.00 294.80 l S Q
+BT /F2 6.35 Tf 0.043 0.071 0.125 rg 1 0 0 1 47.00 306.95 Tm (News & Sentiment) Tj ET
+BT /F1 6.35 Tf 0.102 0.129 0.169 rg 1 0 0 1 165.00 306.95 Tm (/api/market/global-news-scan, /instant-scan, /api/news, /api/stock/sentiment/:t,) Tj ET
+BT /F1 6.35 Tf 0.102 0.129 0.169 rg 1 0 0 1 165.00 298.30 Tm (/api/sentiment/heatmap/:t) Tj ET
+BT /F1 6.35 Tf 0.102 0.129 0.169 rg 1 0 0 1 459.00 306.95 Tm (23 RSS feeds) Tj ET
+q
+0.965 0.973 0.984 rg
+42.00 273.70 528.00 21.10 re
+f
+Q
+q 0.831 0.859 0.894 RG 0.35 w 42.00 273.70 m 570.00 273.70 l S Q
+BT /F2 6.35 Tf 0.043 0.071 0.125 rg 1 0 0 1 47.00 285.85 Tm (Quant Portfolio Suite) Tj ET
+BT /F1 6.35 Tf 0.102 0.129 0.169 rg 1 0 0 1 165.00 285.85 Tm (/api/quant/asset-diagnostics, /momentum, /monte-carlo, /pairs-trading, /efficient-frontier,) Tj ET
+BT /F1 6.35 Tf 0.102 0.129 0.169 rg 1 0 0 1 165.00 277.20 Tm (/correlation-matrix) Tj ET
+BT /F1 6.35 Tf 0.102 0.129 0.169 rg 1 0 0 1 459.00 285.85 Tm (Deterministic Python) Tj ET
+q
+1.000 1.000 1.000 rg
+42.00 252.60 528.00 21.10 re
+f
+Q
+q 0.831 0.859 0.894 RG 0.35 w 42.00 252.60 m 570.00 252.60 l S Q
+BT /F2 6.35 Tf 0.043 0.071 0.125 rg 1 0 0 1 47.00 264.75 Tm (AI Analyst & Gemini) Tj ET
+BT /F1 6.35 Tf 0.102 0.129 0.169 rg 1 0 0 1 165.00 264.75 Tm (/api/analyst/status, /earnings-analyze, /earnings-context, /portfolio-rebalance, /fraud-analyze,) Tj ET
+BT /F1 6.35 Tf 0.102 0.129 0.169 rg 1 0 0 1 165.00 256.10 Tm (/sec-filings) Tj ET
+BT /F1 6.35 Tf 0.102 0.129 0.169 rg 1 0 0 1 459.00 264.75 Tm (Express aiLimiter + Py) Tj ET
+q
+0.965 0.973 0.984 rg
+42.00 238.10 528.00 14.50 re
+f
+Q
+q 0.831 0.859 0.894 RG 0.35 w 42.00 238.10 m 570.00 238.10 l S Q
+BT /F2 6.35 Tf 0.043 0.071 0.125 rg 1 0 0 1 47.00 243.65 Tm (Finviz & VolumeLens) Tj ET
+BT /F1 6.35 Tf 0.102 0.129 0.169 rg 1 0 0 1 165.00 243.65 Tm (/api/finviz/{screener,groups,map,treemap,insiders,patterns,crypto,forex,futures}, /api/volumelens/*) Tj ET
+BT /F1 6.35 Tf 0.102 0.129 0.169 rg 1 0 0 1 459.00 243.65 Tm (Python engines) Tj ET
+q
+1.000 1.000 1.000 rg
+42.00 217.00 528.00 21.10 re
+f
+Q
+q 0.831 0.859 0.894 RG 0.35 w 42.00 217.00 m 570.00 217.00 l S Q
+BT /F2 6.35 Tf 0.043 0.071 0.125 rg 1 0 0 1 47.00 229.15 Tm (Learning & Backtest) Tj ET
+BT /F1 6.35 Tf 0.102 0.129 0.169 rg 1 0 0 1 165.00 229.15 Tm (/api/ai/continuous-learning/{state,step-day,ingest-news,simulate-epochs,toggle-auto,reset},) Tj ET
+BT /F1 6.35 Tf 0.102 0.129 0.169 rg 1 0 0 1 165.00 220.50 Tm (/api/backtest/run) Tj ET
+BT /F1 6.35 Tf 0.102 0.129 0.169 rg 1 0 0 1 459.00 229.15 Tm (State JSON + engine) Tj ET
+q
+0.965 0.973 0.984 rg
+42.00 202.50 528.00 14.50 re
+f
+Q
+q 0.831 0.859 0.894 RG 0.35 w 42.00 202.50 m 570.00 202.50 l S Q
+BT /F2 6.35 Tf 0.043 0.071 0.125 rg 1 0 0 1 47.00 208.05 Tm (Ledger Persistence) Tj ET
+BT /F1 6.35 Tf 0.102 0.129 0.169 rg 1 0 0 1 165.00 208.05 Tm (/api/ledger, /api/ledger/trades, /api/ledger/trade, /api/ledger/close, /api/ledger/sync) Tj ET
+BT /F1 6.35 Tf 0.102 0.129 0.169 rg 1 0 0 1 459.00 208.05 Tm (SQLite quant_ledger.db) Tj ET
+q
+1.000 1.000 1.000 rg
+42.00 188.00 528.00 14.50 re
+f
+Q
+q 0.831 0.859 0.894 RG 0.35 w 42.00 188.00 m 570.00 188.00 l S Q
+BT /F2 6.35 Tf 0.043 0.071 0.125 rg 1 0 0 1 47.00 193.55 Tm (Security & Python Hub) Tj ET
+BT /F1 6.35 Tf 0.102 0.129 0.169 rg 1 0 0 1 165.00 193.55 Tm (/api/security/{audit,posture,vault/verify-key}, /api/python/{status,files,file/*,run}) Tj ET
+BT /F1 6.35 Tf 0.102 0.129 0.169 rg 1 0 0 1 459.00 193.55 Tm (Express vaultLimiter) Tj ET
+BT /F2 9.60 Tf 0.043 0.071 0.125 rg 1 0 0 1 42.00 175.00 Tm (Verified Live External Data Hosts) Tj ET
+BT /F1 7.60 Tf 0.102 0.129 0.169 rg 1 0 0 1 42.00 163.00 Tm (Only official public endpoints are queried: query1/query2.finance.yahoo.com \(OHLCV, search, quotes\), quote.cnbc.com \(batch quotes, indices, futures\),) Tj ET
+BT /F1 7.60 Tf 0.102 0.129 0.169 rg 1 0 0 1 42.00 152.40 Tm (api.coinbase.com \(crypto spot\), api.nasdaq.com \(option chains, summary ratios\), and data.sec.gov / www.sec.gov \(XBRL CompanyFacts, 10-K/10-Q/8-K, Form 4\),) Tj ET
+BT /F1 7.60 Tf 0.102 0.129 0.169 rg 1 0 0 1 42.00 141.80 Tm (plus the 23 RSS/Atom news feeds.) Tj ET
+q 0.831 0.859 0.894 RG 0.5 w 42.00 37.0 m 570.00 37.0 l S Q
+BT /F1 6.7 Tf 0.550 0.600 0.665 rg 1 0 0 1 42.00 25.0 Tm (QuantTrade Pro  |  Educational & Academic Research Platform  |  December 2026) Tj ET
+BT /F1 6.7 Tf 0.550 0.600 0.665 rg 1 0 0 1 537.77 25.0 Tm (Page 7 of 9) Tj ET
+endstream
+endobj
+19 0 obj
+<< /Type /Page /Parent 5 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 1 0 R /F2 2 0 R /F3 3 0 R /F4 4 0 R >> >> /Contents 18 0 R >>
+endobj
+20 0 obj
+<< /Length 12939 >>
+stream
+q 0.831 0.859 0.894 RG 0.60 w 42.00 756.00 m 570.00 756.00 l S Q
+BT /F2 6.70 Tf 0.376 0.424 0.490 rg 1 0 0 1 42.00 763.00 Tm (QUANTTRADE PRO  |  SYSTEM ARCHITECTURE & TECHNICAL GUIDE) Tj ET
+BT /F2 6.70 Tf 0.055 0.588 0.400 rg 1 0 0 1 476.24 763.00 Tm (08  Database, Security & PWA) Tj ET
+q
+0.282 0.294 0.710 rg
+43.00 733.50 m
+69.00 733.50 l
+69.55 733.50 70.00 733.95 70.00 734.50 c
+70.00 735.30 l
+70.00 735.85 69.55 736.30 69.00 736.30 c
+43.00 736.30 l
+42.45 736.30 42.00 735.85 42.00 735.30 c
+42.00 734.50 l
+42.00 733.95 42.45 733.50 43.00 733.50 c
+h
+f
+Q
+BT /F2 7.00 Tf 0.282 0.294 0.710 rg 1 0 0 1 42.00 723.00 Tm (SECTION 08) Tj ET
+BT /F2 14.00 Tf 0.043 0.071 0.125 rg 1 0 0 1 42.00 707.00 Tm (Database Schema, Asset Universe, Security & PWA) Tj ET
+BT /F1 8.20 Tf 0.376 0.424 0.490 rg 1 0 0 1 42.00 694.50 Tm (Storage architecture, curated multi-asset catalog, client-side cryptographic enclave, and cross-platform builds.) Tj ET
+q 0.831 0.859 0.894 RG 0.60 w 42.00 680.20 m 570.00 680.20 l S Q
+BT /F2 9.60 Tf 0.043 0.071 0.125 rg 1 0 0 1 42.00 665.20 Tm (Persistent Storage Architecture \(Server SQLite + Client Cache\)) Tj ET
+q
+0.043 0.071 0.125 rg
+42.00 636.70 528.00 16.50 re
+f
+Q
+BT /F2 6.70 Tf 1.000 1.000 1.000 rg 1 0 0 1 47.00 642.20 Tm (Store) Tj ET
+BT /F2 6.70 Tf 1.000 1.000 1.000 rg 1 0 0 1 195.00 642.20 Tm (Tables / Keys) Tj ET
+BT /F2 6.70 Tf 1.000 1.000 1.000 rg 1 0 0 1 321.00 642.20 Tm (Contents & Validation Rules) Tj ET
+q
+1.000 1.000 1.000 rg
+42.00 604.40 528.00 32.30 re
+f
+Q
+q 0.831 0.859 0.894 RG 0.35 w 42.00 604.40 m 570.00 604.40 l S Q
+BT /F2 6.80 Tf 0.043 0.071 0.125 rg 1 0 0 1 47.00 627.30 Tm (backend/quant_ledger.db) Tj ET
+BT /F2 6.80 Tf 0.043 0.071 0.125 rg 1 0 0 1 47.00 618.20 Tm (\(SQLite via ledger_store.py\)) Tj ET
+BT /F1 6.80 Tf 0.102 0.129 0.169 rg 1 0 0 1 195.00 627.30 Tm (active_trades) Tj ET
+BT /F1 6.80 Tf 0.102 0.129 0.169 rg 1 0 0 1 195.00 618.20 Tm (closed_trades) Tj ET
+BT /F1 6.80 Tf 0.102 0.129 0.169 rg 1 0 0 1 195.00 609.10 Tm (ledger_meta) Tj ET
+BT /F1 6.80 Tf 0.102 0.129 0.169 rg 1 0 0 1 321.00 627.30 Tm (Thread-safe SQLite with threading.Lock\(\). Strict ticker regex) Tj ET
+BT /F1 6.80 Tf 0.102 0.129 0.169 rg 1 0 0 1 321.00 618.20 Tm (^[A-Z0-9.\\-=^]{1,12}$, finite float guards, parameterized ? SQL. \(Current: 0) Tj ET
+BT /F1 6.80 Tf 0.102 0.129 0.169 rg 1 0 0 1 321.00 609.10 Tm (active, 0 closed, 1 meta row.\)) Tj ET
+q
+0.965 0.973 0.984 rg
+42.00 581.20 528.00 23.20 re
+f
+Q
+q 0.831 0.859 0.894 RG 0.35 w 42.00 581.20 m 570.00 581.20 l S Q
+BT /F2 6.80 Tf 0.043 0.071 0.125 rg 1 0 0 1 47.00 595.00 Tm (python/continuous_learning_state.json) Tj ET
+BT /F1 6.80 Tf 0.102 0.129 0.169 rg 1 0 0 1 195.00 595.00 Tm (epochs, weights, news_categories) Tj ET
+BT /F1 6.80 Tf 0.102 0.129 0.169 rg 1 0 0 1 321.00 595.00 Tm (Persists daily learning epochs, factor weights, and category reliability / fade-rate) Tj ET
+BT /F1 6.80 Tf 0.102 0.129 0.169 rg 1 0 0 1 321.00 585.90 Tm (stats across restarts.) Tj ET
+q
+1.000 1.000 1.000 rg
+42.00 558.00 528.00 23.20 re
+f
+Q
+q 0.831 0.859 0.894 RG 0.35 w 42.00 558.00 m 570.00 558.00 l S Q
+BT /F2 6.80 Tf 0.043 0.071 0.125 rg 1 0 0 1 47.00 571.80 Tm (python/.sec_company_tickers_cache.json) Tj ET
+BT /F1 6.80 Tf 0.102 0.129 0.169 rg 1 0 0 1 195.00 571.80 Tm (ticker -> CIK map) Tj ET
+BT /F1 6.80 Tf 0.102 0.129 0.169 rg 1 0 0 1 321.00 571.80 Tm (Local cache of official SEC EDGAR company ticker-to-CIK mapping to reduce) Tj ET
+BT /F1 6.80 Tf 0.102 0.129 0.169 rg 1 0 0 1 321.00 562.70 Tm (redundant requests.) Tj ET
+q
+0.965 0.973 0.984 rg
+42.00 534.80 528.00 23.20 re
+f
+Q
+q 0.831 0.859 0.894 RG 0.35 w 42.00 534.80 m 570.00 534.80 l S Q
+BT /F2 6.80 Tf 0.043 0.071 0.125 rg 1 0 0 1 47.00 548.60 Tm (Browser localStorage) Tj ET
+BT /F1 6.80 Tf 0.102 0.129 0.169 rg 1 0 0 1 195.00 548.60 Tm (active_ticker, vault payload, brain) Tj ET
+BT /F1 6.80 Tf 0.102 0.129 0.169 rg 1 0 0 1 321.00 548.60 Tm (Stores selected symbol, encrypted AES-256-GCM API key blob, and offline fallback) Tj ET
+BT /F1 6.80 Tf 0.102 0.129 0.169 rg 1 0 0 1 321.00 539.50 Tm (QuantTraderBrain state.) Tj ET
+q
+1.000 1.000 1.000 rg
+42.00 502.50 528.00 32.30 re
+f
+Q
+q 0.831 0.859 0.894 RG 0.35 w 42.00 502.50 m 570.00 502.50 l S Q
+BT /F2 6.80 Tf 0.043 0.071 0.125 rg 1 0 0 1 47.00 525.40 Tm (Workbox Service Worker) Tj ET
+BT /F2 6.80 Tf 0.043 0.071 0.125 rg 1 0 0 1 47.00 516.30 Tm (\(vite-plugin-pwa\)) Tj ET
+BT /F1 6.80 Tf 0.102 0.129 0.169 rg 1 0 0 1 195.00 525.40 Tm (stock-api-cache \(100\)) Tj ET
+BT /F1 6.80 Tf 0.102 0.129 0.169 rg 1 0 0 1 195.00 516.30 Tm (market-api-cache \(50\)) Tj ET
+BT /F1 6.80 Tf 0.102 0.129 0.169 rg 1 0 0 1 195.00 507.20 Tm (google-fonts-cache) Tj ET
+BT /F1 6.80 Tf 0.102 0.129 0.169 rg 1 0 0 1 321.00 525.40 Tm (NetworkFirst \(3s timeout, 24h TTL\) for /api/stock/* & /api/market/*; CacheFirst) Tj ET
+BT /F1 6.80 Tf 0.102 0.129 0.169 rg 1 0 0 1 321.00 516.30 Tm (for fonts; 6 MB precache cap.) Tj ET
+BT /F2 9.60 Tf 0.043 0.071 0.125 rg 1 0 0 1 42.00 489.50 Tm (Curated Asset Universe \(src/data/expandedStockDatabase.ts\)) Tj ET
+BT /F1 8.20 Tf 0.102 0.129 0.169 rg 1 0 0 1 42.00 477.50 Tm (The local catalog holds 84 curated instruments across 13 sectors, extended by live Yahoo Finance search and Finviz datasets \(src/data/finvizData.ts\)) Tj ET
+BT /F1 8.20 Tf 0.102 0.129 0.169 rg 1 0 0 1 42.00 466.10 Tm (for global lookup. Live quote feeds supersede static reference values whenever online.) Tj ET
+q
+0.043 0.071 0.125 rg
+42.00 433.20 528.00 16.50 re
+f
+Q
+BT /F2 6.80 Tf 1.000 1.000 1.000 rg 1 0 0 1 47.00 438.70 Tm (Asset Category / Region) Tj ET
+BT /F2 6.80 Tf 1.000 1.000 1.000 rg 1 0 0 1 201.00 438.70 Tm (Curated Sectors in expandedStockDatabase.ts) Tj ET
+q
+1.000 1.000 1.000 rg
+42.00 418.70 528.00 14.50 re
+f
+Q
+q 0.831 0.859 0.894 RG 0.35 w 42.00 418.70 m 570.00 418.70 l S Q
+BT /F2 6.90 Tf 0.043 0.071 0.125 rg 1 0 0 1 47.00 423.70 Tm (US Growth & Tech) Tj ET
+BT /F1 6.90 Tf 0.102 0.129 0.169 rg 1 0 0 1 201.00 423.70 Tm (Tech & AI, Semiconductors, Cloud & Security) Tj ET
+q
+0.965 0.973 0.984 rg
+42.00 404.20 528.00 14.50 re
+f
+Q
+q 0.831 0.859 0.894 RG 0.35 w 42.00 404.20 m 570.00 404.20 l S Q
+BT /F2 6.90 Tf 0.043 0.071 0.125 rg 1 0 0 1 47.00 409.20 Tm (Core US Sectors & Markets) Tj ET
+BT /F1 6.90 Tf 0.102 0.129 0.169 rg 1 0 0 1 201.00 409.20 Tm (Indices & ETFs, Financials, Healthcare, Consumer & Retail, Energy & Industrials) Tj ET
+q
+1.000 1.000 1.000 rg
+42.00 389.70 528.00 14.50 re
+f
+Q
+q 0.831 0.859 0.894 RG 0.35 w 42.00 389.70 m 570.00 389.70 l S Q
+BT /F2 6.90 Tf 0.043 0.071 0.125 rg 1 0 0 1 47.00 394.70 Tm (International Equities) Tj ET
+BT /F1 6.90 Tf 0.102 0.129 0.169 rg 1 0 0 1 201.00 394.70 Tm (Canadian TSX \(.TO\), European Markets \(.L, .AS, .PA, .DE\), Asia-Pacific \(.T, .HK, .AX\)) Tj ET
+q
+0.965 0.973 0.984 rg
+42.00 375.20 528.00 14.50 re
+f
+Q
+q 0.831 0.859 0.894 RG 0.35 w 42.00 375.20 m 570.00 375.20 l S Q
+BT /F2 6.90 Tf 0.043 0.071 0.125 rg 1 0 0 1 47.00 380.20 Tm (Alternative & High-Beta) Tj ET
+BT /F1 6.90 Tf 0.102 0.129 0.169 rg 1 0 0 1 201.00 380.20 Tm (Crypto & Digital \(BTC-USD, ETH-USD, SOL-USD\), Penny Stocks \(< $5\)) Tj ET
+BT /F2 9.60 Tf 0.043 0.071 0.125 rg 1 0 0 1 42.00 362.20 Tm (Security Architecture & Defense-in-Depth) Tj ET
+q
+0.055 0.588 0.400 rg
+46.70 351.80 m
+46.70 351.80 l
+47.64 351.80 48.40 352.56 48.40 353.50 c
+48.40 353.50 l
+48.40 354.44 47.64 355.20 46.70 355.20 c
+46.70 355.20 l
+45.76 355.20 45.00 354.44 45.00 353.50 c
+45.00 353.50 l
+45.00 352.56 45.76 351.80 46.70 351.80 c
+h
+f
+Q
+BT /F2 7.90 Tf 0.043 0.071 0.125 rg 1 0 0 1 54.00 350.20 Tm (Client Zero-Knowledge Vault: ) Tj ET
+BT /F1 7.90 Tf 0.102 0.129 0.169 rg 1 0 0 1 160.01 350.20 Tm (src/services/securityVaultService.ts uses native Web Crypto: PBKDF2 \(100,000 SHA-256 iterations\) derives a 256-bit) Tj ET
+BT /F1 7.90 Tf 0.102 0.129 0.169 rg 1 0 0 1 54.00 339.40 Tm (AES-GCM key from the user's passphrase with random salt & IV. Plaintext keys never hit localStorage.) Tj ET
+q
+0.055 0.588 0.400 rg
+46.70 327.40 m
+46.70 327.40 l
+47.64 327.40 48.40 328.16 48.40 329.10 c
+48.40 329.10 l
+48.40 330.04 47.64 330.80 46.70 330.80 c
+46.70 330.80 l
+45.76 330.80 45.00 330.04 45.00 329.10 c
+45.00 329.10 l
+45.00 328.16 45.76 327.40 46.70 327.40 c
+h
+f
+Q
+BT /F2 7.90 Tf 0.043 0.071 0.125 rg 1 0 0 1 54.00 325.80 Tm (Express Gateway Hardening: ) Tj ET
+BT /F1 7.90 Tf 0.102 0.129 0.169 rg 1 0 0 1 158.76 325.80 Tm (backend/server.ts applies Helmet headers, CORS controls, JSON payload validation, centralized error handling, and) Tj ET
+BT /F1 7.90 Tf 0.102 0.129 0.169 rg 1 0 0 1 54.00 315.00 Tm (scoped rate limiters \(generalLimiter, vaultLimiter on /api/security/vault, aiLimiter on /api/analyst\).) Tj ET
+q
+0.055 0.588 0.400 rg
+46.70 303.00 m
+46.70 303.00 l
+47.64 303.00 48.40 303.76 48.40 304.70 c
+48.40 304.70 l
+48.40 305.64 47.64 306.40 46.70 306.40 c
+46.70 306.40 l
+45.76 306.40 45.00 305.64 45.00 304.70 c
+45.00 304.70 l
+45.00 303.76 45.76 303.00 46.70 303.00 c
+h
+f
+Q
+BT /F2 7.90 Tf 0.043 0.071 0.125 rg 1 0 0 1 54.00 301.40 Tm (SQL & Input Safety: ) Tj ET
+BT /F1 7.90 Tf 0.102 0.129 0.169 rg 1 0 0 1 128.64 301.40 Tm (All ledger queries use parameterized ? placeholders, regex ticker allowlists, and finite numeric checks. External news URLs are) Tj ET
+BT /F1 7.90 Tf 0.102 0.129 0.169 rg 1 0 0 1 54.00 290.60 Tm (sanitized to http:/https: only before rendering links.) Tj ET
+q
+0.055 0.588 0.400 rg
+46.70 278.60 m
+46.70 278.60 l
+47.64 278.60 48.40 279.36 48.40 280.30 c
+48.40 280.30 l
+48.40 281.24 47.64 282.00 46.70 282.00 c
+46.70 282.00 l
+45.76 282.00 45.00 281.24 45.00 280.30 c
+45.00 280.30 l
+45.00 279.36 45.76 278.60 46.70 278.60 c
+h
+f
+Q
+BT /F2 7.90 Tf 0.043 0.071 0.125 rg 1 0 0 1 54.00 277.00 Tm (Server-Side AI Key Isolation: ) Tj ET
+BT /F1 7.90 Tf 0.102 0.129 0.169 rg 1 0 0 1 162.39 277.00 Tm (Optional Gemini API keys live strictly in server-side .env variables and are never exposed in client bundles.) Tj ET
+BT /F2 9.60 Tf 0.043 0.071 0.125 rg 1 0 0 1 42.00 259.40 Tm (Cross-Platform Delivery Targets) Tj ET
+q
+0.043 0.071 0.125 rg
+42.00 230.90 528.00 16.50 re
+f
+Q
+BT /F2 6.70 Tf 1.000 1.000 1.000 rg 1 0 0 1 47.00 236.40 Tm (Target Platform) Tj ET
+BT /F2 6.70 Tf 1.000 1.000 1.000 rg 1 0 0 1 175.00 236.40 Tm (NPM Script / Tooling) Tj ET
+BT /F2 6.70 Tf 1.000 1.000 1.000 rg 1 0 0 1 349.00 236.40 Tm (Output / Runtime Details) Tj ET
+q
+1.000 1.000 1.000 rg
+42.00 216.40 528.00 14.50 re
+f
+Q
+q 0.831 0.859 0.894 RG 0.35 w 42.00 216.40 m 570.00 216.40 l S Q
+BT /F2 6.80 Tf 0.043 0.071 0.125 rg 1 0 0 1 47.00 221.50 Tm (Web Dev \(Full-Stack\)) Tj ET
+BT /F1 6.80 Tf 0.102 0.129 0.169 rg 1 0 0 1 175.00 221.50 Tm (npm run dev \(tsx backend/server.ts\)) Tj ET
+BT /F1 6.80 Tf 0.102 0.129 0.169 rg 1 0 0 1 349.00 221.50 Tm (Express on :3000 with Vite middleware + auto-spawned Python on :5050.) Tj ET
+q
+0.965 0.973 0.984 rg
+42.00 193.20 528.00 23.20 re
+f
+Q
+q 0.831 0.859 0.894 RG 0.35 w 42.00 193.20 m 570.00 193.20 l S Q
+BT /F2 6.80 Tf 0.043 0.071 0.125 rg 1 0 0 1 47.00 207.00 Tm (Production Web / Cloud) Tj ET
+BT /F1 6.80 Tf 0.102 0.129 0.169 rg 1 0 0 1 175.00 207.00 Tm (npm run build && npm start) Tj ET
+BT /F1 6.80 Tf 0.102 0.129 0.169 rg 1 0 0 1 349.00 207.00 Tm (Builds Vite SPA to dist/ and bundles Express via esbuild to) Tj ET
+BT /F1 6.80 Tf 0.102 0.129 0.169 rg 1 0 0 1 349.00 197.90 Tm (dist/server.js.) Tj ET
+q
+1.000 1.000 1.000 rg
+42.00 178.70 528.00 14.50 re
+f
+Q
+q 0.831 0.859 0.894 RG 0.35 w 42.00 178.70 m 570.00 178.70 l S Q
+BT /F2 6.80 Tf 0.043 0.071 0.125 rg 1 0 0 1 47.00 183.80 Tm (Progressive Web App) Tj ET
+BT /F1 6.80 Tf 0.102 0.129 0.169 rg 1 0 0 1 175.00 183.80 Tm (vite-plugin-pwa \(autoUpdate\)) Tj ET
+BT /F1 6.80 Tf 0.102 0.129 0.169 rg 1 0 0 1 349.00 183.80 Tm (Standalone manifest, 192/512/maskable icons, offline Workbox caching.) Tj ET
+q
+0.965 0.973 0.984 rg
+42.00 155.50 528.00 23.20 re
+f
+Q
+q 0.831 0.859 0.894 RG 0.35 w 42.00 155.50 m 570.00 155.50 l S Q
+BT /F2 6.80 Tf 0.043 0.071 0.125 rg 1 0 0 1 47.00 169.30 Tm (Android Mobile App) Tj ET
+BT /F1 6.80 Tf 0.102 0.129 0.169 rg 1 0 0 1 175.00 169.30 Tm (npm run android:build / android:apk) Tj ET
+BT /F1 6.80 Tf 0.102 0.129 0.169 rg 1 0 0 1 349.00 169.30 Tm (Capacitor 8 \(@capacitor/android\) syncing dist/ to native Android Studio) Tj ET
+BT /F1 6.80 Tf 0.102 0.129 0.169 rg 1 0 0 1 349.00 160.20 Tm (Gradle.) Tj ET
+q
+1.000 1.000 1.000 rg
+42.00 141.00 528.00 14.50 re
+f
+Q
+q 0.831 0.859 0.894 RG 0.35 w 42.00 141.00 m 570.00 141.00 l S Q
+BT /F2 6.80 Tf 0.043 0.071 0.125 rg 1 0 0 1 47.00 146.10 Tm (Windows Executable) Tj ET
+BT /F1 6.80 Tf 0.102 0.129 0.169 rg 1 0 0 1 175.00 146.10 Tm (npm run build:exe \(pkg\)) Tj ET
+BT /F1 6.80 Tf 0.102 0.129 0.169 rg 1 0 0 1 349.00 146.10 Tm (Packages Node 20 x64 runtime + dist/**/* into standalone QuantLab.exe.) Tj ET
+q 0.831 0.859 0.894 RG 0.5 w 42.00 37.0 m 570.00 37.0 l S Q
+BT /F1 6.7 Tf 0.550 0.600 0.665 rg 1 0 0 1 42.00 25.0 Tm (QuantTrade Pro  |  Educational & Academic Research Platform  |  December 2026) Tj ET
+BT /F1 6.7 Tf 0.550 0.600 0.665 rg 1 0 0 1 537.77 25.0 Tm (Page 8 of 9) Tj ET
+endstream
+endobj
+21 0 obj
+<< /Type /Page /Parent 5 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 1 0 R /F2 2 0 R /F3 3 0 R /F4 4 0 R >> >> /Contents 20 0 R >>
+endobj
+22 0 obj
+<< /Length 12173 >>
+stream
+q 0.831 0.859 0.894 RG 0.60 w 42.00 756.00 m 570.00 756.00 l S Q
+BT /F2 6.70 Tf 0.376 0.424 0.490 rg 1 0 0 1 42.00 763.00 Tm (QUANTTRADE PRO  |  SYSTEM ARCHITECTURE & TECHNICAL GUIDE) Tj ET
+BT /F2 6.70 Tf 0.055 0.588 0.400 rg 1 0 0 1 499.17 763.00 Tm (09  Testing & Roadmap) Tj ET
+q
+0.055 0.588 0.400 rg
+43.00 733.50 m
+69.00 733.50 l
+69.55 733.50 70.00 733.95 70.00 734.50 c
+70.00 735.30 l
+70.00 735.85 69.55 736.30 69.00 736.30 c
+43.00 736.30 l
+42.45 736.30 42.00 735.85 42.00 735.30 c
+42.00 734.50 l
+42.00 733.95 42.45 733.50 43.00 733.50 c
+h
+f
+Q
+BT /F2 7.00 Tf 0.055 0.588 0.400 rg 1 0 0 1 42.00 723.00 Tm (SECTION 09) Tj ET
+BT /F2 14.00 Tf 0.043 0.071 0.125 rg 1 0 0 1 42.00 707.00 Tm (Verification, Current Gaps & Prioritized Roadmap) Tj ET
+BT /F1 8.20 Tf 0.376 0.424 0.490 rg 1 0 0 1 42.00 694.50 Tm (Automated test coverage, honest audit of current architectural limitations, and high-impact next improvements.) Tj ET
+q 0.831 0.859 0.894 RG 0.60 w 42.00 680.20 m 570.00 680.20 l S Q
+BT /F2 9.60 Tf 0.043 0.071 0.125 rg 1 0 0 1 42.00 665.20 Tm (Automated Test Suite \(Vitest + TypeScript + Vite Build\)) Tj ET
+q
+0.043 0.071 0.125 rg
+42.00 636.70 528.00 16.50 re
+f
+Q
+BT /F2 6.70 Tf 1.000 1.000 1.000 rg 1 0 0 1 47.00 642.20 Tm (Test File) Tj ET
+BT /F2 6.70 Tf 1.000 1.000 1.000 rg 1 0 0 1 253.00 642.20 Tm (Scope Verified) Tj ET
+q
+1.000 1.000 1.000 rg
+42.00 613.50 528.00 23.20 re
+f
+Q
+q 0.831 0.859 0.894 RG 0.35 w 42.00 613.50 m 570.00 613.50 l S Q
+BT /F2 6.80 Tf 0.043 0.071 0.125 rg 1 0 0 1 47.00 627.30 Tm (src/utils/tvmOptionsEngine.test.ts) Tj ET
+BT /F1 6.80 Tf 0.102 0.129 0.169 rg 1 0 0 1 253.00 627.30 Tm (TVM convergence to BSM, directional call/put momentum edge, additive attribution, DTE decay, bull/bear) Tj ET
+BT /F1 6.80 Tf 0.102 0.129 0.169 rg 1 0 0 1 253.00 618.20 Tm (calibration, NaN-free matrices.) Tj ET
+q
+0.965 0.973 0.984 rg
+42.00 590.30 528.00 23.20 re
+f
+Q
+q 0.831 0.859 0.894 RG 0.35 w 42.00 590.30 m 570.00 590.30 l S Q
+BT /F2 6.80 Tf 0.043 0.071 0.125 rg 1 0 0 1 47.00 604.10 Tm (src/utils/tradePerformanceAnalytics.test.ts) Tj ET
+BT /F1 6.80 Tf 0.102 0.129 0.169 rg 1 0 0 1 253.00 604.10 Tm (Realized vs unrealized PnL aggregation, win/loss ratio, profit factor, daily/weekly frequency bucketing,) Tj ET
+BT /F1 6.80 Tf 0.102 0.129 0.169 rg 1 0 0 1 253.00 595.00 Tm (ticker scoping.) Tj ET
+q
+1.000 1.000 1.000 rg
+42.00 575.80 528.00 14.50 re
+f
+Q
+q 0.831 0.859 0.894 RG 0.35 w 42.00 575.80 m 570.00 575.80 l S Q
+BT /F2 6.80 Tf 0.043 0.071 0.125 rg 1 0 0 1 47.00 580.90 Tm (src/utils/tradeTimelineMapper.test.ts) Tj ET
+BT /F1 6.80 Tf 0.102 0.129 0.169 rg 1 0 0 1 253.00 580.90 Tm (Plotting closed winning/losing trades and active positions at exact ISO dates and price levels.) Tj ET
+q
+0.965 0.973 0.984 rg
+42.00 561.30 528.00 14.50 re
+f
+Q
+q 0.831 0.859 0.894 RG 0.35 w 42.00 561.30 m 570.00 561.30 l S Q
+BT /F2 6.80 Tf 0.043 0.071 0.125 rg 1 0 0 1 47.00 566.40 Tm (src/test/hftEngine.test.ts) Tj ET
+BT /F1 6.80 Tf 0.102 0.129 0.169 rg 1 0 0 1 253.00 566.40 Tm (HFT microstructure simulation strategies, equity curves, and summary metrics.) Tj ET
+q
+1.000 1.000 1.000 rg
+42.00 546.80 528.00 14.50 re
+f
+Q
+q 0.831 0.859 0.894 RG 0.35 w 42.00 546.80 m 570.00 546.80 l S Q
+BT /F2 6.80 Tf 0.043 0.071 0.125 rg 1 0 0 1 47.00 551.90 Tm (src/services/api/api.modular.test.ts) Tj ET
+BT /F1 6.80 Tf 0.102 0.129 0.169 rg 1 0 0 1 253.00 551.90 Tm (ApiClient retry/dedup/cache behavior, safeJsonParse fallbacks, and modular API facade exports.) Tj ET
+q
+0.965 0.973 0.984 rg
+42.00 532.30 528.00 14.50 re
+f
+Q
+q 0.831 0.859 0.894 RG 0.35 w 42.00 532.30 m 570.00 532.30 l S Q
+BT /F2 6.80 Tf 0.043 0.071 0.125 rg 1 0 0 1 47.00 537.40 Tm (src/services/__tests__/dataAuthenticity.test.ts) Tj ET
+BT /F1 6.80 Tf 0.102 0.129 0.169 rg 1 0 0 1 253.00 537.40 Tm (Authentic market data labeling and explicit model-estimate fallbacks when live chains are unavailable.) Tj ET
+q
+1.000 1.000 1.000 rg
+42.00 517.80 528.00 14.50 re
+f
+Q
+q 0.831 0.859 0.894 RG 0.35 w 42.00 517.80 m 570.00 517.80 l S Q
+BT /F2 6.80 Tf 0.043 0.071 0.125 rg 1 0 0 1 47.00 522.90 Tm (src/services/api.test.ts  |  cn.test.ts  |  StatCard.test.tsx) Tj ET
+BT /F1 6.80 Tf 0.102 0.129 0.169 rg 1 0 0 1 253.00 522.90 Tm (API facade contracts, Tailwind class-merge utility, and core UI stat card rendering.) Tj ET
+BT /F1 7.90 Tf 0.376 0.424 0.490 rg 1 0 0 1 42.00 508.80 Tm (Verification gates: `npm run lint` \(tsc --noEmit\) confirms zero TypeScript errors across all 193 frontend files; `npm run build` compiles the Vite SPA and) Tj ET
+BT /F1 7.90 Tf 0.376 0.424 0.490 rg 1 0 0 1 42.00 497.40 Tm (esbuild Express server bundle cleanly.) Tj ET
+BT /F2 9.60 Tf 0.043 0.071 0.125 rg 1 0 0 1 42.00 475.00 Tm (Honest Assessment of Current Limitations) Tj ET
+q
+0.749 0.439 0.039 rg
+46.70 464.60 m
+46.70 464.60 l
+47.64 464.60 48.40 465.36 48.40 466.30 c
+48.40 466.30 l
+48.40 467.24 47.64 468.00 46.70 468.00 c
+46.70 468.00 l
+45.76 468.00 45.00 467.24 45.00 466.30 c
+45.00 466.30 l
+45.00 465.36 45.76 464.60 46.70 464.60 c
+h
+f
+Q
+BT /F2 7.90 Tf 0.043 0.071 0.125 rg 1 0 0 1 54.00 463.00 Tm (News & Vol Not Persisted in SQLite: ) Tj ET
+BT /F1 7.90 Tf 0.102 0.129 0.169 rg 1 0 0 1 187.23 463.00 Tm (quant_ledger.db stores only trade records \(active_trades, closed_trades, ledger_meta\). Historical news catalysts,) Tj ET
+BT /F1 7.90 Tf 0.102 0.129 0.169 rg 1 0 0 1 54.00 452.20 Tm (noise ratios, and daily TVM volatility snapshots are not archived for empirical backtesting.) Tj ET
+q
+0.749 0.439 0.039 rg
+46.70 440.20 m
+46.70 440.20 l
+47.64 440.20 48.40 440.96 48.40 441.90 c
+48.40 441.90 l
+48.40 442.84 47.64 443.60 46.70 443.60 c
+46.70 443.60 l
+45.76 443.60 45.00 442.84 45.00 441.90 c
+45.00 441.90 l
+45.00 440.96 45.76 440.20 46.70 440.20 c
+h
+f
+Q
+BT /F2 7.90 Tf 0.043 0.071 0.125 rg 1 0 0 1 54.00 438.60 Tm (Trade Journal Uses Split State: ) Tj ET
+BT /F1 7.90 Tf 0.102 0.129 0.169 rg 1 0 0 1 170.02 438.60 Tm (QuantTraderBrain maintains legacy summary counters in memory alongside actual closedTrades rows unless hydrated) Tj ET
+BT /F1 7.90 Tf 0.102 0.129 0.169 rg 1 0 0 1 54.00 427.80 Tm (from /api/ledger/trades, creating a potential mismatch if un-synced.) Tj ET
+q
+0.749 0.439 0.039 rg
+46.70 415.80 m
+46.70 415.80 l
+47.64 415.80 48.40 416.56 48.40 417.50 c
+48.40 417.50 l
+48.40 418.44 47.64 419.20 46.70 419.20 c
+46.70 419.20 l
+45.76 419.20 45.00 418.44 45.00 417.50 c
+45.00 417.50 l
+45.00 416.56 45.76 415.80 46.70 415.80 c
+h
+f
+Q
+BT /F2 7.90 Tf 0.043 0.071 0.125 rg 1 0 0 1 54.00 414.20 Tm (Decision Model Disconnect: ) Tj ET
+BT /F1 7.90 Tf 0.102 0.129 0.169 rg 1 0 0 1 156.14 414.20 Tm (NewsCatalystView and TimeVolMomentumOptionsEngine compute rich signals, yet their outputs are not yet hard-wired into) Tj ET
+BT /F1 7.90 Tf 0.102 0.129 0.169 rg 1 0 0 1 54.00 403.40 Tm (QuantTraderBrain entry gating, dynamic Kelly penalties, or automated hedge proposals.) Tj ET
+q
+0.749 0.439 0.039 rg
+46.70 391.40 m
+46.70 391.40 l
+47.64 391.40 48.40 392.16 48.40 393.10 c
+48.40 393.10 l
+48.40 394.04 47.64 394.80 46.70 394.80 c
+46.70 394.80 l
+45.76 394.80 45.00 394.04 45.00 393.10 c
+45.00 393.10 l
+45.00 392.16 45.76 391.40 46.70 391.40 c
+h
+f
+Q
+BT /F2 7.90 Tf 0.043 0.071 0.125 rg 1 0 0 1 54.00 389.80 Tm (Central Bank & Regional Feed Gaps: ) Tj ET
+BT /F1 7.90 Tf 0.102 0.129 0.169 rg 1 0 0 1 187.64 389.80 Tm (Direct feeds exist for Fed, SEC, CFTC, ECB, and BoE, but Bank of Canada, Bank of Japan, RBI, SNB, and direct) Tj ET
+BT /F1 7.90 Tf 0.102 0.129 0.169 rg 1 0 0 1 54.00 379.00 Tm (SEC 8-K/13D filing streams are not yet individually wired.) Tj ET
+BT /F2 9.60 Tf 0.043 0.071 0.125 rg 1 0 0 1 42.00 361.40 Tm (Recommended 3-Phase Engineering Roadmap) Tj ET
+q
+0.043 0.071 0.125 rg
+42.00 332.90 528.00 16.50 re
+f
+Q
+BT /F2 6.70 Tf 1.000 1.000 1.000 rg 1 0 0 1 47.00 338.40 Tm (Phase) Tj ET
+BT /F2 6.70 Tf 1.000 1.000 1.000 rg 1 0 0 1 141.00 338.40 Tm (Target Upgrades) Tj ET
+BT /F2 6.70 Tf 1.000 1.000 1.000 rg 1 0 0 1 411.00 338.40 Tm (Expected Impact) Tj ET
+q
+1.000 1.000 1.000 rg
+42.00 300.60 528.00 32.30 re
+f
+Q
+q 0.831 0.859 0.894 RG 0.35 w 42.00 300.60 m 570.00 300.60 l S Q
+BT /F2 6.80 Tf 0.043 0.071 0.125 rg 1 0 0 1 47.00 323.50 Tm (Phase 1: Data Depth &) Tj ET
+BT /F2 6.80 Tf 0.043 0.071 0.125 rg 1 0 0 1 47.00 314.40 Tm (Global Wires) Tj ET
+BT /F1 6.80 Tf 0.102 0.129 0.169 rg 1 0 0 1 141.00 323.50 Tm (Add BoC, BoJ, RBI, SNB, IMF/BIS & SEC 8-K/13D RSS feeds; cluster duplicate) Tj ET
+BT /F1 6.80 Tf 0.102 0.129 0.169 rg 1 0 0 1 141.00 314.40 Tm (syndicated stories with source consensus counts; add SQLite news_events,) Tj ET
+BT /F1 6.80 Tf 0.102 0.129 0.169 rg 1 0 0 1 141.00 305.30 Tm (news_ticker_impacts, ohlcv_cache & tvm_snapshots tables.) Tj ET
+BT /F1 6.80 Tf 0.102 0.129 0.169 rg 1 0 0 1 411.00 323.50 Tm (Native global session coverage + historical archive) Tj ET
+BT /F1 6.80 Tf 0.102 0.129 0.169 rg 1 0 0 1 411.00 314.40 Tm (for IV Rank / IV Percentile & catalyst backtests.) Tj ET
+q
+0.965 0.973 0.984 rg
+42.00 268.30 528.00 32.30 re
+f
+Q
+q 0.831 0.859 0.894 RG 0.35 w 42.00 268.30 m 570.00 268.30 l S Q
+BT /F2 6.80 Tf 0.043 0.071 0.125 rg 1 0 0 1 47.00 291.20 Tm (Phase 2: Unified) Tj ET
+BT /F2 6.80 Tf 0.043 0.071 0.125 rg 1 0 0 1 47.00 282.10 Tm (Decision Engine) Tj ET
+BT /F1 6.80 Tf 0.102 0.129 0.169 rg 1 0 0 1 141.00 291.20 Tm (Feed CATALYST_SIGNAL events and live TVM Momentum Score / Effective Vol) Tj ET
+BT /F1 6.80 Tf 0.102 0.129 0.169 rg 1 0 0 1 141.00 282.10 Tm (directly into QuantTraderBrain entry gates and Kelly sizing; block counter-momentum) Tj ET
+BT /F1 6.80 Tf 0.102 0.129 0.169 rg 1 0 0 1 141.00 273.00 Tm (longs in crash-skew regimes; close the 24h/5d news-to-return feedback loop.) Tj ET
+BT /F1 6.80 Tf 0.102 0.129 0.169 rg 1 0 0 1 411.00 291.20 Tm (Closes the loop from live data -> calibrated signal ->) Tj ET
+BT /F1 6.80 Tf 0.102 0.129 0.169 rg 1 0 0 1 411.00 282.10 Tm (risk-adjusted sizing -> empirical learning.) Tj ET
+q
+1.000 1.000 1.000 rg
+42.00 236.00 528.00 32.30 re
+f
+Q
+q 0.831 0.859 0.894 RG 0.35 w 42.00 236.00 m 570.00 236.00 l S Q
+BT /F2 6.80 Tf 0.043 0.071 0.125 rg 1 0 0 1 47.00 258.90 Tm (Phase 3: Portfolio Risk) Tj ET
+BT /F2 6.80 Tf 0.043 0.071 0.125 rg 1 0 0 1 47.00 249.80 Tm (& Asset Expansion) Tj ET
+BT /F1 6.80 Tf 0.102 0.129 0.169 rg 1 0 0 1 141.00 258.90 Tm (Expand curated universe with NSE/BSE India, LatAm, sovereign yields \(2Y/10Y/30Y,) Tj ET
+BT /F1 6.80 Tf 0.102 0.129 0.169 rg 1 0 0 1 141.00 249.80 Tm (Bund, Gilt, JGB\) & FX crosses; auto-propose TVM-priced protective put) Tj ET
+BT /F1 6.80 Tf 0.102 0.129 0.169 rg 1 0 0 1 141.00 240.70 Tm (spreads/collars on concentrated positions; add D3 Trade Journal breakdown.) Tj ET
+BT /F1 6.80 Tf 0.102 0.129 0.169 rg 1 0 0 1 411.00 258.90 Tm (Institutional multi-asset coverage and actionable) Tj ET
+BT /F1 6.80 Tf 0.102 0.129 0.169 rg 1 0 0 1 411.00 249.80 Tm (defined-risk portfolio hedging.) Tj ET
+q
+0.043 0.071 0.125 rg
+0.055 0.588 0.400 RG
+0.60 w
+45.50 159.00 m
+566.50 159.00 l
+568.43 159.00 570.00 160.57 570.00 162.50 c
+570.00 219.50 l
+570.00 221.43 568.43 223.00 566.50 223.00 c
+45.50 223.00 l
+43.57 223.00 42.00 221.43 42.00 219.50 c
+42.00 162.50 l
+42.00 160.57 43.57 159.00 45.50 159.00 c
+h
+B
+Q
+q
+0.055 0.588 0.400 rg
+42.00 220.40 528.00 2.60 re
+f
+Q
+BT /F2 7.90 Tf 0.055 0.588 0.400 rg 1 0 0 1 53.00 209.50 Tm (QUICK SOURCE-FILE INDEX) Tj ET
+BT /F3 6.70 Tf 0.860 0.910 0.960 rg 1 0 0 1 53.00 198.00 Tm (Frontend: src/App.tsx  |  Terminal: src/components/terminal/TradingTerminalView.tsx  |  Quant Workbench:) Tj ET
+BT /F3 6.70 Tf 0.860 0.910 0.960 rg 1 0 0 1 53.00 188.50 Tm (src/components/quant/QuantAnalysisWorkspace.tsx  |  TVM Options: src/utils/tvmOptionsEngine.ts  |  Gateway: backend/server.ts) Tj ET
+BT /F3 6.70 Tf 0.860 0.910 0.960 rg 1 0 0 1 53.00 179.00 Tm (|  Python Core: backend/server.py & python/*.py  |  News: python/news_scanner.py \(23 feeds\)  |  SQLite:) Tj ET
+BT /F3 6.70 Tf 0.860 0.910 0.960 rg 1 0 0 1 53.00 169.50 Tm (python/ledger_store.py -> backend/quant_ledger.db) Tj ET
+q 0.831 0.859 0.894 RG 0.5 w 42.00 37.0 m 570.00 37.0 l S Q
+BT /F1 6.7 Tf 0.550 0.600 0.665 rg 1 0 0 1 42.00 25.0 Tm (QuantTrade Pro  |  Educational & Academic Research Platform  |  December 2026) Tj ET
+BT /F1 6.7 Tf 0.550 0.600 0.665 rg 1 0 0 1 537.77 25.0 Tm (Page 9 of 9) Tj ET
+endstream
+endobj
+23 0 obj
+<< /Type /Page /Parent 5 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 1 0 R /F2 2 0 R /F3 3 0 R /F4 4 0 R >> >> /Contents 22 0 R >>
+endobj
+24 0 obj
+<< /Title (QuantTrade Pro - System Architecture & Technical Guide) /Author (QuantTrade Pro Engineering) /Subject (Full-Stack Quantitative Trading Platform Architecture) /Creator (QuantTrade Pro Documentation Engine) >>
+endobj
+25 0 obj
+<< /Type /Catalog /Pages 5 0 R >>
+endobj
+xref
+0 26
+0000000000 65535 f 
+0000000015 00000 n 
+0000000112 00000 n 
+0000000214 00000 n 
+0000000309 00000 n 
+0000000409 00000 n 
+0000000523 00000 n 
+0000009229 00000 n 
+0000009385 00000 n 
+0000030352 00000 n 
+0000030508 00000 n 
+0000045418 00000 n 
+0000045576 00000 n 
+0000057976 00000 n 
+0000058134 00000 n 
+0000070450 00000 n 
+0000070608 00000 n 
+0000084330 00000 n 
+0000084488 00000 n 
+0000099752 00000 n 
+0000099910 00000 n 
+0000112903 00000 n 
+0000113061 00000 n 
+0000125288 00000 n 
+0000125446 00000 n 
+0000125681 00000 n 
+trailer
+<< /Size 26 /Root 25 0 R /Info 24 0 R >>
+startxref
+125731
+%%EOF

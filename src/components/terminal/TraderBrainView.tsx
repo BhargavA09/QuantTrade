@@ -50,6 +50,7 @@ export const TraderBrainView: React.FC<TraderBrainViewProps> = ({
   const [activeLedgerTab, setActiveLedgerTab] = useState<'mistakes' | 'successes'>('mistakes');
   const [activeSection, setActiveSection] = useState<'all' | 'intraday' | 'correlation' | 'risk' | 'ledger' | 'factors'>('all');
   const [isSimulating, setIsSimulating] = useState(false);
+  const [confirmReset, setConfirmReset] = useState(false);
   const [notification, setNotification] = useState<string | null>(null);
 
   useEffect(() => {
@@ -86,11 +87,10 @@ export const TraderBrainView: React.FC<TraderBrainViewProps> = ({
   };
 
   const handleReset = () => {
-    if (window.confirm("Reset trader learning brain back to baseline seed?")) {
-      quantTraderBrain.resetToBaseline();
-      setNotification("Reset trader brain to baseline initial state.");
-      setTimeout(() => setNotification(null), 4000);
-    }
+    quantTraderBrain.resetToBaseline();
+    setConfirmReset(false);
+    setNotification("Reset trader brain to baseline initial state.");
+    setTimeout(() => setNotification(null), 4000);
   };
 
   const factorMeta: Record<string, { label: string; desc: string; color: string }> = {
@@ -236,12 +236,29 @@ export const TraderBrainView: React.FC<TraderBrainViewProps> = ({
             <div className="text-sm font-bold text-rose-400 font-mono">
               -{brainState.stats.maxDrawdown.toFixed(1)}% Max
             </div>
-            <button
-              onClick={handleReset}
-              className="text-[10px] text-zinc-500 hover:text-zinc-300 text-left underline underline-offset-2 mt-1"
-            >
-              Reset Brain Seed
-            </button>
+            {confirmReset ? (
+              <div className="flex items-center gap-2 mt-1">
+                <button
+                  onClick={handleReset}
+                  className="text-[10px] font-medium px-2 py-0.5 rounded bg-rose-600 hover:bg-rose-500 text-white"
+                >
+                  Confirm
+                </button>
+                <button
+                  onClick={() => setConfirmReset(false)}
+                  className="text-[10px] text-zinc-400 hover:text-zinc-200"
+                >
+                  Cancel
+                </button>
+              </div>
+            ) : (
+              <button
+                onClick={() => setConfirmReset(true)}
+                className="text-[10px] text-zinc-500 hover:text-zinc-300 text-left underline underline-offset-2 mt-1"
+              >
+                Reset Brain Seed
+              </button>
+            )}
           </div>
         </div>
       </div>

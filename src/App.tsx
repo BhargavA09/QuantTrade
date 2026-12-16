@@ -1,24 +1,22 @@
-import React, { useState, useEffect } from 'react';
-import { 
-  TrendingUp, 
-  TrendingDown, 
-  Brain, 
-  BarChart3, 
-  Newspaper, 
-  History, 
-  Radio, 
-  Sparkles, 
-  Target, 
-  Sliders, 
-  RotateCw,
+import React, { useState, useEffect, useCallback } from 'react';
+import {
+  TrendingUp,
+  Brain,
+  BarChart3,
+  Newspaper,
+  History,
+  Target,
   Search,
-  ArrowUpRight,
   ShieldCheck,
-  ShieldAlert,
   Scale,
-  FileText
+  FileText,
+  Building2,
+  Menu,
+  X,
+  ChevronRight,
 } from 'lucide-react';
 import { TradingTerminalView } from './components/terminal/TradingTerminalView';
+import { BrokerageWorkspace } from './components/broker/BrokerageWorkspace';
 import { QuantAnalysisWorkspace } from './components/quant/QuantAnalysisWorkspace';
 import { AnalystSuiteWorkspace } from './components/analyst/AnalystSuiteWorkspace';
 import { IntradaySuggestiveTradeView } from './components/terminal/IntradaySuggestiveTradeView';
@@ -31,39 +29,83 @@ import { TermsAndConditionsView } from './components/legal/TermsAndConditionsVie
 import { QuickCommandPalette } from './components/navigation/QuickCommandPalette';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { OfflineConnectivityBanner } from './components/OfflineConnectivityBanner';
+import { ToastProvider, useToast } from './components/ui/ToastProvider';
 import { quantTraderBrain, TraderBrainState } from './services/QuantTraderBrain';
-import { continuousLearningService } from './services/continuousLearningService';
 import { securityVaultService, VaultState } from './services/securityVaultService';
+import { brokerService, BrokerStatus } from './services/brokerService';
+
+type AppTab = 'terminal' | 'broker' | 'quant' | 'analyst' | 'intraday' | 'brain' | 'news' | 'journal' | 'terms';
+
+const NAV_GROUPS: Array<{
+  label: string;
+  items: Array<{ id: AppTab; label: string; icon: React.ComponentType<{ className?: string }> }>;
+}> = [
+  {
+    label: 'Markets',
+    items: [
+      { id: 'terminal', label: 'Terminal', icon: BarChart3 },
+      { id: 'broker', label: 'Brokerage', icon: Building2 },
+      { id: 'intraday', label: 'Intraday Picks', icon: Target },
+    ],
+  },
+  {
+    label: 'Research',
+    items: [
+      { id: 'quant', label: 'Quant Analysis', icon: TrendingUp },
+      { id: 'analyst', label: 'AI Analyst', icon: FileText },
+      { id: 'news', label: 'Global News', icon: Newspaper },
+    ],
+  },
+  {
+    label: 'Portfolio',
+    items: [
+      { id: 'journal', label: 'Trade Log', icon: History },
+      { id: 'brain', label: 'Trader Brain', icon: Brain },
+    ],
+  },
+];
+
+const TAB_LABELS: Record<AppTab, string> = {
+  terminal: 'Terminal',
+  broker: 'Brokerage',
+  quant: 'Quant Analysis',
+  analyst: 'AI Analyst',
+  intraday: 'Intraday Picks',
+  brain: 'Trader Brain',
+  news: 'Global News',
+  journal: 'Trade Log',
+  terms: 'Terms & Disclaimers',
+};
 
 const getInitialTicker = (): string => {
   try {
     if (typeof window !== 'undefined') {
       const urlParams = new URLSearchParams(window.location.search);
       const urlTicker = urlParams.get('ticker') || urlParams.get('symbol');
-      if (urlTicker && urlTicker.trim()) {
-        return urlTicker.trim().toUpperCase();
-      }
+      if (urlTicker && urlTicker.trim()) return urlTicker.trim().toUpperCase();
       const saved = localStorage.getItem('quant_terminal_active_ticker');
-      if (saved && saved.trim()) {
-        return saved.trim().toUpperCase();
-      }
+      if (saved && saved.trim()) return saved.trim().toUpperCase();
     }
   } catch {
-    // fallback
+    // ignore storage errors
   }
   return 'NVDA';
 };
 
-export default function App() {
-  const [activeTab, setActiveTab] = useState<'terminal' | 'quant' | 'analyst' | 'intraday' | 'brain' | 'news' | 'journal' | 'terms'>('terminal');
+function AppShell() {
+  const { notify } = useToast();
+  const [activeTab, setActiveTab] = useState<AppTab>('terminal');
   const [selectedTicker, setSelectedTicker] = useState<string>(getInitialTicker);
+  const [pendingTerminalSubTab, setPendingTerminalSubTab] = useState<string | null>(null);
   const [brainState, setBrainState] = useState<TraderBrainState>(() => quantTraderBrain.getState());
-  const [isGlobalTearSheetOpen, setIsGlobalTearSheetOpen] = useState<boolean>(false);
-  const [isVaultModalOpen, setIsVaultModalOpen] = useState<boolean>(false);
   const [vaultState, setVaultState] = useState<VaultState>(() => securityVaultService.getState());
-  const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState<boolean>(false);
+  const [brokerStatus, setBrokerStatus] = useState<BrokerStatus>(() => brokerService.getStatusSnapshot());
+  const [isGlobalTearSheetOpen, setIsGlobalTearSheetOpen] = useState(false);
+  const [isVaultModalOpen, setIsVaultModalOpen] = useState(false);
+  const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState(false);
+  const [isMobileNavOpen, setIsMobileNavOpen] = useState(false);
 
-  const handleSelectTicker = (ticker: string) => {
+  const handleSelectTicker = useCallback((ticker: string) => {
     const clean = ticker.trim().toUpperCase();
     if (!clean) return;
     setSelectedTicker(clean);
@@ -74,353 +116,401 @@ export default function App() {
         url.searchParams.set('ticker', clean);
         window.history.replaceState({}, '', url.toString());
       }
-    } catch {}
-  };
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const navigateTo = useCallback((tab: AppTab) => {
+    setActiveTab(tab);
+    setIsMobileNavOpen(false);
+    if (typeof window !== 'undefined') {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  }, []);
 
   useEffect(() => {
     const unsubBrain = quantTraderBrain.subscribe(setBrainState);
     const unsubVault = securityVaultService.subscribe(setVaultState);
-    
-    // Global Cmd+K / Ctrl+K keyboard shortcut to open Quick Command Palette
+    const unsubBroker = brokerService.subscribe(setBrokerStatus);
+    brokerService.refreshStatus();
+
     const handleKeyDown = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         setIsCommandPaletteOpen((prev) => !prev);
+      } else if (e.key === 'Escape') {
+        setIsMobileNavOpen(false);
       }
     };
     window.addEventListener('keydown', handleKeyDown);
-
     return () => {
       unsubBrain();
       unsubVault();
+      unsubBroker();
       window.removeEventListener('keydown', handleKeyDown);
     };
   }, []);
 
-  return (
-    <div className="min-h-screen bg-zinc-950 text-zinc-100 font-sans antialiased selection:bg-emerald-500 selection:text-white flex flex-col justify-between">
-      {/* Offline Market Vault & Minimal Connectivity Banner */}
-      <OfflineConnectivityBanner />
+  const displayEquity = brokerStatus.connected && typeof brokerStatus.equity === 'number'
+    ? brokerStatus.equity
+    : brainState.stats.capital;
+  const displayLabel = brokerStatus.connected
+    ? brokerStatus.paper ? 'Alpaca Paper' : 'Alpaca Live'
+    : 'Paper Ledger';
 
-      {/* 1. Global Navigation & Branding Header */}
-      <header className="bg-zinc-900/90 border-b border-zinc-800 sticky top-0 z-50 backdrop-blur-md">
-        <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8">
-          <div className="flex flex-col md:flex-row md:items-center justify-between py-2.5 sm:py-3 gap-2.5 sm:gap-3">
-            
-            {/* Brand Logo & Session Summary */}
-            <div className="flex items-center justify-between sm:justify-start gap-3">
-              <div 
-                onClick={() => setActiveTab('terminal')}
-                className="flex items-center gap-2 cursor-pointer select-none group shrink-0"
-              >
-                <div className="bg-emerald-600 text-white font-black text-xs sm:text-sm px-2.5 py-1 rounded-lg tracking-tighter shadow-md group-hover:bg-emerald-500 transition-colors flex items-center gap-1.5">
-                  <Brain className="w-4 h-4" />
-                  QUANTTRADE
-                </div>
-              </div>
+  const SidebarContent = (
+    <div className="flex flex-col h-full bg-zinc-950 border-r border-zinc-800/90">
+      {/* Brand row */}
+      <div className="h-14 px-4 flex items-center justify-between border-b border-zinc-800/80 shrink-0">
+        <button
+          type="button"
+          onClick={() => navigateTo('terminal')}
+          className="text-base font-semibold tracking-tight text-zinc-50 whitespace-nowrap shrink-0 flex items-center gap-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 rounded"
+        >
+          <span className="w-6 h-6 rounded-md bg-emerald-600 text-white inline-flex items-center justify-center shrink-0">
+            <BarChart3 className="w-3.5 h-3.5" />
+          </span>
+          <span>QuantTrade</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setIsMobileNavOpen(false)}
+          className="lg:hidden p-1.5 text-zinc-400 hover:text-zinc-100 rounded-md"
+          aria-label="Close navigation"
+        >
+          <X className="w-4 h-4" />
+        </button>
+      </div>
 
-              <div className="flex sm:hidden items-center gap-2">
-                <PWAInstallButton />
-              </div>
-
-              <div className="hidden xl:flex items-center gap-2 pl-3 border-l border-zinc-800 text-xs font-mono tabular-nums text-zinc-400 whitespace-nowrap">
-                <span>Epoch D{brainState.stats.learningDay}</span>
-                <span aria-hidden="true">·</span>
-                <span>Win Rate <span className="text-emerald-400 font-semibold">{brainState.stats.winRate.toFixed(1)}%</span></span>
-              </div>
+      {/* Main Nav Groups */}
+      <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-5 custom-scrollbar">
+        {NAV_GROUPS.map((group) => (
+          <div key={group.label} className="space-y-1">
+            <div className="px-2.5 pb-1 text-[11px] font-medium text-zinc-500">
+              {group.label}
             </div>
-
-            {/* Streamlined Primary Navigation */}
-            <nav className="flex items-center gap-1 p-1 rounded-xl bg-zinc-950 border border-zinc-800 text-xs font-semibold tracking-tight overflow-x-auto no-scrollbar scroll-smooth">
-              <button
-                onClick={() => setActiveTab('terminal')}
-                className={`px-3 py-1.5 rounded-lg transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
-                  activeTab === 'terminal'
-                    ? 'bg-emerald-600 text-white'
-                    : 'text-zinc-400 hover:text-zinc-200'
-                }`}
-              >
-                <BarChart3 className="w-3.5 h-3.5" />
-                Terminal
-              </button>
-
-              <button
-                onClick={() => setActiveTab('quant')}
-                className={`px-3 py-1.5 rounded-lg transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
-                  activeTab === 'quant'
-                    ? 'bg-emerald-600 text-white'
-                    : 'text-zinc-400 hover:text-zinc-200'
-                }`}
-                title="Quantitative Time-Series Diagnostics, Strategy Backtester, Pairs Cointegration, MPT & Derivatives"
-              >
-                <TrendingUp className="w-3.5 h-3.5" />
-                Quant Analysis
-              </button>
-
-              <button
-                onClick={() => setActiveTab('analyst')}
-                className={`px-3 py-1.5 rounded-lg transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
-                  activeTab === 'analyst'
-                    ? 'bg-emerald-600 text-white'
-                    : 'text-zinc-400 hover:text-zinc-200'
-                }`}
-                title="Earnings Call Analyzer, Portfolio Rebalancer & MD&A Fraud Detector"
-              >
-                <FileText className="w-3.5 h-3.5" />
-                AI Analyst
-              </button>
-
-              <button
-                onClick={() => setActiveTab('intraday')}
-                className={`px-3 py-1.5 rounded-lg transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
-                  activeTab === 'intraday'
-                    ? 'bg-emerald-600 text-white'
-                    : 'text-zinc-400 hover:text-zinc-200'
-                }`}
-                title="Suggestive Intraday Trade Setups & Everyday Research"
-              >
-                <Target className="w-3.5 h-3.5" />
-                Intraday Picks
-              </button>
-
-              <button
-                onClick={() => setActiveTab('brain')}
-                className={`px-3 py-1.5 rounded-lg transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
-                  activeTab === 'brain'
-                    ? 'bg-indigo-600 text-white'
-                    : 'text-zinc-400 hover:text-zinc-200'
-                }`}
-              >
-                <Brain className="w-3.5 h-3.5" />
-                Trader Brain
-              </button>
-
-              <button
-                onClick={() => setActiveTab('news')}
-                className={`px-3 py-1.5 rounded-lg transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
-                  activeTab === 'news'
-                    ? 'bg-indigo-600 text-white'
-                    : 'text-zinc-400 hover:text-zinc-200'
-                }`}
-              >
-                <Newspaper className="w-3.5 h-3.5" />
-                Global News
-              </button>
-
-              <button
-                onClick={() => setActiveTab('journal')}
-                className={`px-3 py-1.5 rounded-lg transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
-                  activeTab === 'journal'
-                    ? 'bg-zinc-800 text-white'
-                    : 'text-zinc-400 hover:text-zinc-200'
-                }`}
-              >
-                <History className="w-3.5 h-3.5" />
-                Trade Log
-              </button>
-            </nav>
-
-            {/* Global Actions & Portfolio Balance Readout */}
-            <div className="flex items-center justify-between sm:justify-end gap-2.5">
-              {/* Quick Search & Command Palette Trigger (Cmd+K) */}
-              <button
-                onClick={() => setIsCommandPaletteOpen(true)}
-                className="flex items-center gap-2 px-2.5 sm:px-3 py-1.5 rounded-xl bg-zinc-950/80 hover:bg-zinc-800 border border-zinc-800 hover:border-zinc-700 text-xs text-zinc-400 hover:text-zinc-200 transition-all font-mono shadow-inner group"
-                title="Search any stock, ticker, model, or tool (⌘K / Ctrl+K)"
-              >
-                <Search className="w-3.5 h-3.5 text-zinc-500 group-hover:text-emerald-400 transition-colors" />
-                <span className="hidden md:inline text-zinc-400">Search</span>
-                <kbd className="hidden sm:inline text-[9px] bg-zinc-800 text-zinc-400 group-hover:text-zinc-200 px-1.5 py-0.5 rounded border border-zinc-700 font-sans font-bold">⌘K</kbd>
-              </button>
-
-              <div className="hidden sm:block">
-                <PWAInstallButton />
-              </div>
-
-              <button
-                onClick={() => setIsVaultModalOpen(true)}
-                className={`px-2.5 sm:px-3 py-1.5 rounded-xl border font-mono text-xs flex items-center gap-1.5 transition-all shadow-sm font-bold ${
-                  vaultState.isUnlocked
-                    ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40 hover:bg-emerald-500/25 shadow-emerald-950/40'
-                    : vaultState.isConfigured
-                      ? 'bg-cyan-500/15 text-cyan-300 border-cyan-500/40 hover:bg-cyan-500/25'
-                      : 'bg-zinc-900 text-zinc-300 border-zinc-700/60 hover:bg-zinc-800'
-                }`}
-                title="Institutional Security Enclave: AES-256-GCM Zero-Knowledge Key Vault & Threat Audit"
-              >
-                <ShieldCheck className={`w-3.5 h-3.5 ${vaultState.isUnlocked ? 'text-emerald-400' : 'text-cyan-400'}`} />
-                <span className="hidden sm:inline">Security Vault</span>
-                <span className="text-[9px] px-1.5 py-0.2 rounded font-sans uppercase font-bold bg-zinc-800/80">
-                  {vaultState.isUnlocked ? 'Unlocked' : vaultState.isConfigured ? 'AES-256' : 'Setup'}
-                </span>
-              </button>
-
-              <button
-                onClick={() => setIsGlobalTearSheetOpen(true)}
-                className="px-2.5 sm:px-3 py-1.5 rounded-xl bg-zinc-900 hover:bg-zinc-800 text-zinc-300 hover:text-white border border-zinc-700/60 font-mono text-xs flex items-center gap-1.5 transition-colors shadow-sm font-bold"
-                title="Open Executive Risk Tear Sheet & Report Generator"
-              >
-                <FileText className="w-3.5 h-3.5 text-emerald-400" />
-                <span className="inline">Risk Tear Sheet</span>
-                <span className="text-[9px] px-1.5 py-0.2 rounded bg-emerald-500/20 text-emerald-300 font-sans font-bold hidden sm:inline">PDF/CSV</span>
-              </button>
-
-              <div className="flex items-center gap-2 sm:gap-3 pl-2 border-l border-zinc-800">
-                <div className="text-right font-mono">
-                  <span className="text-[9px] sm:text-[10px] text-zinc-500 uppercase font-bold block">Portfolio</span>
-                  <span className="text-xs sm:text-sm font-black text-white">${brainState.stats.capital.toLocaleString()}</span>
-                </div>
-                <div className={`px-1.5 sm:px-2 py-0.5 sm:py-1 rounded text-[11px] sm:text-xs font-mono font-bold ${brainState.stats.netPnl >= 0 ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20' : 'bg-rose-500/10 text-rose-400 border border-rose-500/20'}`}>
-                  {brainState.stats.netPnl >= 0 ? '+' : ''}${brainState.stats.netPnl.toLocaleString()}
-                </div>
-              </div>
-            </div>
-
+            {group.items.map((item) => {
+              const Icon = item.icon;
+              const isActive = activeTab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => navigateTo(item.id)}
+                  className={`w-full min-h-[38px] px-2.5 py-2 rounded-lg text-sm font-medium flex items-center justify-between transition-colors whitespace-nowrap ${
+                    isActive
+                      ? 'bg-zinc-800/90 text-zinc-50'
+                      : 'text-zinc-400 hover:text-zinc-100 hover:bg-zinc-900'
+                  }`}
+                >
+                  <span className="flex items-center gap-2.5 min-w-0">
+                    <Icon className={`w-4 h-4 shrink-0 ${isActive ? 'text-emerald-400' : 'text-zinc-500'}`} />
+                    <span className="truncate">{item.label}</span>
+                  </span>
+                  {item.id === 'broker' && brokerStatus.connected && (
+                    <span className="text-[10px] font-mono text-emerald-400 shrink-0">Live</span>
+                  )}
+                </button>
+              );
+            })}
           </div>
-        </div>
-      </header>
+        ))}
 
-      {/* 2. Main Body Container */}
-      <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 w-full flex-1">
-        {activeTab === 'terminal' && (
-          <TradingTerminalView
-            selectedTicker={selectedTicker}
-            onSelectTicker={handleSelectTicker}
-            onNavigateToBrain={() => setActiveTab('brain')}
-          />
-        )}
-
-        {activeTab === 'quant' && (
-          <QuantAnalysisWorkspace
-            selectedTicker={selectedTicker}
-            onSelectTicker={handleSelectTicker}
-            onNavigateToTerminal={() => setActiveTab('terminal')}
-            onNavigateToAnalyst={() => setActiveTab('analyst')}
-          />
-        )}
-
-        {activeTab === 'analyst' && (
-          <AnalystSuiteWorkspace
-            selectedTicker={selectedTicker}
-            onSelectTicker={handleSelectTicker}
-            onNavigateToQuant={() => setActiveTab('quant')}
-          />
-        )}
-
-        {activeTab === 'intraday' && (
-          <IntradaySuggestiveTradeView
-            onNavigateToTerminal={(ticker) => {
-              handleSelectTicker(ticker);
-              setActiveTab('terminal');
+        {/* Quick Tools */}
+        <div className="pt-4 border-t border-zinc-800/80 space-y-1">
+          <div className="px-2.5 pb-1 text-[11px] font-medium text-zinc-500">Tools</div>
+          <button
+            type="button"
+            onClick={() => {
+              setIsMobileNavOpen(false);
+              setIsGlobalTearSheetOpen(true);
             }}
-            onTradeExecuted={(msg) => {
-              console.log('[QuantTrade Intraday Execution]', msg);
+            className="w-full min-h-[36px] px-2.5 py-1.5 rounded-lg text-xs font-medium text-zinc-400 hover:text-zinc-100 hover:bg-zinc-900 flex items-center gap-2.5 transition-colors whitespace-nowrap"
+          >
+            <FileText className="w-3.5 h-3.5 text-zinc-500 shrink-0" />
+            <span>Risk Tear Sheet</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setIsMobileNavOpen(false);
+              setIsVaultModalOpen(true);
             }}
-          />
-        )}
-
-        {activeTab === 'brain' && (
-          <TraderBrainView
-            selectedTicker={selectedTicker}
-            onSelectTicker={handleSelectTicker}
-            onNavigateToTerminal={() => setActiveTab('terminal')}
-            onNavigateToNews={() => setActiveTab('news')}
-          />
-        )}
-
-        {activeTab === 'news' && (
-          <NewsCatalystView
-            onSelectTicker={(ticker) => {
-              handleSelectTicker(ticker);
-              setActiveTab('terminal');
-            }}
-          />
-        )}
-
-        {activeTab === 'journal' && (
-          <TradeJournalView
-            onSelectTicker={(ticker) => {
-              handleSelectTicker(ticker);
-              setActiveTab('terminal');
-            }}
-          />
-        )}
-
-        {activeTab === 'terms' && (
-          <TermsAndConditionsView
-            onNavigateToTerminal={() => setActiveTab('terminal')}
-          />
-        )}
-      </main>
-
-      {/* 3. Streamlined Clean Institutional Footer with Educational & Legal Disclaimers */}
-      <footer className="bg-zinc-900 border-t border-zinc-800 py-6 mt-12">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-4">
-          <div className="flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-zinc-400">
-            <div className="flex items-center gap-2 flex-wrap">
-              <span className="font-bold text-white">QuantTrade Pro Intelligence Systems</span>
-              <span className="text-zinc-700">·</span>
-              <span>Open-source market data &amp; ML models powered by <a href="https://londonstrategicedge.com" target="_blank" rel="noreferrer" className="text-cyan-400 hover:underline font-mono">londonstrategicedge.com</a></span>
-            </div>
-
-            <div className="flex items-center gap-4 text-xs font-mono">
-              <button
-                onClick={() => setIsVaultModalOpen(true)}
-                className="text-cyan-400 hover:text-cyan-300 font-bold flex items-center gap-1 hover:underline"
-              >
-                <ShieldCheck className="w-3.5 h-3.5" />
-                <span>Security Vault &amp; Audit</span>
-              </button>
-              <button
-                onClick={() => setActiveTab('terms')}
-                className="text-amber-400 hover:text-amber-300 font-bold flex items-center gap-1 hover:underline"
-              >
-                <Scale className="w-3.5 h-3.5" />
-                <span>Terms &amp; Disclaimers</span>
-              </button>
-              <button
-                onClick={() => setIsGlobalTearSheetOpen(true)}
-                className="text-emerald-400 hover:text-emerald-300 flex items-center gap-1 hover:underline"
-              >
-                <FileText className="w-3.5 h-3.5" />
-                <span>Risk Tear Sheet</span>
-              </button>
-            </div>
-          </div>
-
-          <div className="pt-3 border-t border-zinc-800/80 flex flex-col md:flex-row items-center justify-between gap-2 text-[11px] text-zinc-500 font-sans">
-            <p className="text-center sm:text-left leading-relaxed">
-              <strong>Mandatory Notice:</strong> QuantTrade Pro and all associated algorithmic models, Fourier filters, and price trajectories are strictly for <strong>educational, academic, and research purposes only</strong>. Not registered investment, financial, or legal advice. No fiduciary relationship is formed. Past simulated performance does not guarantee future results.
-            </p>
-            <span className="shrink-0 text-zinc-600 font-mono text-[10px]">
-              &copy; 2026 QuantTrade Pro · Academic Research License
+            className="w-full min-h-[36px] px-2.5 py-1.5 rounded-lg text-xs font-medium text-zinc-400 hover:text-zinc-100 hover:bg-zinc-900 flex items-center justify-between transition-colors whitespace-nowrap"
+          >
+            <span className="flex items-center gap-2.5">
+              <ShieldCheck className={`w-3.5 h-3.5 shrink-0 ${vaultState.isUnlocked ? 'text-emerald-400' : 'text-zinc-500'}`} />
+              <span>Security Vault</span>
             </span>
-          </div>
+            <span className="text-[10px] text-zinc-500 font-mono">
+              {vaultState.isUnlocked ? 'Open' : vaultState.isConfigured ? 'Locked' : 'Setup'}
+            </span>
+          </button>
+          <a
+            href="./QuantTrade_Pro_Architecture_Guide.pdf"
+            download="QuantTrade_Pro_Architecture_Guide.pdf"
+            className="w-full min-h-[36px] px-2.5 py-1.5 rounded-lg text-xs font-medium text-zinc-400 hover:text-zinc-100 hover:bg-zinc-900 flex items-center gap-2.5 transition-colors whitespace-nowrap"
+          >
+            <FileText className="w-3.5 h-3.5 text-zinc-500 shrink-0" />
+            <span>Architecture PDF</span>
+          </a>
+          <button
+            type="button"
+            onClick={() => navigateTo('terms')}
+            className={`w-full min-h-[36px] px-2.5 py-1.5 rounded-lg text-xs font-medium flex items-center gap-2.5 transition-colors whitespace-nowrap ${
+              activeTab === 'terms'
+                ? 'bg-zinc-800/90 text-zinc-50'
+                : 'text-zinc-400 hover:text-zinc-100 hover:bg-zinc-900'
+            }`}
+          >
+            <Scale className="w-3.5 h-3.5 text-zinc-500 shrink-0" />
+            <span>Terms &amp; Notices</span>
+          </button>
         </div>
-      </footer>
+      </nav>
 
-      {/* Institutional Risk Tear Sheet Modal */}
+      {/* Account Snapshot Footer */}
+      <div className="p-3 border-t border-zinc-800/80 space-y-2.5 shrink-0">
+        <div className="px-2.5 py-2 rounded-lg bg-zinc-900/70 border border-zinc-800/80 flex items-center justify-between gap-2">
+          <div className="min-w-0">
+            <div className="text-[11px] text-zinc-500 truncate">{displayLabel}</div>
+            <div className="text-sm font-mono tabular-nums font-semibold text-zinc-100 truncate">
+              ${displayEquity.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => navigateTo('broker')}
+            className="text-xs font-medium text-emerald-400 hover:text-emerald-300 whitespace-nowrap shrink-0"
+          >
+            {brokerStatus.connected ? 'Manage' : 'Connect'}
+          </button>
+        </div>
+        <PWAInstallButton />
+      </div>
+    </div>
+  );
+
+  return (
+    <div className="min-h-screen bg-zinc-950 text-zinc-100 font-sans antialiased flex">
+      {/* Desktop Fixed Sidebar */}
+      <aside className="hidden lg:block w-56 shrink-0 sticky top-0 h-screen z-30">
+        {SidebarContent}
+      </aside>
+
+      {/* Mobile Slide-Over Drawer */}
+      {isMobileNavOpen && (
+        <div className="fixed inset-0 z-50 lg:hidden flex">
+          <div
+            className="fixed inset-0 bg-black/70 backdrop-blur-sm"
+            onClick={() => setIsMobileNavOpen(false)}
+          />
+          <aside className="relative w-64 max-w-[82vw] h-full z-10 shadow-2xl">
+            {SidebarContent}
+          </aside>
+        </div>
+      )}
+
+      {/* Right Column: Header + Main Content */}
+      <div className="flex-1 min-w-0 flex flex-col min-h-screen">
+        <OfflineConnectivityBanner />
+
+        {/* Compact Single-Row Top Header (56px) */}
+        <header className="h-14 sticky top-0 z-30 bg-zinc-950/90 backdrop-blur-md border-b border-zinc-800/80 px-3 sm:px-6 flex items-center justify-between gap-3">
+          {/* Left: Hamburger + Breadcrumb */}
+          <div className="flex items-center gap-2.5 min-w-0">
+            <button
+              type="button"
+              onClick={() => setIsMobileNavOpen(true)}
+              className="lg:hidden min-w-[38px] min-h-[38px] inline-flex items-center justify-center rounded-lg border border-zinc-800 bg-zinc-900 text-zinc-300 hover:text-white shrink-0"
+              aria-label="Open navigation menu"
+            >
+              <Menu className="w-4 h-4" />
+            </button>
+            <div className="flex items-center gap-1.5 text-sm min-w-0 whitespace-nowrap">
+              <span className="font-semibold text-zinc-100 truncate">{TAB_LABELS[activeTab]}</span>
+              {(activeTab === 'terminal' || activeTab === 'quant' || activeTab === 'analyst' || activeTab === 'broker') && (
+                <>
+                  <ChevronRight className="w-3.5 h-3.5 text-zinc-600 shrink-0 hidden sm:inline" />
+                  <span className="font-mono text-xs text-zinc-400 hidden sm:inline">{selectedTicker}</span>
+                </>
+              )}
+            </div>
+          </div>
+
+          {/* Right: Search + Account CTA */}
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setIsCommandPaletteOpen(true)}
+              className="min-h-[36px] px-2.5 sm:px-3 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-xs text-zinc-400 hover:text-zinc-200 inline-flex items-center gap-2 transition-colors whitespace-nowrap shrink-0"
+              title="Search ticker, workspace, or tool (Cmd+K / Ctrl+K)"
+            >
+              <Search className="w-3.5 h-3.5 shrink-0" />
+              <span className="hidden sm:inline">Search…</span>
+              <kbd className="hidden md:inline text-[10px] font-mono text-zinc-500 border border-zinc-700 px-1 rounded">
+                ⌘K
+              </kbd>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => navigateTo('broker')}
+              className={`min-h-[36px] px-3 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 border ${
+                brokerStatus.connected
+                  ? 'bg-emerald-600/15 border-emerald-500/40 text-emerald-300 hover:bg-emerald-600/25'
+                  : 'bg-emerald-600 border-emerald-600 text-white hover:bg-emerald-500'
+              }`}
+            >
+              <Building2 className="w-3.5 h-3.5 shrink-0" />
+              <span className="hidden sm:inline">
+                {brokerStatus.connected
+                  ? `$${displayEquity.toLocaleString('en-US', { maximumFractionDigits: 0 })}`
+                  : 'Connect Broker'}
+              </span>
+              <span className="sm:hidden">Broker</span>
+            </button>
+          </div>
+        </header>
+
+        {/* Main Workspace Container */}
+        <main className="flex-1 w-full max-w-[1440px] mx-auto px-3 sm:px-6 lg:px-8 py-5 min-w-0">
+          {activeTab === 'terminal' && (
+            <TradingTerminalView
+              selectedTicker={selectedTicker}
+              onSelectTicker={handleSelectTicker}
+              onNavigateToBrain={() => navigateTo('brain')}
+              externalSubTab={pendingTerminalSubTab}
+              onExternalSubTabHandled={() => setPendingTerminalSubTab(null)}
+            />
+          )}
+
+          {activeTab === 'broker' && (
+            <BrokerageWorkspace
+              selectedTicker={selectedTicker}
+              onSelectTicker={handleSelectTicker}
+              onNavigateToTerminal={() => navigateTo('terminal')}
+            />
+          )}
+
+          {activeTab === 'quant' && (
+            <QuantAnalysisWorkspace
+              selectedTicker={selectedTicker}
+              onSelectTicker={handleSelectTicker}
+              onNavigateToTerminal={() => navigateTo('terminal')}
+              onNavigateToAnalyst={() => navigateTo('analyst')}
+            />
+          )}
+
+          {activeTab === 'analyst' && (
+            <AnalystSuiteWorkspace
+              selectedTicker={selectedTicker}
+              onSelectTicker={handleSelectTicker}
+              onNavigateToQuant={() => navigateTo('quant')}
+            />
+          )}
+
+          {activeTab === 'intraday' && (
+            <IntradaySuggestiveTradeView
+              onNavigateToTerminal={(ticker) => {
+                handleSelectTicker(ticker);
+                navigateTo('terminal');
+              }}
+              onTradeExecuted={(msg) => {
+                notify(msg, 'success');
+              }}
+            />
+          )}
+
+          {activeTab === 'brain' && (
+            <TraderBrainView
+              selectedTicker={selectedTicker}
+              onSelectTicker={handleSelectTicker}
+              onNavigateToTerminal={() => navigateTo('terminal')}
+              onNavigateToNews={() => navigateTo('news')}
+            />
+          )}
+
+          {activeTab === 'news' && (
+            <NewsCatalystView
+              onSelectTicker={(ticker) => {
+                handleSelectTicker(ticker);
+                navigateTo('terminal');
+              }}
+            />
+          )}
+
+          {activeTab === 'journal' && (
+            <TradeJournalView
+              onSelectTicker={(ticker) => {
+                handleSelectTicker(ticker);
+                navigateTo('terminal');
+              }}
+            />
+          )}
+
+          {activeTab === 'terms' && (
+            <TermsAndConditionsView onNavigateToTerminal={() => navigateTo('terminal')} />
+          )}
+        </main>
+
+        {/* Quiet Institutional Footer */}
+        <footer className="border-t border-zinc-800/80 py-5 px-4 sm:px-6 lg:px-8 mt-auto">
+          <div className="max-w-[1440px] mx-auto flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-xs text-zinc-500">
+            <p className="leading-relaxed max-w-2xl">
+              QuantTrade Pro provides research analytics and optional Alpaca brokerage connectivity. Simulated and educational outputs are not investment advice.
+            </p>
+            <div className="flex flex-wrap items-center gap-4 shrink-0">
+              <button type="button" onClick={() => navigateTo('terms')} className="hover:text-zinc-300 transition-colors">
+                Terms
+              </button>
+              <a
+                href="./QuantTrade_Pro_Architecture_Guide.pdf"
+                download="QuantTrade_Pro_Architecture_Guide.pdf"
+                className="hover:text-zinc-300 transition-colors"
+              >
+                Architecture PDF
+              </a>
+              <span>&copy; 2026 QuantTrade Pro</span>
+            </div>
+          </div>
+        </footer>
+      </div>
+
+      {/* Modals & Command Palette */}
       <InstitutionalRiskTearSheet
         isOpen={isGlobalTearSheetOpen}
         onClose={() => setIsGlobalTearSheetOpen(false)}
         selectedTicker={selectedTicker}
       />
 
-      {/* Institutional Cryptographic Security Vault & Threat Audit Modal */}
       <InstitutionalSecurityVaultModal
         isOpen={isVaultModalOpen}
         onClose={() => setIsVaultModalOpen(false)}
       />
 
-      {/* Universal Quick Command Palette (Cmd+K / Ctrl+K) */}
       <QuickCommandPalette
         isOpen={isCommandPaletteOpen}
         onClose={() => setIsCommandPaletteOpen(false)}
         onSelectTicker={handleSelectTicker}
-        onNavigateTab={(tab) => setActiveTab(tab)}
+        onNavigateTab={(tab) => navigateTo(tab)}
+        onSelectTerminalSubTab={(subTab) => {
+          setPendingTerminalSubTab(subTab);
+          setActiveTab('terminal');
+          setIsMobileNavOpen(false);
+        }}
         onOpenVault={() => setIsVaultModalOpen(true)}
         onOpenTearSheet={() => setIsGlobalTearSheetOpen(true)}
       />
     </div>
+  );
+}
+
+export default function App() {
+  return (
+    <ToastProvider>
+      <AppShell />
+    </ToastProvider>
   );
 }

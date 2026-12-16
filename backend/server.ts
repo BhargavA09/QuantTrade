@@ -16,6 +16,20 @@ import {
   parseConstraintsWithGemini,
   synthesizeEarningsWithGemini,
 } from "./services/analystAiService";
+import {
+  handleBrokerAccount,
+  handleBrokerBars,
+  handleBrokerClosePosition,
+  handleBrokerConnect,
+  handleBrokerDisconnect,
+  handleBrokerOrderCancel,
+  handleBrokerOrderCreate,
+  handleBrokerOrdersList,
+  handleBrokerPositions,
+  handleBrokerQuote,
+  handleBrokerStatus,
+} from "./services/brokerService";
+import { registerMarketComplementRoutes } from "./services/marketComplementRoutes";
 
 console.log("🚀 QuantLab Initializing Full Python Backend Infrastructure...");
 
@@ -301,6 +315,23 @@ async function startServer() {
       return res.status(502).json({ success: false, error: err?.message || "Forensic audit orchestration failure" });
     }
   });
+
+  // Alpaca Markets Brokerage Proxy Routes (Paper & Live REST API v2)
+  app.use("/api/broker/connect", vaultLimiter);
+  app.get("/api/broker/status", handleBrokerStatus);
+  app.post("/api/broker/connect", handleBrokerConnect);
+  app.post("/api/broker/disconnect", handleBrokerDisconnect);
+  app.get("/api/broker/account", handleBrokerAccount);
+  app.get("/api/broker/positions", handleBrokerPositions);
+  app.delete("/api/broker/positions/:symbol", handleBrokerClosePosition);
+  app.get("/api/broker/orders", handleBrokerOrdersList);
+  app.post("/api/broker/orders", handleBrokerOrderCreate);
+  app.delete("/api/broker/orders/:orderId", handleBrokerOrderCancel);
+  app.get("/api/broker/quote/:symbol", handleBrokerQuote);
+  app.get("/api/broker/bars/:symbol", handleBrokerBars);
+
+  // Complement routes for /api/market/* endpoints not present in Python daemon
+  registerMarketComplementRoutes(app, callPythonJson);
 
   // Mount remaining /api domain onto the Python backend
   app.use("/api", proxyToPythonBackend);

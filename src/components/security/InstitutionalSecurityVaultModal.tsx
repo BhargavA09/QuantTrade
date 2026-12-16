@@ -34,6 +34,7 @@ import {
   VaultKeyItem,
   PassphraseEntropyResult
 } from '../../services/securityVaultService';
+import { useToast } from '../ui/ToastProvider';
 
 interface InstitutionalSecurityVaultModalProps {
   isOpen: boolean;
@@ -53,6 +54,7 @@ export const InstitutionalSecurityVaultModal: React.FC<InstitutionalSecurityVaul
   isOpen,
   onClose
 }) => {
+  const { notify } = useToast();
   const [vaultState, setVaultState] = useState<VaultState>(() => securityVaultService.getState());
   const [activeTab, setActiveTab] = useState<'vault' | 'audit'>('vault');
 
@@ -168,8 +170,9 @@ export const InstitutionalSecurityVaultModal: React.FC<InstitutionalSecurityVaul
         value: keyValue
       });
       setKeyValue('');
+      notify(`Saved encrypted key "${keyLabel}".`, 'success');
     } catch (err: any) {
-      alert(err.message);
+      notify(err.message || 'Could not save key.', 'error');
     }
   };
 
@@ -218,24 +221,25 @@ export const InstitutionalSecurityVaultModal: React.FC<InstitutionalSecurityVaul
     try {
       const json = securityVaultService.exportEncryptedBackup();
       setBackupExportStr(json);
+      notify('Encrypted vault backup generated.', 'success');
     } catch (err: any) {
-      alert(err.message);
+      notify(err.message || 'Could not generate backup.', 'error');
     }
   };
 
   const handleImportBackup = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!backupImportStr.trim() || !importPassphrase) {
-      alert('Please provide both the backup JSON and passphrase.');
+      notify('Please provide both the backup JSON and passphrase.', 'error');
       return;
     }
     try {
       await securityVaultService.importEncryptedBackup(backupImportStr.trim(), importPassphrase);
       setBackupImportStr('');
       setImportPassphrase('');
-      alert('Encrypted vault successfully imported and unlocked!');
+      notify('Encrypted vault successfully imported and unlocked.', 'success');
     } catch (err: any) {
-      alert(err.message);
+      notify(err.message || 'Failed to import encrypted backup.', 'error');
     }
   };
 
@@ -718,7 +722,7 @@ export const InstitutionalSecurityVaultModal: React.FC<InstitutionalSecurityVaul
                           <button
                             onClick={() => {
                               navigator.clipboard.writeText(backupExportStr);
-                              alert('Encrypted backup copied to clipboard!');
+                              notify('Encrypted backup copied to clipboard.', 'success');
                             }}
                             className="text-[10px] text-cyan-400 hover:underline font-mono"
                           >
