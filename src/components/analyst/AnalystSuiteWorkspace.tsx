@@ -400,7 +400,7 @@ export const AnalystSuiteWorkspace: React.FC<AnalystSuiteWorkspaceProps> = ({
         </div>
 
         {/* 3 Project Selector Tabs */}
-        <div className="flex items-center gap-1 p-1 bg-zinc-950 border border-zinc-800 rounded-lg overflow-x-auto no-scrollbar">
+        <div className="grid grid-cols-1 sm:inline-grid sm:grid-cols-3 gap-1 p-1 bg-zinc-950 border border-zinc-800 rounded-lg w-full sm:w-auto min-w-0">
           {[
             { id: 'earnings', label: '01. Earnings Call Analyzer', icon: MessageSquareText },
             { id: 'rebalancer', label: '02. Portfolio Rebalancer', icon: Scale },
@@ -412,14 +412,14 @@ export const AnalystSuiteWorkspace: React.FC<AnalystSuiteWorkspaceProps> = ({
                 key={tab.id}
                 onClick={() => setActiveModule(tab.id as AnalystModuleTab)}
                 className={cn(
-                  'px-3.5 py-2 rounded-md text-xs font-medium flex items-center gap-2 transition-colors whitespace-nowrap shrink-0',
+                  'min-h-[38px] sm:min-h-0 px-3.5 py-2 rounded-md text-xs font-medium flex items-center justify-center sm:justify-start gap-2 transition-colors whitespace-nowrap',
                   activeModule === tab.id
                     ? 'bg-emerald-600 text-white'
                     : 'text-zinc-400 hover:text-zinc-200'
                 )}
               >
-                <Icon className="w-3.5 h-3.5" />
-                {tab.label}
+                <Icon className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate">{tab.label}</span>
               </button>
             );
           })}
@@ -451,7 +451,7 @@ export const AnalystSuiteWorkspace: React.FC<AnalystSuiteWorkspaceProps> = ({
 
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
             {/* Left Input & SEC Loader (5 cols) */}
-            <div className="lg:col-span-5 bg-zinc-900 border border-zinc-800 rounded-xl p-4 sm:p-5 space-y-4">
+            <div className="lg:col-span-5 min-w-0 bg-zinc-900 border border-zinc-800 rounded-xl p-4 sm:p-5 space-y-4">
               <div className="flex items-center justify-between gap-2">
                 <div>
                   <h2 className="text-sm font-semibold text-white">Transcript &amp; Filing Input</h2>
@@ -530,7 +530,7 @@ export const AnalystSuiteWorkspace: React.FC<AnalystSuiteWorkspaceProps> = ({
             </div>
 
             {/* Right Results Panel (7 cols) */}
-            <div className="lg:col-span-7 space-y-6">
+            <div className="lg:col-span-7 min-w-0 space-y-6">
               {!earningsResult ? (
                 <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-8 text-center space-y-3">
                   <MessageSquareText className="w-8 h-8 text-zinc-500 mx-auto" />
@@ -671,7 +671,7 @@ export const AnalystSuiteWorkspace: React.FC<AnalystSuiteWorkspaceProps> = ({
         <div className="space-y-6">
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
             {/* Holdings & Plain English Mandate Builder (5 cols) */}
-            <div className="lg:col-span-5 bg-zinc-900 border border-zinc-800 rounded-xl p-4 sm:p-5 space-y-4">
+            <div className="lg:col-span-5 min-w-0 bg-zinc-900 border border-zinc-800 rounded-xl p-4 sm:p-5 space-y-4">
               <div className="flex items-center justify-between gap-2">
                 <div>
                   <h2 className="text-sm font-semibold text-white">Holdings &amp; English Mandate</h2>
@@ -808,7 +808,7 @@ export const AnalystSuiteWorkspace: React.FC<AnalystSuiteWorkspaceProps> = ({
             </div>
 
             {/* Pre-Trade Analytics & Exact Trade Slate (7 cols) */}
-            <div className="lg:col-span-7 space-y-6">
+            <div className="lg:col-span-7 min-w-0 space-y-6">
               {!rebalanceResult ? (
                 <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-8 text-center space-y-3">
                   <Scale className="w-8 h-8 text-zinc-500 mx-auto" />
@@ -987,7 +987,7 @@ export const AnalystSuiteWorkspace: React.FC<AnalystSuiteWorkspaceProps> = ({
 
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
             {/* Left SEC Filing Picker & MD&A Text Input (5 cols) */}
-            <div className="lg:col-span-5 bg-zinc-900 border border-zinc-800 rounded-xl p-4 sm:p-5 space-y-4">
+            <div className="lg:col-span-5 min-w-0 bg-zinc-900 border border-zinc-800 rounded-xl p-4 sm:p-5 space-y-4">
               <div className="flex items-center justify-between">
                 <div>
                   <h2 className="text-sm font-semibold text-white">SEC EDGAR Filing &amp; MD&amp;A Scanner</h2>
@@ -1079,7 +1079,7 @@ export const AnalystSuiteWorkspace: React.FC<AnalystSuiteWorkspaceProps> = ({
             </div>
 
             {/* Right Forensic Report Panel (7 cols) */}
-            <div className="lg:col-span-7 space-y-6">
+            <div className="lg:col-span-7 min-w-0 space-y-6">
               {!fraudResult ? (
                 <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-8 text-center space-y-3">
                   <FileText className="w-8 h-8 text-zinc-500 mx-auto" />

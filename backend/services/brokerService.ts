@@ -478,6 +478,146 @@ export async function handleBrokerOrderCancel(req: Request, res: Response) {
   return res.json({ success: true, canceledOrderId: orderId });
 }
 
+export function isAlpacaEquitiesSymbol(symbol: string): boolean {
+  const s = symbol.trim().toUpperCase();
+  if (!s) return false;
+  if (s.includes("=") || s.includes("^") || s.includes("-USD")) return false;
+  if (/\.(TO|V|L|AS|PA|DE|T|HK|AX|NS|SW|MI|MC)$/i.test(s)) return false;
+  return /^[A-Z][A-Z0-9.]{0,9}$/.test(s);
+}
+
+export interface BrokerSnapshotNormalized {
+  symbol: string;
+  source: string;
+  price: number;
+  previousClose: number;
+  change: number;
+  changePercent: number;
+  bid: number;
+  ask: number;
+  bidSize: number;
+  askSize: number;
+  spreadBps: number;
+  vwap: number;
+  volume: number;
+  high: number;
+  low: number;
+  open: number;
+  timestamp: string;
+}
+
+export async function fetchBrokerSnapshotData(
+  req: Request,
+  symbol: string
+): Promise<BrokerSnapshotNormalized | null> {
+  const { creds } = resolveBrokerCredentials(req);
+  const sym = symbol.trim().toUpperCase();
+  if (!creds || !isAlpacaEquitiesSymbol(sym)) return null;
+
+  const r = await alpacaFetch(
+    `${getDataBaseUrl()}/v2/stocks/${encodeURIComponent(sym)}/snapshot?feed=iex`,
+    creds
+  );
+  if (!r.ok || !r.data) return null;
+
+  const snap = r.data;
+  const bid = Number(snap?.latestQuote?.bp || 0);
+  const ask = Number(snap?.latestQuote?.ap || 0);
+  const mid = bid > 0 && ask > 0 ? (bid + ask) / 2 : 0;
+  const tradePrice = Number(snap?.latestTrade?.p || 0);
+  const price = tradePrice > 0 ? tradePrice : (mid > 0 ? mid : Number(snap?.dailyBar?.c || snap?.prevDailyBar?.c || 0));
+  if (!(price > 0)) return null;
+
+  const prevClose = Number(snap?.prevDailyBar?.c || price);
+  const change = price - prevClose;
+  const changePercent = prevClose > 0 ? (change / prevClose) * 100 : 0;
+  const spreadBps = bid > 0 && ask >= bid && mid > 0 ? ((ask - bid) / mid) * 10000 : 0;
+
+  return {
+    symbol: sym,
+    source: "Alpaca IEX Live",
+    price,
+    previousClose: prevClose,
+    change: Number(change.toFixed(4)),
+    changePercent: Number(changePercent.toFixed(2)),
+    bid,
+    ask,
+    bidSize: Number(snap?.latestQuote?.bs || 0),
+    askSize: Number(snap?.latestQuote?.as || 0),
+    spreadBps: Number(spreadBps.toFixed(2)),
+    vwap: Number(snap?.dailyBar?.vw || snap?.minuteBar?.vw || price),
+    volume: Number(snap?.dailyBar?.v || 0),
+    high: Number(snap?.dailyBar?.h || price),
+    low: Number(snap?.dailyBar?.l || price),
+    open: Number(snap?.dailyBar?.o || price),
+    timestamp: snap?.latestTrade?.t || snap?.latestQuote?.t || new Date().toISOString(),
+  };
+}
+
+export async function fetchBrokerBarsData(
+  req: Request,
+  symbol: string,
+  timeframe: string = "1Day",
+  limit: number = 120
+): Promise<Array<{ date: string; time: string; open: number; high: number; low: number; close: number; price: number; volume: number; vwap: number }> | null> {
+  const { creds } = resolveBrokerCredentials(req);
+  const sym = symbol.trim().toUpperCase();
+  if (!creds || !isAlpacaEquitiesSymbol(sym)) return null;
+
+  const allowedTf = ["1Min", "5Min", "15Min", "1Hour", "1Day", "1Week"];
+  const safeTf = allowedTf.includes(timeframe) ? timeframe : "1Day";
+  const safeLimit = Math.min(250, Math.max(10, limit));
+  const lookbackDays = safeTf === "1Day" ? Math.ceil(safeLimit * 1.65) : safeTf === "1Week" ? safeLimit * 8 : 14;
+  const start = new Date(Date.now() - lookbackDays * 86400 * 1000).toISOString();
+
+  const r = await alpacaFetch(
+    `${getDataBaseUrl()}/v2/stocks/${encodeURIComponent(sym)}/bars?timeframe=${safeTf}&limit=${safeLimit}&start=${encodeURIComponent(start)}&feed=iex`,
+    creds
+  );
+  if (!r.ok || !r.data || !Array.isArray(r.data.bars) || r.data.bars.length === 0) return null;
+
+  return r.data.bars.map((b: any) => {
+    const close = Number(b.c);
+    return {
+      date: String(b.t).split("T")[0],
+      time: String(b.t),
+      open: Number(b.o),
+      high: Number(b.h),
+      low: Number(b.l),
+      close,
+      price: close,
+      volume: Number(b.v || 0),
+      vwap: Number(b.vw || close),
+    };
+  });
+}
+
+export async function fetchBrokerPositionForSymbol(req: Request, symbol: string) {
+  const { creds } = resolveBrokerCredentials(req);
+  const sym = symbol.trim().toUpperCase();
+  if (!creds || !isAlpacaEquitiesSymbol(sym)) return null;
+
+  const r = await alpacaFetch<any>(
+    `${getTradingBaseUrl(creds.paper)}/v2/positions/${encodeURIComponent(sym)}`,
+    creds
+  );
+  if (!r.ok || !r.data) return null;
+
+  const p = r.data;
+  return {
+    symbol: p.symbol || sym,
+    side: p.side || "long",
+    qty: Number(p.qty || 0),
+    avgEntryPrice: Number(p.avg_entry_price || 0),
+    currentPrice: Number(p.current_price || 0),
+    marketValue: Number(p.market_value || 0),
+    costBasis: Number(p.cost_basis || 0),
+    unrealizedPl: Number(p.unrealized_pl || 0),
+    unrealizedPlpc: Number(p.unrealized_plpc || 0) * 100,
+    paper: creds.paper,
+  };
+}
+
 export async function handleBrokerQuote(req: Request, res: Response) {
   const creds = requireCreds(req, res);
   if (!creds) return;
@@ -487,40 +627,17 @@ export async function handleBrokerQuote(req: Request, res: Response) {
     return res.status(400).json({ success: false, error: "Invalid ticker symbol." });
   }
 
-  const r = await alpacaFetch(
-    `${getDataBaseUrl()}/v2/stocks/${encodeURIComponent(symbol)}/snapshot?feed=iex`,
-    creds
-  );
-  if (!r.ok || !r.data) {
-    return res.status(r.status || 502).json({
+  const snap = await fetchBrokerSnapshotData(req, symbol);
+  if (!snap) {
+    return res.status(502).json({
       success: false,
-      error: r.error || "Unable to fetch brokerage snapshot quote.",
+      error: "Unable to fetch brokerage snapshot quote for this symbol.",
     });
   }
 
-  const snap = r.data;
-  const price = Number(snap?.latestTrade?.p || snap?.dailyBar?.c || snap?.prevDailyBar?.c || 0);
-  const prevClose = Number(snap?.prevDailyBar?.c || price);
-  const change = price - prevClose;
-  const changePercent = prevClose > 0 ? (change / prevClose) * 100 : 0;
-
   return res.json({
     success: true,
-    source: "Alpaca IEX Live",
-    symbol,
-    price,
-    previousClose: prevClose,
-    change: Number(change.toFixed(2)),
-    changePercent: Number(changePercent.toFixed(2)),
-    bid: Number(snap?.latestQuote?.bp || 0),
-    ask: Number(snap?.latestQuote?.ap || 0),
-    bidSize: Number(snap?.latestQuote?.bs || 0),
-    askSize: Number(snap?.latestQuote?.as || 0),
-    volume: Number(snap?.dailyBar?.v || 0),
-    high: Number(snap?.dailyBar?.h || price),
-    low: Number(snap?.dailyBar?.l || price),
-    open: Number(snap?.dailyBar?.o || price),
-    timestamp: snap?.latestTrade?.t || snap?.latestQuote?.t || new Date().toISOString(),
+    ...snap,
   });
 }
 
@@ -538,29 +655,13 @@ export async function handleBrokerBars(req: Request, res: Response) {
   const allowedTf = ["1Min", "5Min", "15Min", "1Hour", "1Day", "1Week"];
   const safeTf = allowedTf.includes(timeframe) ? timeframe : "1Day";
 
-  const start = new Date(Date.now() - (safeTf === "1Day" ? 180 : 14) * 86400 * 1000).toISOString();
-  const r = await alpacaFetch(
-    `${getDataBaseUrl()}/v2/stocks/${encodeURIComponent(symbol)}/bars?timeframe=${safeTf}&limit=${limit}&start=${encodeURIComponent(start)}&feed=iex`,
-    creds
-  );
-  if (!r.ok || !r.data) {
-    return res.status(r.status || 502).json({
+  const bars = await fetchBrokerBarsData(req, symbol, safeTf, limit);
+  if (!bars) {
+    return res.status(502).json({
       success: false,
-      error: r.error || "Unable to fetch brokerage bars.",
+      error: "Unable to fetch brokerage bars.",
     });
   }
-
-  const bars = Array.isArray(r.data.bars)
-    ? r.data.bars.map((b: any) => ({
-        time: b.t,
-        open: Number(b.o),
-        high: Number(b.h),
-        low: Number(b.l),
-        close: Number(b.c),
-        volume: Number(b.v),
-        vwap: Number(b.vw || b.c),
-      }))
-    : [];
 
   return res.json({ success: true, symbol, timeframe: safeTf, source: "Alpaca IEX Live", bars });
 }

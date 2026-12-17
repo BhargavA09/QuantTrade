@@ -13,6 +13,7 @@
 import { offlineMarketVaultService } from '../offlineMarketVaultService';
 import { intradayStrategyEngine } from '../intradayStrategyEngine';
 import { quantTraderBrain } from '../QuantTraderBrain';
+import { brokerService } from '../brokerService';
 
 export interface LivePriceTick {
   ticker: string;
@@ -23,6 +24,11 @@ export interface LivePriceTick {
   volume: number;
   high: number;
   low: number;
+  bid?: number;
+  ask?: number;
+  spreadBps?: number;
+  vwap?: number;
+  source?: string;
   currency: string;
   exchange: string;
   latencyMs: number;
@@ -47,16 +53,65 @@ class LivePriceStreamService {
   private subscribedTickers: Set<string> = new Set([
     'NVDA', 'SHOP.TO', 'PLUG', 'SNDL', 'PSEC', 'SOFI', 'MARA', 'DNA', 'TSLA', 'AAPL', 'MSFT', 'PLTR', 'SPY', 'QQQ', 'BTC-USD', 'GC=F'
   ]);
+  private primaryTicker: string = 'NVDA';
   private lastPrices: Map<string, number> = new Map();
   private latestTicks: Map<string, LivePriceTick> = new Map();
   private isConnected: boolean = false;
   private pollInterval: any = null;
+  private brokerInterval: any = null;
   private reconnectTimer: any = null;
   private lastTickMs: number = Date.now();
   private latencyHistory: number[] = [32, 45, 28, 51];
 
   constructor() {
     this.startStreaming();
+    this.startBrokerSyncLoop();
+  }
+
+  private isUsEquity(symbol: string): boolean {
+    const s = symbol.trim().toUpperCase();
+    if (!s || s.includes('=') || s.includes('^') || s.includes('-USD')) return false;
+    return !/\.(TO|V|L|AS|PA|DE|T|HK|AX|NS)$/i.test(s);
+  }
+
+  private async pullPrimaryBrokerTick() {
+    const status = brokerService.getStatusSnapshot();
+    if (!status.connected || !this.isUsEquity(this.primaryTicker)) return;
+    const start = Date.now();
+    try {
+      const q = await brokerService.fetchQuote(this.primaryTicker);
+      if (q && q.price > 0) {
+        const spreadBps = q.bid > 0 && q.ask >= q.bid ? Number((((q.ask - q.bid) / q.price) * 10000).toFixed(2)) : 0;
+        this.dispatchTick({
+          ticker: q.symbol,
+          name: q.symbol,
+          price: q.price,
+          change: q.change,
+          changePercent: q.changePercent,
+          volume: q.volume,
+          high: q.high,
+          low: q.low,
+          bid: q.bid,
+          ask: q.ask,
+          spreadBps,
+          source: 'Alpaca IEX Live',
+          currency: 'USD',
+          exchange: 'ALPACA_IEX',
+          latencyMs: Math.max(10, Date.now() - start),
+          timestamp: q.timestamp,
+        });
+      }
+    } catch {
+      // Broker snapshot unavailable for symbol; multi-source stream continues
+    }
+  }
+
+  private startBrokerSyncLoop() {
+    if (typeof window === 'undefined') return;
+    if (this.brokerInterval) clearInterval(this.brokerInterval);
+    this.brokerInterval = setInterval(() => {
+      this.pullPrimaryBrokerTick();
+    }, 3000);
   }
 
   public getLatestTick(ticker: string): LivePriceTick | undefined {
@@ -88,7 +143,6 @@ class LivePriceStreamService {
     const hasNew = cleanList.some(t => !currentFront.includes(t));
 
     const nextSet = new Set<string>([...cleanList, ...Array.from(this.subscribedTickers)]);
-    // Keep Set bounded to 60 MRU tickers so SSE / polling stays fast and current
     this.subscribedTickers = new Set(Array.from(nextSet).slice(0, 60));
     return hasNew;
   }
@@ -112,10 +166,12 @@ class LivePriceStreamService {
   public setPrimaryTicker(ticker: string) {
     const clean = ticker.trim().toUpperCase();
     if (!clean) return;
+    this.primaryTicker = clean;
     const hasNew = this.promoteTickersToFront([clean]);
     if (this.ws && this.ws.readyState === WebSocket.OPEN) {
       this.ws.send(JSON.stringify({ type: 'SUBSCRIBE', ticker: clean }));
     }
+    this.pullPrimaryBrokerTick();
     this.fetchImmediateTick(clean);
     if (hasNew) {
       this.restartStream();
@@ -189,7 +245,6 @@ class LivePriceStreamService {
   private startStreaming() {
     if (typeof window === 'undefined') return;
 
-    // Connect WebSocket
     this.initWebSocket();
 
     const tickerParam = Array.from(this.subscribedTickers).slice(0, 28).join(',');
@@ -225,7 +280,6 @@ class LivePriceStreamService {
         this.eventSource?.close();
         this.eventSource = null;
 
-        // Fallback to fast polling
         this.startPollingFallback();
       };
     } catch {
@@ -253,7 +307,6 @@ class LivePriceStreamService {
       this.notifyStatus();
     }, 2500);
 
-    // Attempt to reconnect SSE every 25 seconds
     if (!this.reconnectTimer) {
       this.reconnectTimer = setTimeout(() => {
         this.reconnectTimer = null;

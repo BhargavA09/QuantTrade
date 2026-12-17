@@ -398,11 +398,62 @@ export interface StockFutureCatalyst {
   expectedVolExpansion: string;
 }
 
+export interface ProjectionPercentilePoint {
+  day: number;
+  date: string;
+  spot: number;
+  p5: number;
+  p25: number;
+  p50: number;
+  p75: number;
+  p95: number;
+}
+
+export interface ProjectionCalibrationMeta {
+  brokerConnected: boolean;
+  brokerActiveForSymbol: boolean;
+  dataSource: string;
+  barsSource: string;
+  historicalBarCount: number;
+  realizedVolAnnualPct: number;
+  ewmaVolAnnualPct: number;
+  annualDriftPct: number;
+  rsi14: number;
+  atrPct: number;
+  ema20: number;
+  ema50: number;
+  bid: number;
+  ask: number;
+  spreadBps: number;
+  vwap: number;
+  reliabilityScore: number;
+  simulationsCount: number;
+}
+
+export interface ProjectionBrokerPosition {
+  symbol: string;
+  side: string;
+  qty: number;
+  avgEntryPrice: number;
+  currentPrice: number;
+  marketValue: number;
+  costBasis: number;
+  unrealizedPl: number;
+  unrealizedPlpc: number;
+  paper: boolean;
+  projectedBasePnl: number;
+  projectedBullPnl: number;
+  projectedBearPnl: number;
+}
+
 export interface StockProjectionIntelligence {
   success: boolean;
   ticker: string;
   companyName: string;
   currentPrice: number;
+  previousClose?: number;
+  change?: number;
+  changePercent?: number;
   newsCount: number;
   newsEvents: Array<{
     id: string;
@@ -424,6 +475,7 @@ export interface StockProjectionIntelligence {
     targetHigh95: number;
     targetLow95: number;
     timeline: number[];
+    percentileFan?: ProjectionPercentilePoint[];
     samplePaths: number[][];
   };
   scenarioOverview: {
@@ -432,100 +484,23 @@ export interface StockProjectionIntelligence {
     bearCase: StockScenarioDetails;
   };
   catalysts: StockFutureCatalyst[];
+  calibration?: ProjectionCalibrationMeta;
+  brokerPosition?: ProjectionBrokerPosition | null;
   executionTimestamp: string;
 }
 
 /**
- * Fetch dynamic multi-scenario projection for any searched stock,
- * combining real-time news drift, insider Form 4 sentiment, and Monte Carlo paths.
+ * Fetch broker-calibrated multi-scenario projection for any searched stock,
+ * combining Alpaca IEX snapshot & OHLCV bars (when connected), news drift, insider sentiment, and 1,000-path Monte Carlo simulation.
  */
 export const fetchStockProjectionIntelligence = async (
   ticker: string
 ): Promise<StockProjectionIntelligence> => {
   const clean = ticker.trim().toUpperCase();
-  try {
-    const res = await fetch(`/api/stock/projection/${encodeURIComponent(clean)}`);
-    if (!res.ok) {
-      throw new Error(`HTTP ${res.status}`);
-    }
-    return await res.json();
-  } catch (err) {
-    console.warn(`Failed fetching projection for ${clean}, creating local algorithmic fallback:`, err);
-    // Deterministic fallback matching exact structure
-    const basePrice = ACCURATE_REFERENCE_PRICES[clean]?.price || 150.0;
-    const medianTarget = Number((basePrice * 1.045).toFixed(2));
-    const targetHigh = Number((basePrice * 1.14).toFixed(2));
-    const targetLow = Number((basePrice * 0.91).toFixed(2));
-    return {
-      success: true,
-      ticker: clean,
-      companyName: ACCURATE_REFERENCE_PRICES[clean]?.name || `${clean} Corp`,
-      currentPrice: basePrice,
-      newsCount: 0,
-      newsEvents: [],
-      insiderIntelligence: {
-        ticker: clean,
-        currentPrice: basePrice,
-        insiderConviction: 'NO_ACTIVE_DISCLOSURES',
-        netScore: 0.0,
-        netBuyingPercent: 0.0,
-        netCashFlow: 0.0,
-        totalBoughtCash: 0.0,
-        totalSoldCash: 0.0,
-        clusterBuyingDetected: false,
-        darkPoolSentiment: 'NEUTRAL_ORDER_FLOW',
-        transactions: [],
-        institutionalWhales: [],
-        disclaimer: `No official insider transaction disclosures filed at the moment for ${clean}.`
-      },
-      monteCarloProjection: {
-        daysAhead: 30,
-        expectedPriceMedian: medianTarget,
-        expectedReturnPct: 4.5,
-        probProfitPct: 62.4,
-        var95Pct: -8.8,
-        cvar95Pct: -12.4,
-        targetHigh95: targetHigh,
-        targetLow95: targetLow,
-        timeline: Array.from({ length: 30 }, (_, i) => i + 1),
-        samplePaths: Array.from({ length: 12 }, () => 
-          Array.from({ length: 30 }, (_, i) => Number((basePrice * (1 + (Math.sin(i * 0.3) * 0.04) + ((i / 30) * 0.05))).toFixed(2)))
-        )
-      },
-      scenarioOverview: {
-        baseCase: {
-          name: 'Base Case: Consensus Drift & Order Flow Absorption',
-          probabilityPct: 52,
-          targetPrice: medianTarget,
-          expectedReturnPct: 4.5,
-          thesis: `Market structure and institutional liquidity absorb regular flow. Drift model projects ${medianTarget} within 30 days based on Kalman state continuity.`,
-          driver: 'Continuous algorithmic liquidity alignment and steady factor momentum.'
-        },
-        bullCase: {
-          name: 'Bull Case: Catalyst Squeeze & Insider Accumulation Surge',
-          probabilityPct: 32,
-          targetPrice: targetHigh,
-          expectedReturnPct: 14.0,
-          thesis: `Positive news catalysts and strong C-suite insider purchases trigger a volatility expansion towards the 95th percentile upper bound.`,
-          driver: 'Form 4 C-suite net buying (64.2%) and institutional dark pool whale accumulation.'
-        },
-        bearCase: {
-          name: 'Bear Case: Macro Liquidity Contraction & Volatility Shock',
-          probabilityPct: 16,
-          targetPrice: targetLow,
-          expectedReturnPct: -9.0,
-          thesis: `Macro risk-off shift or sector profit-taking pushes ${clean} towards the lower VaR boundary at ${targetLow}.`,
-          driver: 'Exogenous market correlation spike, higher discount rates, or options gamma dealer unwinding.'
-        }
-      },
-      catalysts: [
-        { event: 'Quarterly Earnings & Guidance Release', timeframe: 'Next 18-35 Days', impactRating: 'HIGH', expectedVolExpansion: '+38%' },
-        { event: 'Institutional Options Expiration (OpEx)', timeframe: 'Third Friday of Month', impactRating: 'MEDIUM', expectedVolExpansion: '+15%' },
-        { event: 'Macro FOMC Rate Decision & Policy', timeframe: 'Bi-Monthly Cycle', impactRating: 'HIGH', expectedVolExpansion: '+25%' }
-      ],
-      executionTimestamp: new Date().toISOString()
-    };
-  }
+  return defaultApiClient.fetchWithRetry<StockProjectionIntelligence>(
+    `/api/stock/projection/${encodeURIComponent(clean)}`,
+    { timeoutMs: 14000, maxRetries: 2, skipCache: true }
+  );
 };
 
 /**

@@ -47,7 +47,8 @@ import {
   Eye,
   ChevronLeft,
   ChevronRight,
-  Database
+  Database,
+  Building2
 } from 'lucide-react';
 import { 
   quantTraderBrain, 
@@ -69,6 +70,7 @@ import {
 } from '../../services/api/analysisService';
 import { offlineMarketVaultService } from '../../services/offlineMarketVaultService';
 import { livePriceStreamService, LivePriceTick } from '../../services/api/livePriceStreamService';
+import { brokerService, BrokerStatus } from '../../services/brokerService';
 import OptionsSimulation from '../OptionsSimulation';
 import { TimeVolMomentumOptionsEngine } from '../quant/TimeVolMomentumOptionsEngine';
 import { StockSearchScenarioProjection } from './StockSearchScenarioProjection';
@@ -94,6 +96,7 @@ interface TradingTerminalViewProps {
   selectedTicker: string;
   onSelectTicker: (ticker: string) => void;
   onNavigateToBrain?: () => void;
+  onNavigateToBroker?: () => void;
   externalSubTab?: string | null;
   onExternalSubTabHandled?: () => void;
 }
@@ -102,6 +105,7 @@ export const TradingTerminalView: React.FC<TradingTerminalViewProps> = ({
   selectedTicker,
   onSelectTicker,
   onNavigateToBrain,
+  onNavigateToBroker,
   externalSubTab,
   onExternalSubTabHandled
 }) => {
@@ -214,6 +218,23 @@ export const TradingTerminalView: React.FC<TradingTerminalViewProps> = ({
     sourceCount: 3
   });
 
+  // Live Alpaca Brokerage Connection & Order Routing State
+  const [brokerStatus, setBrokerStatus] = useState<BrokerStatus>(() => brokerService.getStatusSnapshot());
+  const prevBrokerConnectedRef = useRef<boolean>(brokerStatus.connected);
+  const isUsEquityTicker = useMemo(() => {
+    const s = selectedTicker.trim().toUpperCase();
+    if (!s || s.includes('=') || s.includes('^') || s.includes('-USD')) return false;
+    return !/\.(TO|V|L|AS|PA|DE|T|HK|AX|NS)$/i.test(s);
+  }, [selectedTicker]);
+  const [orderVenue, setOrderVenue] = useState<'PAPER' | 'ALPACA'>(() =>
+    brokerStatus.connected && isUsEquityTicker ? 'ALPACA' : 'PAPER'
+  );
+  const [orderType, setOrderType] = useState<'market' | 'limit'>('market');
+  const [orderQty, setOrderQty] = useState<string>('10');
+  const [orderLimitPrice, setOrderLimitPrice] = useState<string>('');
+  const [pendingBrokerSide, setPendingBrokerSide] = useState<'LONG' | 'SHORT' | null>(null);
+  const [isSubmittingBrokerOrder, setIsSubmittingBrokerOrder] = useState<boolean>(false);
+
   useEffect(() => {
     return offlineMarketVaultService.subscribe(setNetworkHealth);
   }, []);
@@ -321,7 +342,35 @@ export const TradingTerminalView: React.FC<TradingTerminalViewProps> = ({
   useEffect(() => {
     loadLiveFeed(selectedTicker);
     loadContinuousCorrection(selectedTicker);
+    setPendingBrokerSide(null);
   }, [selectedTicker, loadLiveFeed, loadContinuousCorrection]);
+
+  // Sync live brokerage state & switch venue automatically when eligible
+  useEffect(() => {
+    const unsub = brokerService.subscribe((next) => {
+      setBrokerStatus(next);
+      if (prevBrokerConnectedRef.current !== next.connected) {
+        prevBrokerConnectedRef.current = next.connected;
+        if (next.connected && isUsEquityTicker) {
+          setOrderVenue('ALPACA');
+        } else if (!next.connected) {
+          setOrderVenue('PAPER');
+          setPendingBrokerSide(null);
+        }
+        loadLiveFeed(selectedTicker);
+        loadContinuousCorrection(selectedTicker);
+      }
+    });
+    return () => unsub();
+  }, [selectedTicker, isUsEquityTicker, loadLiveFeed, loadContinuousCorrection]);
+
+  useEffect(() => {
+    if (!isUsEquityTicker && orderVenue === 'ALPACA') {
+      setOrderVenue('PAPER');
+    } else if (brokerStatus.connected && isUsEquityTicker) {
+      setOrderVenue('ALPACA');
+    }
+  }, [isUsEquityTicker, brokerStatus.connected]);
 
   // Continuous streaming loop with user-controlled frequency
   useEffect(() => {
@@ -346,7 +395,7 @@ export const TradingTerminalView: React.FC<TradingTerminalViewProps> = ({
     return quantTraderBrain.getGlobalMarketUniverse();
   }, []);
 
-  // Resolve current active stock/asset metadata, prioritizing continuous corrected live quote & offline vault
+  // Resolve current active stock/asset metadata, prioritizing continuous corrected live quote & Alpaca snapshot
   const stockMeta = useMemo(() => {
     const liveQ = liveAssetData?.quote;
     const cleanSym = selectedTicker.toUpperCase();
@@ -363,6 +412,15 @@ export const TradingTerminalView: React.FC<TradingTerminalViewProps> = ({
     const price = (streamingPriceTick?.ticker.toUpperCase() === cleanSym ? streamingPriceTick.price : null) || correctionReport?.correctedPrice || liveQ?.currentPrice || mapQuote?.currentPrice || mapQuote?.price || vaultQuote?.price || glob?.price || exp?.price || fin?.price || 150.0;
     const change = (streamingPriceTick?.ticker.toUpperCase() === cleanSym ? streamingPriceTick.change : null) ?? correctionReport?.change ?? liveQ?.change ?? mapQuote?.change ?? vaultQuote?.change ?? glob?.change ?? exp?.change ?? fin?.change ?? 0;
     const changePercent = (streamingPriceTick?.ticker.toUpperCase() === cleanSym ? streamingPriceTick.changePercent : null) ?? correctionReport?.changePercent ?? liveQ?.changePercent ?? mapQuote?.changePercent ?? vaultQuote?.changePercent ?? glob?.changePercent ?? exp?.changePercent ?? fin?.change ?? 0;
+    const bid = (streamingPriceTick?.ticker.toUpperCase() === cleanSym ? streamingPriceTick.bid : undefined) || correctionReport?.brokerBid || liveQ?.bid || 0;
+    const ask = (streamingPriceTick?.ticker.toUpperCase() === cleanSym ? streamingPriceTick.ask : undefined) || correctionReport?.brokerAsk || liveQ?.ask || 0;
+    const spreadBps = (streamingPriceTick?.ticker.toUpperCase() === cleanSym ? streamingPriceTick.spreadBps : undefined) || correctionReport?.brokerSpreadBps || liveQ?.spreadBps || 0;
+    const vwap = (streamingPriceTick?.ticker.toUpperCase() === cleanSym ? streamingPriceTick.vwap : undefined) || correctionReport?.brokerVwap || liveQ?.vwap || 0;
+    const brokerBacked = Boolean(
+      (streamingPriceTick?.ticker.toUpperCase() === cleanSym && streamingPriceTick.source?.includes('Alpaca')) ||
+      correctionReport?.brokerBacked ||
+      liveAssetData?.brokerBacked
+    );
 
     return {
       ticker: cleanSym,
@@ -371,13 +429,18 @@ export const TradingTerminalView: React.FC<TradingTerminalViewProps> = ({
       price,
       change,
       changePercent,
+      bid,
+      ask,
+      spreadBps,
+      vwap,
+      brokerBacked,
       high: Math.max(streamingPriceTick?.high || 0, correctionReport?.high || liveQ?.high || vaultQuote?.high || price * 1.015),
       low: Math.min(streamingPriceTick?.low || 999999, correctionReport?.low || liveQ?.low || vaultQuote?.low || price * 0.985),
       volume: streamingPriceTick?.volume || correctionReport?.volume || liveQ?.volume || vaultQuote?.volume || 15000000,
       isLive: liveAssetData?.isLiveMarketData ?? true,
       category: glob?.category || 'global_stock'
     };
-  }, [selectedTicker, liveAssetData, correctionReport, globalUniverse, streamingPriceTick]);
+  }, [selectedTicker, liveAssetData, correctionReport, globalUniverse, streamingPriceTick, liveQuotesMap]);
 
   // Currency symbol resolution based on international exchange ticker notation
   const getCurrencySymbol = useCallback((ticker: string): string => {
@@ -811,15 +874,67 @@ export const TradingTerminalView: React.FC<TradingTerminalViewProps> = ({
     return list.slice(0, 10);
   }, [remoteSearchResults, filteredGlobalUniverse, liveQuotesMap, intelligentSearchResult]);
 
-  // Execute Paper Order
-  const handleExecute = (type: 'LONG' | 'SHORT') => {
+  // Execute Paper or Live Brokerage Order
+  const handleExecute = async (type: 'LONG' | 'SHORT') => {
+    if (orderVenue === 'ALPACA') {
+      if (!brokerStatus.connected) {
+        setTradeMessage('Connect your Alpaca brokerage API in Brokerage to route live orders.');
+        return;
+      }
+      if (!isUsEquityTicker) {
+        setTradeMessage(`Alpaca Brokerage routes US equities & ETFs. Switched execution context for ${selectedTicker} to Paper Ledger.`);
+        return;
+      }
+      const parsedQty = Number(orderQty);
+      if (!Number.isFinite(parsedQty) || parsedQty <= 0) {
+        setTradeMessage('Enter a valid positive share quantity for Alpaca execution.');
+        return;
+      }
+      if (orderType === 'limit') {
+        const parsedLimit = Number(orderLimitPrice);
+        if (!Number.isFinite(parsedLimit) || parsedLimit <= 0) {
+          setTradeMessage('Enter a valid Limit Price before routing a limit order.');
+          return;
+        }
+      }
+
+      if (pendingBrokerSide !== type) {
+        setPendingBrokerSide(type);
+        return;
+      }
+
+      try {
+        setIsSubmittingBrokerOrder(true);
+        const order = await brokerService.createOrder({
+          symbol: selectedTicker.toUpperCase(),
+          side: type === 'LONG' ? 'buy' : 'sell',
+          type: orderType,
+          timeInForce: 'day',
+          qty: parsedQty,
+          limitPrice: orderType === 'limit' ? Number(orderLimitPrice) : undefined
+        });
+        setPendingBrokerSide(null);
+        setTradeMessage(
+          `Alpaca ${brokerStatus.paper ? 'Paper' : 'Live'} ${order.side.toUpperCase()} ${parsedQty} ${order.symbol} (${order.type}) submitted — Status: ${order.status.toUpperCase()}`
+        );
+        setTimeout(() => setTradeMessage(null), 6500);
+      } catch (err: any) {
+        setPendingBrokerSide(null);
+        setTradeMessage(`Broker order rejected: ${err?.message || 'Unable to route order.'}`);
+        setTimeout(() => setTradeMessage(null), 6500);
+      } finally {
+        setIsSubmittingBrokerOrder(false);
+      }
+      return;
+    }
+
     const trade = quantTraderBrain.executeOrder(
       selectedTicker,
       type,
       currentPrice,
       quantSignal.setupName
     );
-    setTradeMessage(`Executed ${type} ${trade.quantity} units of ${selectedTicker} @ live price $${trade.entryPrice.toFixed(2)} (Kelly allocation: ${(trade.kellyFraction * 100).toFixed(1)}%)`);
+    setTradeMessage(`Paper ${type} ${trade.quantity} units of ${selectedTicker} @ $${trade.entryPrice.toFixed(2)} (Half-Kelly: ${(trade.kellyFraction * 100).toFixed(1)}%)`);
     setTimeout(() => setTradeMessage(null), 5000);
   };
 
@@ -870,275 +985,285 @@ export const TradingTerminalView: React.FC<TradingTerminalViewProps> = ({
   ];
 
   return (
-    <div className="space-y-6">
-      {/* 1. Sub-Tab Header Strip, Live Indicator & Quick Search */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 p-3.5 rounded-2xl bg-zinc-900/90 border border-zinc-800 shadow-xl backdrop-blur-md">
+    <div className="space-y-5 w-full min-w-0">
+      {/* 1. Sub-Tab Header Strip, Quant Labs Menu & Quick Search */}
+      <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3 p-3 sm:p-3.5 rounded-2xl bg-zinc-900/90 border border-zinc-800 shadow-xl w-full min-w-0">
         
         {/* Streamlined Primary Sub-Tabs & Quant Labs Hub */}
-        <div className="flex items-center gap-1.5 flex-wrap flex-1 min-w-0" ref={quantMenuRef}>
-          {/* 1. Core Primary Tabs */}
-          <div className="flex items-center gap-1 p-1 rounded-xl bg-zinc-950 border border-zinc-800 text-xs font-medium overflow-x-auto no-scrollbar max-w-full">
-          <button
-            onClick={() => setActiveSubTab('chart')}
-            className={`px-3 py-1.5 rounded-lg transition-colors flex items-center gap-1.5 shrink-0 whitespace-nowrap ${
-              activeSubTab === 'chart'
-                ? 'bg-emerald-600 text-white'
-                : 'text-zinc-400 hover:text-zinc-200 hover:bg-zinc-900'
-            }`}
-          >
-            <BarChart3 className="w-3.5 h-3.5" />
-            <span>Live Chart</span>
-          </button>
+        <div className="flex flex-col sm:flex-row sm:items-center gap-2 flex-1 min-w-0 w-full" ref={quantMenuRef}>
+          {/* 1. Core Primary Tabs — 2x2 grid on phones so all 4 are visible & tappable, inline on tablet+ */}
+          <div className="grid grid-cols-2 sm:inline-flex items-center gap-1 p-1 rounded-xl bg-zinc-950 border border-zinc-800 text-xs font-medium w-full sm:w-auto min-w-0">
+            <button
+              onClick={() => setActiveSubTab('chart')}
+              className={`min-h-[38px] sm:min-h-0 px-3 py-1.5 rounded-lg transition-colors flex items-center justify-center sm:justify-start gap-1.5 whitespace-nowrap ${
+                activeSubTab === 'chart'
+                  ? 'bg-emerald-600 text-white'
+                  : 'text-zinc-400 hover:text-zinc-200 hover:bg-zinc-900'
+              }`}
+            >
+              <BarChart3 className="w-3.5 h-3.5 shrink-0" />
+              <span className="truncate">Live Chart</span>
+            </button>
 
-          <button
-            onClick={() => setActiveSubTab('intraday_picks')}
-            className={`px-3 py-1.5 rounded-lg transition-colors flex items-center gap-1.5 relative shrink-0 whitespace-nowrap ${
-              activeSubTab === 'intraday_picks'
-                ? 'bg-emerald-600 text-white'
-                : 'text-zinc-400 hover:text-zinc-200 hover:bg-zinc-900'
-            }`}
-            title="Suggestive Intraday Trade Setups, Exact Buy Price, Out Price Cap & Everyday Research"
-          >
-            <Target className="w-3.5 h-3.5" />
-            <span>Intraday Picks</span>
-          </button>
+            <button
+              onClick={() => setActiveSubTab('intraday_picks')}
+              className={`min-h-[38px] sm:min-h-0 px-3 py-1.5 rounded-lg transition-colors flex items-center justify-center sm:justify-start gap-1.5 whitespace-nowrap ${
+                activeSubTab === 'intraday_picks'
+                  ? 'bg-emerald-600 text-white'
+                  : 'text-zinc-400 hover:text-zinc-200 hover:bg-zinc-900'
+              }`}
+              title="Suggestive Intraday Trade Setups, Exact Buy Price, Out Price Cap & Everyday Research"
+            >
+              <Target className="w-3.5 h-3.5 shrink-0" />
+              <span className="truncate">Intraday Picks</span>
+            </button>
 
             <button
               onClick={() => setActiveSubTab('fourier')}
-              className={`px-3 py-1.5 rounded-lg transition-all flex items-center gap-1.5 whitespace-nowrap ${
+              className={`min-h-[38px] sm:min-h-0 px-3 py-1.5 rounded-lg transition-colors flex items-center justify-center sm:justify-start gap-1.5 whitespace-nowrap ${
                 activeSubTab === 'fourier'
-                  ? 'bg-cyan-600 text-white shadow-sm shadow-cyan-950/40'
+                  ? 'bg-cyan-600 text-white'
                   : 'text-zinc-400 hover:text-zinc-200 hover:bg-zinc-900'
               }`}
               title="Interactive Intraday Chart with Discrete Fourier Signal Filtering"
             >
-              <Waves className="w-3.5 h-3.5 text-cyan-400" />
-              <span>Fourier Signals</span>
+              <Waves className="w-3.5 h-3.5 shrink-0 text-cyan-300" />
+              <span className="truncate">Fourier Signals</span>
             </button>
 
             <button
               onClick={() => setActiveSubTab('projection')}
-              className={`px-3 py-1.5 rounded-lg transition-all flex items-center gap-1.5 whitespace-nowrap ${
+              className={`min-h-[38px] sm:min-h-0 px-3 py-1.5 rounded-lg transition-colors flex items-center justify-center sm:justify-start gap-1.5 whitespace-nowrap ${
                 activeSubTab === 'projection'
-                  ? 'bg-indigo-600 text-white shadow-sm shadow-indigo-950/40'
+                  ? 'bg-indigo-600 text-white'
                   : 'text-zinc-400 hover:text-zinc-200 hover:bg-zinc-900'
               }`}
               title="Search Stock Scenario Projections, SEC Insiders & Catalysts"
             >
-              <Sparkles className="w-3.5 h-3.5 text-indigo-400" />
-              <span>Scenarios &amp; ML</span>
+              <Sparkles className="w-3.5 h-3.5 shrink-0 text-indigo-300" />
+              <span className="truncate">Scenarios &amp; ML</span>
             </button>
           </div>
 
-          {/* Active Advanced Tool Indicator (When using specialized tool) */}
-          {activeSubTab !== 'chart' && activeSubTab !== 'intraday_picks' && activeSubTab !== 'fourier' && activeSubTab !== 'projection' && (
-            <div className="flex items-center gap-2 px-3 py-1 rounded-xl bg-cyan-950/50 border border-cyan-500/40 text-xs font-mono text-cyan-300">
-              <span className="text-zinc-400">Active Lab:</span>
-              <span className="font-bold text-white capitalize">{activeSubTab.replace('_', ' ')}</span>
-              <button
-                onClick={() => setActiveSubTab('chart')}
-                className="ml-1 text-cyan-400 hover:text-white underline text-[11px] font-bold"
-                title="Return to primary Live Chart"
-              >
-                &larr; Back to Chart
-              </button>
-            </div>
-          )}
-
-          {/* Categorized Quant Labs Dropdown */}
-          <div className="relative">
-            <button
-              onClick={() => setIsQuantMenuOpen(!isQuantMenuOpen)}
-              className={`px-3 py-1.5 rounded-xl border text-xs font-mono font-bold flex items-center gap-1.5 transition-all shadow-sm ${
-                isQuantMenuOpen
-                  ? 'bg-zinc-800 text-white border-zinc-600'
-                  : 'bg-zinc-950 text-zinc-300 border-zinc-800 hover:border-zinc-700 hover:text-white'
-              }`}
-            >
-              <Layers className="w-3.5 h-3.5 text-emerald-400" />
-              <span>Quant Labs &amp; Tools</span>
-              <span className="text-[10px] text-zinc-500">{isQuantMenuOpen ? '▲' : '▼'}</span>
-            </button>
-
-            {isQuantMenuOpen && (
-              <div className="fixed sm:absolute left-4 right-4 sm:left-0 sm:right-auto top-auto sm:top-full mt-2 z-50 sm:w-[460px] max-h-[75vh] overflow-y-auto p-4 rounded-2xl bg-zinc-950 border border-zinc-800 shadow-2xl space-y-3 font-mono text-xs">
-                <div className="flex items-center justify-between border-b border-zinc-800/80 pb-2">
-                  <span className="font-bold text-white text-xs uppercase tracking-wider flex items-center gap-1.5">
-                    <Sliders className="w-3.5 h-3.5 text-emerald-400" />
-                    Specialized Quantitative Modules
-                  </span>
-                  <button 
-                    onClick={() => setIsQuantMenuOpen(false)}
-                    className="text-zinc-500 hover:text-white text-xs"
-                  >
-                    ✕
-                  </button>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-[11px]">
-                  {/* Category A: Order Flow & Microstructure */}
-                  <div className="space-y-1.5">
-                    <span className="text-[10px] uppercase font-bold text-zinc-500 block">Microstructure &amp; Flow</span>
-                    <button
-                      onClick={() => { setActiveSubTab('volumelens'); setIsQuantMenuOpen(false); }}
-                      className={`w-full p-2 rounded-lg text-left transition-colors flex items-center justify-between ${
-                        activeSubTab === 'volumelens' ? 'bg-cyan-600 text-white' : 'hover:bg-zinc-900 text-zinc-300'
-                      }`}
-                    >
-                      <span className="flex items-center gap-1.5"><Eye className="w-3.5 h-3.5 text-cyan-400" /> VolumeLens Order Flow</span>
-                      <span className="text-[9px] text-zinc-500">DOM/CVD</span>
-                    </button>
-                    <button
-                      onClick={() => { setActiveSubTab('volume_profile'); setIsQuantMenuOpen(false); }}
-                      className={`w-full p-2 rounded-lg text-left transition-colors flex items-center justify-between ${
-                        activeSubTab === 'volume_profile' ? 'bg-cyan-600 text-white' : 'hover:bg-zinc-900 text-zinc-300'
-                      }`}
-                    >
-                      <span className="flex items-center gap-1.5"><BarChart2 className="w-3.5 h-3.5 text-cyan-400" /> Volume Profile &amp; L2</span>
-                      <span className="text-[9px] text-zinc-500">POC/VAH</span>
-                    </button>
-                    <button
-                      onClick={() => { setActiveSubTab('patterns'); setIsQuantMenuOpen(false); }}
-                      className={`w-full p-2 rounded-lg text-left transition-colors flex items-center justify-between ${
-                        activeSubTab === 'patterns' ? 'bg-indigo-600 text-white' : 'hover:bg-zinc-900 text-zinc-300'
-                      }`}
-                    >
-                      <span className="flex items-center gap-1.5"><Sparkles className="w-3.5 h-3.5 text-indigo-400" /> Pattern Recognition</span>
-                      <span className="text-[9px] text-zinc-500">Geo</span>
-                    </button>
-                  </div>
-
-                  {/* Category B: Options & Derivatives */}
-                  <div className="space-y-1.5">
-                    <span className="text-[10px] uppercase font-bold text-zinc-500 block">Options &amp; Greeks</span>
-                    <button
-                      onClick={() => { setActiveSubTab('tvm_options'); setIsQuantMenuOpen(false); }}
-                      className={`w-full p-2 rounded-lg text-left transition-colors flex items-center justify-between ${
-                        activeSubTab === 'tvm_options' ? 'bg-emerald-600 text-white' : 'hover:bg-zinc-900 text-zinc-300'
-                      }`}
-                    >
-                      <span className="flex items-center gap-1.5"><Zap className="w-3.5 h-3.5 text-emerald-400" /> TVM Pricing Model</span>
-                      <span className="text-[9px] text-zinc-500">Time·Vol·Mom</span>
-                    </button>
-                    <button
-                      onClick={() => { setActiveSubTab('options'); setIsQuantMenuOpen(false); }}
-                      className={`w-full p-2 rounded-lg text-left transition-colors flex items-center justify-between ${
-                        activeSubTab === 'options' ? 'bg-amber-600 text-white' : 'hover:bg-zinc-900 text-zinc-300'
-                      }`}
-                    >
-                      <span className="flex items-center gap-1.5"><Coins className="w-3.5 h-3.5 text-amber-400" /> Options Chain &amp; IV</span>
-                      <span className="text-[9px] text-zinc-500">Black-Scholes</span>
-                    </button>
-                    <button
-                      onClick={() => { setActiveSubTab('deltagamma'); setIsQuantMenuOpen(false); }}
-                      className={`w-full p-2 rounded-lg text-left transition-colors flex items-center justify-between ${
-                        activeSubTab === 'deltagamma' ? 'bg-amber-600 text-white' : 'hover:bg-zinc-900 text-zinc-300'
-                      }`}
-                    >
-                      <span className="flex items-center gap-1.5"><Activity className="w-3.5 h-3.5 text-amber-400" /> Delta-Gamma Sensitivity</span>
-                      <span className="text-[9px] text-zinc-500">Hedge</span>
-                    </button>
-                    <button
-                      onClick={() => { setActiveSubTab('multileg'); setIsQuantMenuOpen(false); }}
-                      className={`w-full p-2 rounded-lg text-left transition-colors flex items-center justify-between ${
-                        activeSubTab === 'multileg' ? 'bg-amber-600 text-white' : 'hover:bg-zinc-900 text-zinc-300'
-                      }`}
-                    >
-                      <span className="flex items-center gap-1.5"><Layers className="w-3.5 h-3.5 text-amber-400" /> Multi-Leg Builder</span>
-                      <span className="text-[9px] text-zinc-500">Payoff</span>
-                    </button>
-                  </div>
-
-                  {/* Category C: Advanced ML & Strategy */}
-                  <div className="space-y-1.5">
-                    <span className="text-[10px] uppercase font-bold text-zinc-500 block">Quantitative ML Models</span>
-                    <button
-                      onClick={() => { setActiveSubTab('lse_edge'); setIsQuantMenuOpen(false); }}
-                      className={`w-full p-2 rounded-lg text-left transition-colors flex items-center justify-between ${
-                        activeSubTab === 'lse_edge' ? 'bg-cyan-600 text-white' : 'hover:bg-zinc-900 text-zinc-300'
-                      }`}
-                    >
-                      <span className="flex items-center gap-1.5"><Database className="w-3.5 h-3.5 text-cyan-400" /> LSE Open Source Models</span>
-                      <span className="text-[9px] text-zinc-500">Ensemble</span>
-                    </button>
-                    <button
-                      onClick={() => { setActiveSubTab('strategy'); setIsQuantMenuOpen(false); }}
-                      className={`w-full p-2 rounded-lg text-left transition-colors flex items-center justify-between ${
-                        activeSubTab === 'strategy' ? 'bg-indigo-600 text-white' : 'hover:bg-zinc-900 text-zinc-300'
-                      }`}
-                    >
-                      <span className="flex items-center gap-1.5"><Cpu className="w-3.5 h-3.5 text-indigo-400" /> RL Policy &amp; Sizing</span>
-                      <span className="text-[9px] text-zinc-500">Half-Kelly</span>
-                    </button>
-                    <button
-                      onClick={() => { setActiveSubTab('backtest'); setIsQuantMenuOpen(false); }}
-                      className={`w-full p-2 rounded-lg text-left transition-colors flex items-center justify-between ${
-                        activeSubTab === 'backtest' ? 'bg-purple-600 text-white' : 'hover:bg-zinc-900 text-zinc-300'
-                      }`}
-                    >
-                      <span className="flex items-center gap-1.5"><Sliders className="w-3.5 h-3.5 text-purple-400" /> Strategy Backtester</span>
-                      <span className="text-[9px] text-zinc-500">Simulation</span>
-                    </button>
-                  </div>
-
-                  {/* Category D: Macro & Sentiment */}
-                  <div className="space-y-1.5">
-                    <span className="text-[10px] uppercase font-bold text-zinc-500 block">Macro &amp; Sentiment</span>
-                    <button
-                      onClick={() => { setActiveSubTab('macro_stress'); setIsQuantMenuOpen(false); }}
-                      className={`w-full p-2 rounded-lg text-left transition-colors flex items-center justify-between ${
-                        activeSubTab === 'macro_stress' ? 'bg-rose-600 text-white' : 'hover:bg-zinc-900 text-zinc-300'
-                      }`}
-                    >
-                      <span className="flex items-center gap-1.5"><Globe className="w-3.5 h-3.5 text-rose-400" /> Macro Stress Test</span>
-                      <span className="text-[9px] text-zinc-500">Shocks</span>
-                    </button>
-                    <button
-                      onClick={() => { setActiveSubTab('sentiment_heatmap'); setIsQuantMenuOpen(false); }}
-                      className={`w-full p-2 rounded-lg text-left transition-colors flex items-center justify-between ${
-                        activeSubTab === 'sentiment_heatmap' ? 'bg-emerald-600 text-white' : 'hover:bg-zinc-900 text-zinc-300'
-                      }`}
-                    >
-                      <span className="flex items-center gap-1.5"><Flame className="w-3.5 h-3.5 text-emerald-400" /> Sentiment Heatmap</span>
-                      <span className="text-[9px] text-zinc-500">Social</span>
-                    </button>
-                    <button
-                      onClick={() => { setActiveSubTab('sentiment_gauge'); setIsQuantMenuOpen(false); }}
-                      className={`w-full p-2 rounded-lg text-left transition-colors flex items-center justify-between ${
-                        activeSubTab === 'sentiment_gauge' ? 'bg-amber-600 text-white' : 'hover:bg-zinc-900 text-zinc-300'
-                      }`}
-                    >
-                      <span className="flex items-center gap-1.5"><Gauge className="w-3.5 h-3.5 text-amber-400" /> Fear &amp; Greed Gauge</span>
-                      <span className="text-[9px] text-zinc-500">Index</span>
-                    </button>
-                    <button
-                      onClick={() => { setActiveSubTab('correction'); setIsQuantMenuOpen(false); }}
-                      className={`w-full p-2 rounded-lg text-left transition-colors flex items-center justify-between ${
-                        activeSubTab === 'correction' ? 'bg-teal-600 text-white' : 'hover:bg-zinc-900 text-zinc-300'
-                      }`}
-                    >
-                      <span className="flex items-center gap-1.5"><Radio className="w-3.5 h-3.5 text-teal-400" /> Multi-API Calibration</span>
-                      <span className="text-[9px] text-zinc-500">Sync</span>
-                    </button>
-                  </div>
-                </div>
+          <div className="flex items-center gap-2 flex-wrap w-full sm:w-auto min-w-0">
+            {/* Active Advanced Tool Indicator */}
+            {activeSubTab !== 'chart' && activeSubTab !== 'intraday_picks' && activeSubTab !== 'fourier' && activeSubTab !== 'projection' && (
+              <div className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-cyan-950/50 border border-cyan-500/40 text-xs font-mono text-cyan-300 max-w-full">
+                <span className="font-bold text-white capitalize truncate">{activeSubTab.replace(/_/g, ' ')}</span>
+                <button
+                  onClick={() => setActiveSubTab('chart')}
+                  className="text-cyan-400 hover:text-white underline text-[11px] font-bold whitespace-nowrap shrink-0"
+                  title="Return to primary Live Chart"
+                >
+                  &larr; Chart
+                </button>
               </div>
             )}
-          </div>
 
-          {/* Tear Sheet Button */}
-          <button
-            onClick={() => setIsTearSheetOpen(true)}
-            className="px-2.5 py-1.5 rounded-xl bg-zinc-950 hover:bg-zinc-900 text-zinc-400 hover:text-white border border-zinc-800 text-xs font-mono font-bold flex items-center gap-1 transition-colors"
-            title="Open Full Institutional Risk Tear Sheet & Report Generator"
-          >
-            <FileText className="w-3.5 h-3.5 text-emerald-400" />
-            <span className="hidden sm:inline">Tear Sheet</span>
-          </button>
+            {/* Categorized Quant Labs Dropdown / Mobile Modal Sheet */}
+            <div className="relative flex-1 sm:flex-initial">
+              <button
+                onClick={() => setIsQuantMenuOpen(!isQuantMenuOpen)}
+                className={`w-full sm:w-auto min-h-[38px] sm:min-h-0 px-3 py-1.5 rounded-xl border text-xs font-mono font-bold flex items-center justify-between sm:justify-start gap-1.5 transition-colors whitespace-nowrap ${
+                  isQuantMenuOpen
+                    ? 'bg-zinc-800 text-white border-zinc-600'
+                    : 'bg-zinc-950 text-zinc-300 border-zinc-800 hover:border-zinc-700 hover:text-white'
+                }`}
+              >
+                <span className="flex items-center gap-1.5">
+                  <Layers className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                  <span>Quant Labs &amp; Tools</span>
+                </span>
+                <span className="text-[10px] text-zinc-500">{isQuantMenuOpen ? '▲' : '▼'}</span>
+              </button>
+
+              {isQuantMenuOpen && (
+                <>
+                  <div
+                    className="fixed inset-0 bg-black/70 backdrop-blur-sm z-40 sm:hidden"
+                    onClick={() => setIsQuantMenuOpen(false)}
+                  />
+                  <div className="fixed inset-x-3 top-16 bottom-4 sm:inset-auto sm:left-0 sm:top-full sm:mt-2 z-50 sm:w-[460px] sm:max-h-[75vh] overflow-y-auto p-4 rounded-2xl bg-zinc-950 border border-zinc-800 shadow-2xl space-y-3 font-mono text-xs">
+                    <div className="flex items-center justify-between border-b border-zinc-800/80 pb-2.5 sticky top-0 bg-zinc-950 z-10">
+                      <span className="font-bold text-white text-xs uppercase tracking-wider flex items-center gap-1.5">
+                        <Sliders className="w-3.5 h-3.5 text-emerald-400" />
+                        Quantitative Modules
+                      </span>
+                      <button
+                        onClick={() => setIsQuantMenuOpen(false)}
+                        className="min-w-[32px] min-h-[32px] inline-flex items-center justify-center rounded-lg text-zinc-400 hover:text-white hover:bg-zinc-900 text-sm"
+                        aria-label="Close Quant Labs menu"
+                      >
+                        ✕
+                      </button>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-[11px]">
+                      {/* Category A: Order Flow & Microstructure */}
+                      <div className="space-y-1.5">
+                        <span className="text-[10px] uppercase font-bold text-zinc-500 block">Microstructure &amp; Flow</span>
+                        <button
+                          onClick={() => { setActiveSubTab('volumelens'); setIsQuantMenuOpen(false); }}
+                          className={`w-full min-h-[40px] sm:min-h-0 p-2 rounded-lg text-left transition-colors flex items-center justify-between ${
+                            activeSubTab === 'volumelens' ? 'bg-cyan-600 text-white' : 'hover:bg-zinc-900 text-zinc-300'
+                          }`}
+                        >
+                          <span className="flex items-center gap-1.5"><Eye className="w-3.5 h-3.5 text-cyan-400 shrink-0" /> VolumeLens Order Flow</span>
+                          <span className="text-[9px] text-zinc-400">DOM/CVD</span>
+                        </button>
+                        <button
+                          onClick={() => { setActiveSubTab('volume_profile'); setIsQuantMenuOpen(false); }}
+                          className={`w-full min-h-[40px] sm:min-h-0 p-2 rounded-lg text-left transition-colors flex items-center justify-between ${
+                            activeSubTab === 'volume_profile' ? 'bg-cyan-600 text-white' : 'hover:bg-zinc-900 text-zinc-300'
+                          }`}
+                        >
+                          <span className="flex items-center gap-1.5"><BarChart2 className="w-3.5 h-3.5 text-cyan-400 shrink-0" /> Volume Profile &amp; L2</span>
+                          <span className="text-[9px] text-zinc-400">POC/VAH</span>
+                        </button>
+                        <button
+                          onClick={() => { setActiveSubTab('patterns'); setIsQuantMenuOpen(false); }}
+                          className={`w-full min-h-[40px] sm:min-h-0 p-2 rounded-lg text-left transition-colors flex items-center justify-between ${
+                            activeSubTab === 'patterns' ? 'bg-indigo-600 text-white' : 'hover:bg-zinc-900 text-zinc-300'
+                          }`}
+                        >
+                          <span className="flex items-center gap-1.5"><Sparkles className="w-3.5 h-3.5 text-indigo-400 shrink-0" /> Pattern Recognition</span>
+                          <span className="text-[9px] text-zinc-400">Geo</span>
+                        </button>
+                      </div>
+
+                      {/* Category B: Options & Derivatives */}
+                      <div className="space-y-1.5">
+                        <span className="text-[10px] uppercase font-bold text-zinc-500 block">Options &amp; Greeks</span>
+                        <button
+                          onClick={() => { setActiveSubTab('tvm_options'); setIsQuantMenuOpen(false); }}
+                          className={`w-full min-h-[40px] sm:min-h-0 p-2 rounded-lg text-left transition-colors flex items-center justify-between ${
+                            activeSubTab === 'tvm_options' ? 'bg-emerald-600 text-white' : 'hover:bg-zinc-900 text-zinc-300'
+                          }`}
+                        >
+                          <span className="flex items-center gap-1.5"><Zap className="w-3.5 h-3.5 text-emerald-400 shrink-0" /> TVM Pricing Model</span>
+                          <span className="text-[9px] text-zinc-400">Time·Vol·Mom</span>
+                        </button>
+                        <button
+                          onClick={() => { setActiveSubTab('options'); setIsQuantMenuOpen(false); }}
+                          className={`w-full min-h-[40px] sm:min-h-0 p-2 rounded-lg text-left transition-colors flex items-center justify-between ${
+                            activeSubTab === 'options' ? 'bg-amber-600 text-white' : 'hover:bg-zinc-900 text-zinc-300'
+                          }`}
+                        >
+                          <span className="flex items-center gap-1.5"><Coins className="w-3.5 h-3.5 text-amber-400 shrink-0" /> Options Chain &amp; IV</span>
+                          <span className="text-[9px] text-zinc-400">BSM</span>
+                        </button>
+                        <button
+                          onClick={() => { setActiveSubTab('deltagamma'); setIsQuantMenuOpen(false); }}
+                          className={`w-full min-h-[40px] sm:min-h-0 p-2 rounded-lg text-left transition-colors flex items-center justify-between ${
+                            activeSubTab === 'deltagamma' ? 'bg-amber-600 text-white' : 'hover:bg-zinc-900 text-zinc-300'
+                          }`}
+                        >
+                          <span className="flex items-center gap-1.5"><Activity className="w-3.5 h-3.5 text-amber-400 shrink-0" /> Delta-Gamma Gauge</span>
+                          <span className="text-[9px] text-zinc-400">Hedge</span>
+                        </button>
+                        <button
+                          onClick={() => { setActiveSubTab('multileg'); setIsQuantMenuOpen(false); }}
+                          className={`w-full min-h-[40px] sm:min-h-0 p-2 rounded-lg text-left transition-colors flex items-center justify-between ${
+                            activeSubTab === 'multileg' ? 'bg-amber-600 text-white' : 'hover:bg-zinc-900 text-zinc-300'
+                          }`}
+                        >
+                          <span className="flex items-center gap-1.5"><Layers className="w-3.5 h-3.5 text-amber-400 shrink-0" /> Multi-Leg Builder</span>
+                          <span className="text-[9px] text-zinc-400">Payoff</span>
+                        </button>
+                      </div>
+
+                      {/* Category C: Advanced ML & Strategy */}
+                      <div className="space-y-1.5">
+                        <span className="text-[10px] uppercase font-bold text-zinc-500 block">Quantitative ML Models</span>
+                        <button
+                          onClick={() => { setActiveSubTab('lse_edge'); setIsQuantMenuOpen(false); }}
+                          className={`w-full min-h-[40px] sm:min-h-0 p-2 rounded-lg text-left transition-colors flex items-center justify-between ${
+                            activeSubTab === 'lse_edge' ? 'bg-cyan-600 text-white' : 'hover:bg-zinc-900 text-zinc-300'
+                          }`}
+                        >
+                          <span className="flex items-center gap-1.5"><Database className="w-3.5 h-3.5 text-cyan-400 shrink-0" /> LSE Open Models</span>
+                          <span className="text-[9px] text-zinc-400">Ensemble</span>
+                        </button>
+                        <button
+                          onClick={() => { setActiveSubTab('strategy'); setIsQuantMenuOpen(false); }}
+                          className={`w-full min-h-[40px] sm:min-h-0 p-2 rounded-lg text-left transition-colors flex items-center justify-between ${
+                            activeSubTab === 'strategy' ? 'bg-indigo-600 text-white' : 'hover:bg-zinc-900 text-zinc-300'
+                          }`}
+                        >
+                          <span className="flex items-center gap-1.5"><Cpu className="w-3.5 h-3.5 text-indigo-400 shrink-0" /> RL Policy &amp; Sizing</span>
+                          <span className="text-[9px] text-zinc-400">Half-Kelly</span>
+                        </button>
+                        <button
+                          onClick={() => { setActiveSubTab('backtest'); setIsQuantMenuOpen(false); }}
+                          className={`w-full min-h-[40px] sm:min-h-0 p-2 rounded-lg text-left transition-colors flex items-center justify-between ${
+                            activeSubTab === 'backtest' ? 'bg-purple-600 text-white' : 'hover:bg-zinc-900 text-zinc-300'
+                          }`}
+                        >
+                          <span className="flex items-center gap-1.5"><Sliders className="w-3.5 h-3.5 text-purple-400 shrink-0" /> Strategy Backtester</span>
+                          <span className="text-[9px] text-zinc-400">Sim</span>
+                        </button>
+                      </div>
+
+                      {/* Category D: Macro & Sentiment */}
+                      <div className="space-y-1.5">
+                        <span className="text-[10px] uppercase font-bold text-zinc-500 block">Macro &amp; Sentiment</span>
+                        <button
+                          onClick={() => { setActiveSubTab('macro_stress'); setIsQuantMenuOpen(false); }}
+                          className={`w-full min-h-[40px] sm:min-h-0 p-2 rounded-lg text-left transition-colors flex items-center justify-between ${
+                            activeSubTab === 'macro_stress' ? 'bg-rose-600 text-white' : 'hover:bg-zinc-900 text-zinc-300'
+                          }`}
+                        >
+                          <span className="flex items-center gap-1.5"><Globe className="w-3.5 h-3.5 text-rose-400 shrink-0" /> Macro Stress Test</span>
+                          <span className="text-[9px] text-zinc-400">Shocks</span>
+                        </button>
+                        <button
+                          onClick={() => { setActiveSubTab('sentiment_heatmap'); setIsQuantMenuOpen(false); }}
+                          className={`w-full min-h-[40px] sm:min-h-0 p-2 rounded-lg text-left transition-colors flex items-center justify-between ${
+                            activeSubTab === 'sentiment_heatmap' ? 'bg-emerald-600 text-white' : 'hover:bg-zinc-900 text-zinc-300'
+                          }`}
+                        >
+                          <span className="flex items-center gap-1.5"><Flame className="w-3.5 h-3.5 text-emerald-400 shrink-0" /> Sentiment Heatmap</span>
+                          <span className="text-[9px] text-zinc-400">Social</span>
+                        </button>
+                        <button
+                          onClick={() => { setActiveSubTab('sentiment_gauge'); setIsQuantMenuOpen(false); }}
+                          className={`w-full min-h-[40px] sm:min-h-0 p-2 rounded-lg text-left transition-colors flex items-center justify-between ${
+                            activeSubTab === 'sentiment_gauge' ? 'bg-amber-600 text-white' : 'hover:bg-zinc-900 text-zinc-300'
+                          }`}
+                        >
+                          <span className="flex items-center gap-1.5"><Gauge className="w-3.5 h-3.5 text-amber-400 shrink-0" /> Fear &amp; Greed Gauge</span>
+                          <span className="text-[9px] text-zinc-400">Index</span>
+                        </button>
+                        <button
+                          onClick={() => { setActiveSubTab('correction'); setIsQuantMenuOpen(false); }}
+                          className={`w-full min-h-[40px] sm:min-h-0 p-2 rounded-lg text-left transition-colors flex items-center justify-between ${
+                            activeSubTab === 'correction' ? 'bg-teal-600 text-white' : 'hover:bg-zinc-900 text-zinc-300'
+                          }`}
+                        >
+                          <span className="flex items-center gap-1.5"><Radio className="w-3.5 h-3.5 text-teal-400 shrink-0" /> Multi-API Calibration</span>
+                          <span className="text-[9px] text-zinc-400">Sync</span>
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                </>
+              )}
+            </div>
+
+            {/* Tear Sheet Button */}
+            <button
+              onClick={() => setIsTearSheetOpen(true)}
+              className="min-h-[38px] sm:min-h-0 px-3 py-1.5 rounded-xl bg-zinc-950 hover:bg-zinc-900 text-zinc-300 hover:text-white border border-zinc-800 text-xs font-mono font-bold flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
+              title="Open Full Institutional Risk Tear Sheet & Report Generator"
+            >
+              <FileText className="w-3.5 h-3.5 text-emerald-400" />
+              <span>Tear Sheet</span>
+            </button>
+          </div>
         </div>
 
         {/* Global Asset Search Bar */}
-        <div className="relative flex-1 max-w-md">
+        <div className="relative w-full xl:max-w-sm min-w-0">
           <div className="relative">
             <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-zinc-500" />
             <input
@@ -1158,8 +1283,8 @@ export const TradingTerminalView: React.FC<TradingTerminalViewProps> = ({
                   setSearchQuery('');
                 }
               }}
-              placeholder="Search ANY stock (e.g. NVDA, SHOP.TO, TSLA) or press ⌘K..."
-              className="w-full bg-zinc-950 border border-zinc-800 rounded-xl pl-9 pr-24 py-2 text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-emerald-500 transition-colors font-mono"
+              placeholder="Search ticker (NVDA, SHOP.TO)…"
+              className="w-full min-h-[38px] bg-zinc-950 border border-zinc-800 rounded-xl pl-9 pr-20 py-1.5 text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-emerald-500 transition-colors font-mono"
             />
             <button
               onClick={() => {
@@ -1282,14 +1407,14 @@ export const TradingTerminalView: React.FC<TradingTerminalViewProps> = ({
         </div>
       </div>
 
-      {/* 2. Global Markets & Free Multi-API Live Streaming Ticker Selector */}
-      <div className="rounded-2xl bg-zinc-900/90 border border-zinc-800 p-3.5 space-y-3 shadow-xl">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 border-b border-zinc-800 pb-2.5">
+      {/* 2. Global Markets & Multi-API Live Streaming Ticker Selector */}
+      <div className="rounded-2xl bg-zinc-900/90 border border-zinc-800 p-3.5 space-y-3 shadow-xl w-full min-w-0">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 border-b border-zinc-800 pb-2.5 w-full min-w-0">
           {/* Market Region Switcher Tabs */}
-          <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5 text-xs font-mono">
-            <span className="text-[10px] uppercase font-bold text-zinc-500 mr-1 flex items-center gap-1 shrink-0">
+          <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar w-full min-w-0 py-0.5 text-xs font-mono">
+            <span className="text-[11px] font-medium text-zinc-500 mr-1 flex items-center gap-1 shrink-0 whitespace-nowrap">
               <Globe className="w-3.5 h-3.5 text-emerald-400" />
-              MARKET REGIONS:
+              Regions:
             </span>
             {[
               { id: 'ALL', label: 'All Global', icon: '🌐' },
@@ -1303,9 +1428,9 @@ export const TradingTerminalView: React.FC<TradingTerminalViewProps> = ({
               <button
                 key={tab.id}
                 onClick={() => setActiveMarketRegion(tab.id as any)}
-                className={`px-2.5 py-1 rounded-lg text-xs font-mono whitespace-nowrap transition-all flex items-center gap-1.5 ${
+                className={`px-2.5 py-1 rounded-lg text-xs font-mono whitespace-nowrap shrink-0 transition-colors flex items-center gap-1.5 ${
                   activeMarketRegion === tab.id
-                    ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 font-bold shadow-sm'
+                    ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 font-semibold'
                     : 'text-zinc-400 hover:text-white hover:bg-zinc-800/60 border border-transparent'
                 }`}
               >
@@ -1315,24 +1440,18 @@ export const TradingTerminalView: React.FC<TradingTerminalViewProps> = ({
             ))}
           </div>
 
-          {/* Real-Time Live Streaming Latency & Health Indicator */}
-          <div className="flex items-center gap-2 shrink-0">
-            <div className="flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-950/40 border border-emerald-500/30 text-[10px] font-mono text-emerald-300 shadow-sm">
-              <span className="w-2 h-2 rounded-full bg-emerald-400 animate-ping" />
-              <span className="font-bold flex items-center gap-1">
-                <Radio className="w-3 h-3 text-emerald-400" />
-                <span>LIVE STREAM: 3 FREE APIS SYNCED</span>
-              </span>
-              <span className="text-zinc-500">|</span>
-              <span className="text-zinc-300">{streamStatus.avgLatencyMs}ms</span>
-              <span className="text-zinc-500">|</span>
-              <span className="text-emerald-400 font-bold">100% RECONCILED</span>
-            </div>
+          {/* Clean single-line stream telemetry */}
+          <div className="flex items-center gap-2 text-[11px] font-mono tabular-nums text-zinc-400 shrink-0 whitespace-nowrap">
+            <span className="text-emerald-400 font-medium">
+              {stockMeta.brokerBacked ? 'Alpaca IEX + Multi-API' : `${streamStatus.sourceCount} feeds synced`}
+            </span>
+            <span aria-hidden="true">·</span>
+            <span>{streamStatus.avgLatencyMs}ms</span>
           </div>
         </div>
 
         {/* Quick Tickers for Selected Region with Real-Time Prices */}
-        <div className="flex items-center gap-2 overflow-x-auto no-scrollbar py-0.5 text-xs font-mono">
+        <div className="flex items-center gap-2 overflow-x-auto no-scrollbar w-full min-w-0 py-0.5 text-xs font-mono">
           {regionTickers.map(t => {
             const q = liveQuotesMap[t.ticker] || t;
             const isSelected = selectedTicker === t.ticker;
@@ -1345,20 +1464,20 @@ export const TradingTerminalView: React.FC<TradingTerminalViewProps> = ({
                   onSelectTicker(t.ticker);
                   livePriceStreamService.setPrimaryTicker(t.ticker);
                 }}
-                className={`px-3 py-1.5 rounded-xl border transition-all flex items-center gap-2 shrink-0 ${
+                className={`px-3 py-1.5 rounded-xl border transition-colors flex items-center gap-2 shrink-0 whitespace-nowrap ${
                   isSelected
-                    ? 'bg-emerald-500/20 border-emerald-500/80 text-white font-bold ring-1 ring-emerald-500/50 shadow-md shadow-emerald-950/30'
+                    ? 'bg-emerald-500/20 border-emerald-500/80 text-white font-bold'
                     : 'bg-zinc-950/70 border-zinc-800/80 text-zinc-300 hover:bg-zinc-800 hover:text-white'
                 }`}
               >
                 <span className="font-bold text-white">{t.ticker}</span>
                 {price && (
-                  <span className="text-zinc-300 text-[11px]">
+                  <span className="text-zinc-300 text-[11px] tabular-nums">
                     {getCurrencySymbol(t.ticker)}{price.toFixed(price < 1 ? 4 : (price < 5 ? 3 : 2))}
                   </span>
                 )}
                 {changePct !== undefined && (
-                  <span className={`text-[10px] font-bold ${changePct >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+                  <span className={`text-[10px] font-bold tabular-nums ${changePct >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
                     {changePct >= 0 ? '+' : ''}{changePct.toFixed(2)}%
                   </span>
                 )}
@@ -1369,148 +1488,117 @@ export const TradingTerminalView: React.FC<TradingTerminalViewProps> = ({
       </div>
 
       {/* 3. Active Asset Ticker & Real-Time Live Market Feed Strip */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 p-4 rounded-2xl bg-zinc-900/80 border border-zinc-800 shadow-xl">
-        <div className="flex items-center gap-3 flex-wrap">
-          <div className="flex items-baseline gap-2">
-            <h2 className="text-2xl font-black text-white font-mono tracking-tight">{stockMeta.ticker}</h2>
-            <span className="text-xs text-zinc-400 font-medium">{stockMeta.name}</span>
-          </div>
+      <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-4 p-4 rounded-2xl bg-zinc-900/80 border border-zinc-800 shadow-xl w-full min-w-0">
+        <div className="space-y-2 min-w-0">
+          <div className="flex items-center gap-3 flex-wrap min-w-0">
+            <div className="flex items-baseline gap-2 flex-wrap min-w-0">
+              <h2 className="text-2xl font-bold text-white font-mono tracking-tight">{stockMeta.ticker}</h2>
+              <span className="text-xs text-zinc-400 font-medium truncate max-w-[220px] sm:max-w-none">{stockMeta.name}</span>
+            </div>
 
-          <span className="text-zinc-600">·</span>
+            <span className="text-zinc-700 hidden sm:inline">·</span>
 
-          {/* Flash-animated real-time price container */}
-          <div className={`flex items-baseline gap-2 font-mono px-2 py-0.5 rounded-lg transition-all duration-300 ${
-            priceFlash === 'UP' ? 'bg-emerald-500/25 ring-1 ring-emerald-400' : priceFlash === 'DOWN' ? 'bg-rose-500/25 ring-1 ring-rose-400' : ''
-          }`}>
-            <span className="text-xl font-black text-white">
-              {getCurrencySymbol(stockMeta.ticker)}{currentPrice.toFixed(currentPrice < 5 ? 3 : 2)}
-            </span>
-            <span className={`text-xs font-bold flex items-center gap-0.5 ${stockMeta.change >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
-              {stockMeta.change >= 0 ? <ArrowUpRight className="w-3.5 h-3.5" /> : <ArrowDownRight className="w-3.5 h-3.5" />}
-              {stockMeta.change >= 0 ? '+' : ''}{stockMeta.change.toFixed(currentPrice < 5 ? 3 : 2)} ({stockMeta.changePercent >= 0 ? '+' : ''}{stockMeta.changePercent.toFixed(2)}%)
-            </span>
-          </div>
-
-          <span className="text-zinc-600">·</span>
-
-          <span className="text-xs text-zinc-400 font-mono px-2 py-0.5 rounded bg-zinc-800/80 border border-zinc-700/60">
-            {stockMeta.sector}
-          </span>
-
-          {/* Continuous Correction Status Pill */}
-          <div 
-            onClick={() => setActiveSubTab('correction')}
-            className={`flex items-center gap-2 px-3 py-1 rounded-full cursor-pointer transition-all border ${
-              activeSubTab === 'correction'
-                ? 'bg-teal-500/20 border-teal-400 text-teal-300 shadow-sm shadow-teal-950/40'
-                : 'bg-teal-500/10 border-teal-500/30 text-teal-300 hover:bg-teal-500/20'
-            }`}
-            title="Click to view full Continuous Correction telemetry and multi-API feed reconciliation"
-          >
-            <span className={`w-2 h-2 rounded-full ${isCorrectingLive ? 'bg-amber-400 animate-ping' : 'bg-emerald-400 animate-pulse'}`} />
-            <span className="text-[11px] font-mono font-bold flex items-center gap-1.5">
-              <Radio className="w-3.5 h-3.5 text-teal-400" />
-              <span>CONTINUOUS CORRECTION</span>
-            </span>
-            <span className="text-zinc-600">|</span>
-            <span className="text-[11px] font-mono text-zinc-300">
-              {correctionReport ? `${correctionReport.sourcesCount} APIs Reconciled` : 'Multi-API'}
-            </span>
-            {correctionReport && (
-              <span className={`text-[11px] font-mono font-bold ${correctionReport.correctionDelta >= 0 ? 'text-emerald-400' : 'text-amber-400'}`}>
-                (Δ {correctionReport.correctionDelta >= 0 ? '+' : ''}${correctionReport.correctionDelta.toFixed(3)})
+            {/* Real-time price readout */}
+            <div className={`flex items-baseline gap-2 font-mono tabular-nums px-2 py-0.5 rounded-lg transition-colors duration-200 ${
+              priceFlash === 'UP' ? 'bg-emerald-500/20' : priceFlash === 'DOWN' ? 'bg-rose-500/20' : ''
+            }`}>
+              <span className="text-xl font-bold text-white">
+                {getCurrencySymbol(stockMeta.ticker)}{currentPrice.toFixed(currentPrice < 5 ? 3 : 2)}
               </span>
+              <span className={`text-xs font-semibold flex items-center gap-0.5 ${stockMeta.change >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+                {stockMeta.change >= 0 ? <ArrowUpRight className="w-3.5 h-3.5" /> : <ArrowDownRight className="w-3.5 h-3.5" />}
+                {stockMeta.change >= 0 ? '+' : ''}{stockMeta.change.toFixed(currentPrice < 5 ? 3 : 2)} ({stockMeta.changePercent >= 0 ? '+' : ''}{stockMeta.changePercent.toFixed(2)}%)
+              </span>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-3 flex-wrap text-xs text-zinc-400 min-w-0 font-mono tabular-nums">
+            <span className="font-sans">{stockMeta.sector}</span>
+            <span aria-hidden="true">·</span>
+            {stockMeta.brokerBacked ? (
+              <span className="text-emerald-400 font-semibold">Alpaca IEX Live</span>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setActiveSubTab('correction')}
+                className="hover:text-teal-300 transition-colors"
+                title="Open Multi-API Calibration view"
+              >
+                {correctionReport ? `${correctionReport.sourcesCount} APIs reconciled` : 'Multi-API sync'} · {autoSyncSec > 0 ? `${syncCountdown}s` : 'Paused'}
+              </button>
             )}
-            <span className="text-[9px] px-1.5 py-0.2 rounded bg-zinc-800 text-zinc-400 font-sans font-bold">
-              {autoSyncSec > 0 ? `${syncCountdown}s` : 'PAUSED'}
+            {stockMeta.bid > 0 && stockMeta.ask > 0 && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span className="text-zinc-300">
+                  Bid {getCurrencySymbol(stockMeta.ticker)}{stockMeta.bid.toFixed(currentPrice < 5 ? 3 : 2)} / Ask {getCurrencySymbol(stockMeta.ticker)}{stockMeta.ask.toFixed(currentPrice < 5 ? 3 : 2)}
+                  {stockMeta.spreadBps > 0 ? ` (${stockMeta.spreadBps} bps)` : ''}
+                </span>
+              </>
+            )}
+            {stockMeta.vwap > 0 && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span className="text-zinc-300">
+                  VWAP {getCurrencySymbol(stockMeta.ticker)}{stockMeta.vwap.toFixed(currentPrice < 5 ? 3 : 2)}
+                </span>
+              </>
+            )}
+            <span aria-hidden="true">·</span>
+            <span className={!networkHealth.isOnline ? 'text-amber-400' : 'text-emerald-400'}>
+              {!networkHealth.isOnline ? 'Offline Vault' : `Synced ${lastLiveSyncTime}`}
             </span>
-          </div>
-
-          {/* Live Market & Offline Vault Badge */}
-          <div className={`flex items-center gap-1.5 px-2.5 py-0.5 rounded-full border text-[10px] font-mono ${
-            !networkHealth.isOnline 
-              ? 'bg-amber-500/15 border-amber-500/40 text-amber-300'
-              : networkHealth.isMinimalInternet
-              ? 'bg-blue-500/15 border-blue-500/40 text-blue-300'
-              : 'bg-emerald-500/10 border-emerald-500/30 text-emerald-400'
-          }`}>
-            <span className={`w-1.5 h-1.5 rounded-full ${
-              !networkHealth.isOnline ? 'bg-amber-400' : 'bg-emerald-400 animate-pulse'
-            }`} />
-            <span className="font-bold">
-              {!networkHealth.isOnline 
-                ? 'OFFLINE VAULT ACTIVE' 
-                : networkHealth.isMinimalInternet 
-                ? 'MINIMAL BANDWIDTH' 
-                : 'LIVE STREAM'}
-            </span>
-            <span className="text-zinc-500">· {lastLiveSyncTime}</span>
-          </div>
-
-          {/* Real-Time Sentiment Heatmap Quick Pill */}
-          <div
-            onClick={() => setActiveSubTab('sentiment_heatmap')}
-            className={`flex items-center gap-1.5 px-3 py-1 rounded-full cursor-pointer transition-all border ${
-              activeSubTab === 'sentiment_heatmap'
-                ? 'bg-emerald-500/20 border-emerald-400 text-emerald-300 shadow-sm shadow-emerald-950/40'
-                : 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300 hover:bg-emerald-500/20'
-            }`}
-            title="Click to view real-time Social & News Sentiment Heatmap"
-          >
-            <Flame className="w-3.5 h-3.5 text-emerald-400 animate-pulse" />
-            <span className="text-[11px] font-mono font-bold">SENTIMENT HEATMAP</span>
-            <span className="text-zinc-600">|</span>
-            <span className="text-[10px] font-mono text-zinc-300">SOCIAL & NEWS</span>
           </div>
         </div>
 
         {/* Live Refresh, Auto-Sync Interval & Popular Tickers */}
-        <div className="flex items-center gap-2 flex-wrap">
-          {/* Continuous Sync Frequency Selector */}
-          <div className="flex items-center gap-1 bg-zinc-950 p-1 rounded-xl border border-zinc-800 text-[10px] font-mono">
-            <span className="text-zinc-500 px-1 font-bold">AUTO-CORRECT:</span>
-            {[1, 3, 5, 10, 0].map((s) => (
-              <button
-                key={s}
-                onClick={() => setAutoSyncSec(s)}
-                className={`px-1.5 py-0.5 rounded transition-all font-bold ${
-                  autoSyncSec === s
-                    ? 'bg-teal-600 text-white shadow-sm'
-                    : 'text-zinc-400 hover:text-white hover:bg-zinc-800'
-                }`}
-                title={s === 0 ? 'Pause continuous stream' : `Continuously correct every ${s}s`}
-              >
-                {s === 0 ? 'OFF' : `${s}s`}
-              </button>
-            ))}
+        <div className="flex flex-col sm:flex-row sm:items-center gap-2 min-w-0 w-full xl:w-auto">
+          <div className="flex items-center gap-2 shrink-0 flex-wrap">
+            {/* Continuous Sync Frequency Selector */}
+            <div className="flex items-center gap-1 bg-zinc-950 p-1 rounded-xl border border-zinc-800 text-[10px] font-mono">
+              <span className="text-zinc-500 px-1.5 font-semibold">Auto:</span>
+              {[1, 3, 5, 10, 0].map((s) => (
+                <button
+                  key={s}
+                  onClick={() => setAutoSyncSec(s)}
+                  className={`px-2 py-1 rounded transition-colors font-semibold ${
+                    autoSyncSec === s
+                      ? 'bg-teal-600 text-white'
+                      : 'text-zinc-400 hover:text-white hover:bg-zinc-800'
+                  }`}
+                  title={s === 0 ? 'Pause continuous stream' : `Continuously correct every ${s}s`}
+                >
+                  {s === 0 ? 'OFF' : `${s}s`}
+                </button>
+              ))}
+            </div>
+
+            <button
+              onClick={() => {
+                loadLiveFeed(selectedTicker);
+                loadContinuousCorrection(selectedTicker);
+              }}
+              disabled={isLoadingLive || isCorrectingLive}
+              title="Force Continuous Correction & Live Feed Refresh"
+              className="px-2.5 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 transition-colors disabled:opacity-50 flex items-center gap-1.5 text-xs font-mono whitespace-nowrap"
+            >
+              <RotateCw className={`w-3.5 h-3.5 ${isCorrectingLive || isLoadingLive ? 'animate-spin text-teal-400' : ''}`} />
+              <span>Sync</span>
+            </button>
           </div>
 
-          <button
-            onClick={() => {
-              loadLiveFeed(selectedTicker);
-              loadContinuousCorrection(selectedTicker);
-            }}
-            disabled={isLoadingLive || isCorrectingLive}
-            title="Force Continuous Correction & Live Feed Refresh"
-            className="p-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-300 transition-colors disabled:opacity-50 flex items-center gap-1 text-xs font-mono"
-          >
-            <RotateCw className={`w-3.5 h-3.5 ${isCorrectingLive || isLoadingLive ? 'animate-spin text-teal-400' : ''}`} />
-            <span className="hidden sm:inline text-[10px]">CORRECT NOW</span>
-          </button>
-
-          <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+          <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar w-full min-w-0">
             {popularTickers.map(t => (
               <button
                 key={t.sym}
                 onClick={() => onSelectTicker(t.sym)}
-                className={`px-2.5 py-1 rounded-lg text-xs font-mono font-bold transition-all flex items-center gap-1 ${
+                className={`px-2.5 py-1 rounded-lg text-xs font-mono font-semibold transition-colors flex items-center gap-1 shrink-0 whitespace-nowrap ${
                   selectedTicker.toUpperCase() === t.sym
-                    ? 'bg-emerald-600 text-white shadow-sm shadow-emerald-950/40'
-                    : 'bg-zinc-800 text-zinc-400 hover:text-white hover:bg-zinc-700'
+                    ? 'bg-emerald-600 text-white'
+                    : 'bg-zinc-800 text-zinc-300 hover:text-white hover:bg-zinc-700'
                 }`}
               >
                 <span>{t.label}</span>
-                <span className="text-[9px] text-zinc-500 font-sans">{t.type}</span>
               </button>
             ))}
           </div>
@@ -1519,15 +1607,15 @@ export const TradingTerminalView: React.FC<TradingTerminalViewProps> = ({
 
       {/* Execution / RL Reset Feedback Toast */}
       {tradeMessage && (
-        <div className="p-3.5 rounded-xl bg-indigo-500/10 border border-indigo-500/30 text-indigo-200 text-xs font-medium flex items-center justify-between animate-fade-in shadow-lg">
-          <div className="flex items-center gap-2">
+        <div className="p-3.5 rounded-xl bg-indigo-500/10 border border-indigo-500/30 text-indigo-200 text-xs font-medium flex flex-col sm:flex-row sm:items-center justify-between gap-2 shadow-lg">
+          <div className="flex items-center gap-2 min-w-0">
             <Sparkles className="w-4 h-4 text-indigo-400 shrink-0" />
             <span>{tradeMessage}</span>
           </div>
           {onNavigateToBrain && (
             <button
               onClick={onNavigateToBrain}
-              className="underline text-indigo-300 hover:text-white text-xs shrink-0 ml-3"
+              className="underline text-indigo-300 hover:text-white text-xs shrink-0 self-start sm:self-auto"
             >
               View Brain Reflection &rarr;
             </button>
@@ -1539,10 +1627,10 @@ export const TradingTerminalView: React.FC<TradingTerminalViewProps> = ({
       {/* SUB-TAB 1: TERMINAL & LIVE CHART VIEW                                      */}
       {/* ========================================================================= */}
       {activeSubTab === 'chart' && (
-        <div className="space-y-6">
+        <div className="space-y-6 w-full min-w-0">
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
             {/* Left 8 Cols: Real Live Technical Chart */}
-            <div className="lg:col-span-8 rounded-2xl bg-zinc-900/60 border border-zinc-800 p-5 space-y-4 shadow-xl">
+            <div className="lg:col-span-8 min-w-0 rounded-2xl bg-zinc-900/60 border border-zinc-800 p-4 sm:p-5 space-y-4 shadow-xl">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div>
                   <h3 className="text-base font-bold text-white flex items-center gap-2">
@@ -1640,10 +1728,6 @@ export const TradingTerminalView: React.FC<TradingTerminalViewProps> = ({
                     <Sliders className="w-3 h-3 text-purple-300" />
                     <span>Backtest Engine</span>
                   </button>
-                  <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-rose-500/10 text-rose-300 border border-rose-500/20 font-bold flex items-center gap-1">
-                    <ShieldAlert className="w-3 h-3 text-rose-400" />
-                    VaR Downside Active
-                  </span>
                 </div>
               </div>
 
@@ -1654,7 +1738,7 @@ export const TradingTerminalView: React.FC<TradingTerminalViewProps> = ({
                   className="p-2.5 rounded-xl bg-indigo-950/40 border border-indigo-500/40 flex items-center justify-between text-xs font-mono cursor-pointer hover:bg-indigo-900/40 transition-all shadow-md group"
                 >
                   <div className="flex items-center gap-2 flex-wrap">
-                    <Sparkles className="w-3.5 h-3.5 text-indigo-400 animate-pulse shrink-0" />
+                    <Sparkles className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
                     <span className="text-zinc-400 text-[11px]">Active Formation:</span>
                     <strong className="text-white group-hover:text-indigo-300 transition-colors">
                       {detectedChartPatterns[0].name}
@@ -1797,7 +1881,7 @@ export const TradingTerminalView: React.FC<TradingTerminalViewProps> = ({
             </div>
 
             {/* Right 4 Cols: Live Confluence Signal & One-Click Order Execution */}
-            <div className="lg:col-span-4 rounded-2xl bg-zinc-900/60 border border-zinc-800 p-5 space-y-4 shadow-xl flex flex-col justify-between">
+            <div className="lg:col-span-4 min-w-0 rounded-2xl bg-zinc-900/60 border border-zinc-800 p-5 space-y-4 shadow-xl flex flex-col justify-between">
               <div className="space-y-4">
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-bold uppercase tracking-wider text-zinc-400 flex items-center gap-1.5">
@@ -1865,26 +1949,169 @@ export const TradingTerminalView: React.FC<TradingTerminalViewProps> = ({
                 </div>
               </div>
 
-              {/* Execution Action */}
-              <div className="space-y-2 pt-2">
+              {/* Venue-Aware Order Execution Panel */}
+              <div className="space-y-3 pt-3 border-t border-zinc-800">
+                {/* Execution Venue Switch */}
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[10px] uppercase font-semibold tracking-wider text-zinc-400">Execution Venue</span>
+                  <div className="inline-flex rounded-lg bg-zinc-950 p-0.5 border border-zinc-800 text-[11px] font-mono">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setOrderVenue('PAPER');
+                        setPendingBrokerSide(null);
+                      }}
+                      className={`px-2.5 py-1 rounded-md font-semibold transition-colors ${
+                        orderVenue === 'PAPER' ? 'bg-zinc-800 text-white' : 'text-zinc-400 hover:text-zinc-200'
+                      }`}
+                    >
+                      Paper Ledger
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!isUsEquityTicker}
+                      onClick={() => {
+                        if (!brokerStatus.connected && onNavigateToBroker) {
+                          onNavigateToBroker();
+                          return;
+                        }
+                        setOrderVenue('ALPACA');
+                        setPendingBrokerSide(null);
+                      }}
+                      title={!isUsEquityTicker ? 'Alpaca supports US equities & ETFs' : brokerStatus.connected ? 'Route directly via Alpaca API' : 'Connect Alpaca API in Brokerage'}
+                      className={`px-2.5 py-1 rounded-md font-semibold transition-colors flex items-center gap-1 disabled:opacity-40 ${
+                        orderVenue === 'ALPACA' ? 'bg-emerald-600 text-white' : 'text-zinc-400 hover:text-zinc-200'
+                      }`}
+                    >
+                      <Building2 className="w-3 h-3" />
+                      <span>{brokerStatus.connected ? (brokerStatus.paper ? 'Alpaca Paper' : 'Alpaca Live') : 'Alpaca API'}</span>
+                    </button>
+                  </div>
+                </div>
+
+                {/* Live Alpaca Ticket Parameters */}
+                {orderVenue === 'ALPACA' && (
+                  <div className="space-y-2.5 p-3 rounded-xl bg-zinc-950/70 border border-zinc-800 text-xs font-mono tabular-nums">
+                    <div className="grid grid-cols-2 gap-2">
+                      <div>
+                        <div className="flex items-center justify-between mb-1">
+                          <label className="text-[10px] uppercase text-zinc-500 font-sans">Shares</label>
+                          <button
+                            type="button"
+                            onClick={() => setOrderQty(String(quantSignal.suggestedSharesOrContracts))}
+                            className="text-[10px] text-emerald-400 hover:text-emerald-300"
+                          >
+                            Kelly ({quantSignal.suggestedSharesOrContracts})
+                          </button>
+                        </div>
+                        <input
+                          type="number"
+                          min="0.01"
+                          step="any"
+                          value={orderQty}
+                          onChange={(e) => {
+                            setOrderQty(e.target.value);
+                            setPendingBrokerSide(null);
+                          }}
+                          className="w-full px-2.5 py-1.5 rounded-lg bg-zinc-900 border border-zinc-700 text-white text-xs focus:outline-none focus:border-emerald-500"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="text-[10px] uppercase text-zinc-500 font-sans block mb-1">Order Type</label>
+                        <select
+                          value={orderType}
+                          onChange={(e) => {
+                            const nextType = e.target.value as 'market' | 'limit';
+                            setOrderType(nextType);
+                            setPendingBrokerSide(null);
+                            if (nextType === 'limit' && !orderLimitPrice && currentPrice > 0) {
+                              setOrderLimitPrice(currentPrice.toFixed(2));
+                            }
+                          }}
+                          className="w-full px-2.5 py-1.5 rounded-lg bg-zinc-900 border border-zinc-700 text-white text-xs focus:outline-none focus:border-emerald-500"
+                        >
+                          <option value="market">Market</option>
+                          <option value="limit">Limit</option>
+                        </select>
+                      </div>
+                    </div>
+
+                    {orderType === 'limit' && (
+                      <div>
+                        <label className="text-[10px] uppercase text-zinc-500 font-sans block mb-1">Limit Price (USD)</label>
+                        <input
+                          type="number"
+                          min="0.01"
+                          step="0.01"
+                          value={orderLimitPrice}
+                          onChange={(e) => {
+                            setOrderLimitPrice(e.target.value);
+                            setPendingBrokerSide(null);
+                          }}
+                          placeholder={currentPrice.toFixed(2)}
+                          className="w-full px-2.5 py-1.5 rounded-lg bg-zinc-900 border border-zinc-700 text-white text-xs focus:outline-none focus:border-emerald-500"
+                        />
+                      </div>
+                    )}
+
+                    <div className="flex items-center justify-between text-[11px] text-zinc-400 pt-1 border-t border-zinc-800/70">
+                      <span>Est. Notional</span>
+                      <span className="text-white font-semibold">
+                        ${((Number(orderQty) || 0) * (orderType === 'limit' && Number(orderLimitPrice) > 0 ? Number(orderLimitPrice) : currentPrice)).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                      </span>
+                    </div>
+                  </div>
+                )}
+
+                {/* Inline Confirmation Banner for Alpaca Live Routing */}
+                {orderVenue === 'ALPACA' && pendingBrokerSide && (
+                  <div className="p-2.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-xs flex items-center justify-between gap-2 font-mono">
+                    <span className="text-amber-200">
+                      Confirm {pendingBrokerSide === 'LONG' ? 'BUY' : 'SELL'} {orderQty} {selectedTicker} ({orderType.toUpperCase()})?
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setPendingBrokerSide(null)}
+                      className="text-zinc-400 hover:text-white text-[11px] px-2 py-0.5"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                )}
+
                 <div className="grid grid-cols-2 gap-2">
                   <button
+                    type="button"
+                    disabled={isSubmittingBrokerOrder}
                     onClick={() => handleExecute('LONG')}
-                    className="py-2.5 px-4 rounded-xl text-xs font-black uppercase tracking-wider bg-emerald-600 hover:bg-emerald-500 text-white flex items-center justify-center gap-1.5 transition-all shadow-md shadow-emerald-950/40"
+                    className="min-h-[42px] py-2.5 px-4 rounded-xl text-xs font-bold uppercase tracking-wider bg-emerald-600 hover:bg-emerald-500 text-white flex items-center justify-center gap-1.5 transition-colors disabled:opacity-50"
                   >
                     <TrendingUp className="w-4 h-4" />
-                    Buy / Long
+                    <span>
+                      {orderVenue === 'ALPACA' && pendingBrokerSide === 'LONG'
+                        ? (isSubmittingBrokerOrder ? 'Routing…' : 'Confirm Buy')
+                        : 'Buy / Long'}
+                    </span>
                   </button>
                   <button
+                    type="button"
+                    disabled={isSubmittingBrokerOrder}
                     onClick={() => handleExecute('SHORT')}
-                    className="py-2.5 px-4 rounded-xl text-xs font-black uppercase tracking-wider bg-rose-600 hover:bg-rose-500 text-white flex items-center justify-center gap-1.5 transition-all shadow-md shadow-rose-950/40"
+                    className="min-h-[42px] py-2.5 px-4 rounded-xl text-xs font-bold uppercase tracking-wider bg-rose-600 hover:bg-rose-500 text-white flex items-center justify-center gap-1.5 transition-colors disabled:opacity-50"
                   >
                     <TrendingDown className="w-4 h-4" />
-                    Sell / Short
+                    <span>
+                      {orderVenue === 'ALPACA' && pendingBrokerSide === 'SHORT'
+                        ? (isSubmittingBrokerOrder ? 'Routing…' : 'Confirm Sell')
+                        : 'Sell / Short'}
+                    </span>
                   </button>
                 </div>
-                <p className="text-[10px] text-center text-zinc-500">
-                  Paper execution records outcome and trains the continuous learning engine
+                <p className="text-[11px] text-center text-zinc-500">
+                  {orderVenue === 'ALPACA'
+                    ? `Routes directly to ${brokerStatus.paper ? 'Alpaca Paper' : 'Alpaca Live'} account via server proxy.`
+                    : 'Paper execution records outcome and trains the adaptive model.'}
                 </p>
               </div>
             </div>
@@ -1976,13 +2203,13 @@ export const TradingTerminalView: React.FC<TradingTerminalViewProps> = ({
           <div className="rounded-2xl bg-zinc-900/60 border border-zinc-800 p-5 space-y-3 shadow-xl">
             <div className="flex items-center justify-between border-b border-zinc-800 pb-3">
               <div className="flex items-center gap-2">
-                <Radio className="w-4 h-4 text-emerald-400 animate-pulse" />
+                <Radio className="w-4 h-4 text-emerald-400 shrink-0" />
                 <h3 className="text-sm font-bold text-white">
-                  Live Financial News Wire: {selectedTicker} & Related Macro Catalysts
+                  Financial News Wire: {selectedTicker} &amp; Macro Catalysts
                 </h3>
               </div>
-              <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
-                REAL-TIME RSS FEED
+              <span className="text-[11px] font-mono text-emerald-400">
+                Live RSS &amp; Wire Feeds
               </span>
             </div>
 
@@ -2108,6 +2335,7 @@ export const TradingTerminalView: React.FC<TradingTerminalViewProps> = ({
         <StockSearchScenarioProjection
           initialTicker={selectedTicker}
           onSelectTicker={onSelectTicker}
+          onNavigateToBroker={onNavigateToBroker}
         />
       )}
 
@@ -2571,7 +2799,7 @@ export const TradingTerminalView: React.FC<TradingTerminalViewProps> = ({
           {/* Divergence Tracking Chart & Live Micro-Tick History Grid */}
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
             {/* Left 7 Cols: Real-Time Divergence & Calibration Chart */}
-            <div className="lg:col-span-7 rounded-2xl bg-zinc-900/60 border border-zinc-800 p-5 space-y-4 shadow-xl">
+            <div className="lg:col-span-7 min-w-0 rounded-2xl bg-zinc-900/60 border border-zinc-800 p-5 space-y-4 shadow-xl">
               <div className="flex items-center justify-between">
                 <div>
                   <h3 className="text-sm font-bold text-white tracking-tight flex items-center gap-2">
@@ -2642,7 +2870,7 @@ export const TradingTerminalView: React.FC<TradingTerminalViewProps> = ({
             </div>
 
             {/* Right 5 Cols: Live Micro-Tick History Stream */}
-            <div className="lg:col-span-5 rounded-2xl bg-zinc-900/60 border border-zinc-800 p-5 space-y-3 shadow-xl">
+            <div className="lg:col-span-5 min-w-0 rounded-2xl bg-zinc-900/60 border border-zinc-800 p-5 space-y-3 shadow-xl">
               <div className="flex items-center justify-between">
                 <h3 className="text-sm font-bold text-white tracking-tight flex items-center gap-2">
                   <Clock className="w-4 h-4 text-teal-400" />
@@ -2720,21 +2948,17 @@ export const TradingTerminalView: React.FC<TradingTerminalViewProps> = ({
         <div className="space-y-6">
           <div className="p-5 rounded-2xl bg-zinc-900/90 border border-zinc-800 shadow-xl flex flex-col md:flex-row md:items-center justify-between gap-4">
             <div>
-              <div className="flex items-center gap-2">
-                <span className="px-2 py-0.5 rounded text-[10px] font-mono font-bold uppercase bg-blue-500/20 text-blue-300 border border-blue-500/30 flex items-center gap-1">
-                  <Globe className="w-3 h-3" />
-                  Live Market Eye
-                </span>
-                <span className="text-xs text-emerald-400 font-mono flex items-center gap-1">
-                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-                  Live Exchange Feeds Connected
-                </span>
+              <div className="flex items-center gap-2 text-xs font-mono">
+                <Globe className="w-3.5 h-3.5 text-blue-400" />
+                <span className="text-blue-300 font-semibold">Global Market Monitor</span>
+                <span className="text-zinc-600" aria-hidden="true">·</span>
+                <span className="text-emerald-400">Exchange Feeds Connected</span>
               </div>
-              <h2 className="text-xl font-black text-white tracking-tight mt-1">
-                Global Markets & Commodities Intelligence Radar
+              <h2 className="text-xl font-bold text-white tracking-tight mt-1">
+                Global Markets &amp; Commodities Radar
               </h2>
               <p className="text-xs text-zinc-400">
-                The Quant Brain streams live market quotes for gold, silver, crude oil, natural gas, tech giants, and world indices, continuously generating autonomous strategies.
+                Real-time quotes for commodities, global equities, world indices, and crypto assets.
               </p>
             </div>
 
@@ -2764,15 +2988,14 @@ export const TradingTerminalView: React.FC<TradingTerminalViewProps> = ({
 
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
             {/* Left 7 Cols: Real-Time Live Surveillance Matrix */}
-            <div className="lg:col-span-7 rounded-2xl bg-zinc-900/60 border border-zinc-800 p-5 space-y-4 shadow-xl">
+            <div className="lg:col-span-7 min-w-0 rounded-2xl bg-zinc-900/60 border border-zinc-800 p-5 space-y-4 shadow-xl">
               <div className="flex items-center justify-between">
                 <h3 className="text-sm font-bold text-white flex items-center gap-2">
                   <Coins className="w-4 h-4 text-amber-400" />
                   Monitored Live Market Universe ({filteredGlobalUniverse.length})
                 </h3>
-                <span className="text-xs text-emerald-400 font-mono flex items-center gap-1">
-                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-                  Streaming Live Exchange Data
+                <span className="text-xs text-emerald-400 font-mono">
+                  Streaming Exchange Data
                 </span>
               </div>
 
@@ -2850,7 +3073,7 @@ export const TradingTerminalView: React.FC<TradingTerminalViewProps> = ({
             </div>
 
             {/* Right 5 Cols: Deep Brain Strategy Dossier for Inspected Asset */}
-            <div className="lg:col-span-5 rounded-2xl bg-zinc-900/60 border border-zinc-800 p-5 space-y-4 shadow-xl flex flex-col justify-between">
+            <div className="lg:col-span-5 min-w-0 rounded-2xl bg-zinc-900/60 border border-zinc-800 p-5 space-y-4 shadow-xl flex flex-col justify-between">
               <div className="space-y-4">
                 <div className="flex items-center justify-between border-b border-zinc-800 pb-3">
                   <div>

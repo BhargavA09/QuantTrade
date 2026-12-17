@@ -227,9 +227,9 @@ export const NewsCatalystView: React.FC<NewsCatalystViewProps> = ({ onSelectTick
       </div>
 
       {/* Filter & Search Bar */}
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 p-3.5 rounded-xl bg-zinc-900/50 border border-zinc-800">
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 p-3.5 rounded-xl bg-zinc-900/50 border border-zinc-800 w-full min-w-0">
         {/* Source Group Tabs */}
-        <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+        <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar w-full lg:w-auto min-w-0 pb-0.5">
           {SOURCE_TABS.map((tab) => {
             const active = sourceTab === tab.id;
             const count = groupCounts[tab.id] ?? 0;
@@ -253,7 +253,7 @@ export const NewsCatalystView: React.FC<NewsCatalystViewProps> = ({ onSelectTick
         </div>
 
         {/* Region + Search */}
-        <div className="flex items-center gap-2.5">
+        <div className="flex flex-wrap sm:flex-nowrap items-center gap-2.5 w-full lg:w-auto min-w-0">
           <select
             value={regionFilter}
             onChange={(e) => setRegionFilter(e.target.value)}
@@ -292,7 +292,7 @@ export const NewsCatalystView: React.FC<NewsCatalystViewProps> = ({ onSelectTick
       {/* Main Two-Section Layout */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
         {/* SECTION 1: Global Live Financial & Government News Stream */}
-        <section className="lg:col-span-7 rounded-xl bg-zinc-900/60 border border-zinc-800 overflow-hidden">
+        <section className="lg:col-span-7 min-w-0 rounded-xl bg-zinc-900/60 border border-zinc-800 overflow-hidden">
           <div className="px-4 py-3 border-b border-zinc-800 flex items-center justify-between">
             <div className="flex items-center gap-2">
               <Globe className="w-4 h-4 text-zinc-400" />
@@ -424,7 +424,7 @@ export const NewsCatalystView: React.FC<NewsCatalystViewProps> = ({ onSelectTick
         </section>
 
         {/* SECTION 2: Impact Assessment — News Is Mostly Noise for Stocks */}
-        <section className="lg:col-span-5 space-y-4 lg:sticky lg:top-20">
+        <section className="lg:col-span-5 min-w-0 space-y-4 lg:sticky lg:top-20">
           {/* 2A. Core Principle & Stream Signal-to-Noise Ratio */}
           <div className="p-5 rounded-xl bg-zinc-900/60 border border-zinc-800 space-y-4">
             <div className="flex items-start justify-between gap-3">

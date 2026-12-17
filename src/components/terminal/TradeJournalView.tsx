@@ -288,9 +288,9 @@ export const TradeJournalView: React.FC<TradeJournalViewProps> = ({ onSelectTick
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2 w-full lg:w-auto min-w-0">
             {/* Ticker Switcher Tabs */}
-            <div className="flex items-center gap-1 p-1 rounded-lg bg-zinc-950 border border-zinc-800 overflow-x-auto no-scrollbar">
+            <div className="flex items-center gap-1 p-1 rounded-lg bg-zinc-950 border border-zinc-800 overflow-x-auto no-scrollbar max-w-full min-w-0">
               {availableTickers.slice(0, 6).map((sym) => (
                 <button
                   key={sym}

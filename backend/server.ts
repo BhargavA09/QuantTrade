@@ -29,6 +29,11 @@ import {
   handleBrokerQuote,
   handleBrokerStatus,
 } from "./services/brokerService";
+import {
+  handleBrokerFirstCorrection,
+  handleBrokerFirstLiveData,
+  handleBrokerFirstProjection,
+} from "./services/brokerProjectionEngine";
 import { registerMarketComplementRoutes } from "./services/marketComplementRoutes";
 
 console.log("🚀 QuantLab Initializing Full Python Backend Infrastructure...");
@@ -329,6 +334,12 @@ async function startServer() {
   app.delete("/api/broker/orders/:orderId", handleBrokerOrderCancel);
   app.get("/api/broker/quote/:symbol", handleBrokerQuote);
   app.get("/api/broker/bars/:symbol", handleBrokerBars);
+
+  // Broker-first calibrated market feeds & live forward projections (falls back to Python for non-US/disconnected symbols)
+  app.get("/api/stock/projection/:ticker", (req, res) => handleBrokerFirstProjection(req, res, callPythonJson));
+  app.get("/api/stock/projection", (req, res) => handleBrokerFirstProjection(req, res, callPythonJson));
+  app.get("/api/stock/live-data/:ticker", (req, res) => handleBrokerFirstLiveData(req, res, callPythonJson));
+  app.get("/api/stock/continuous-correction/:ticker", (req, res) => handleBrokerFirstCorrection(req, res, callPythonJson));
 
   // Complement routes for /api/market/* endpoints not present in Python daemon
   registerMarketComplementRoutes(app, callPythonJson);

@@ -263,6 +263,11 @@ export interface LiveAssetDataResponse {
     volume: number;
     high: number;
     low: number;
+    previousClose?: number;
+    bid?: number;
+    ask?: number;
+    spreadBps?: number;
+    vwap?: number;
     source: string;
     timestamp: string;
   };
@@ -274,11 +279,13 @@ export interface LiveAssetDataResponse {
     low: number;
     close: number;
     volume: number;
+    vwap?: number;
     ema20?: number;
     ema50?: number;
     bbUpper?: number;
     bbLower?: number;
   }>;
+  brokerBacked?: boolean;
   isLiveMarketData: boolean;
   exchangeTimestamp: string;
 }
@@ -581,6 +588,11 @@ export interface ContinuousCorrectionReport {
   sourcesCount: number;
   outliersDetected: number;
   activeSources: CorrectionSourceItem[];
+  brokerBid?: number;
+  brokerAsk?: number;
+  brokerSpreadBps?: number;
+  brokerVwap?: number;
+  brokerBacked?: boolean;
   streamHealth: 'OPTIMAL' | 'CALIBRATING' | 'RECONNECTING';
   companyName: string;
   volume: number;

@@ -254,7 +254,7 @@ export const BrokerageWorkspace: React.FC<BrokerageWorkspaceProps> = ({
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
           <form
             onSubmit={handleConnect}
-            className="lg:col-span-7 bg-zinc-900/60 border border-zinc-800 rounded-xl p-5 sm:p-6 space-y-5"
+            className="lg:col-span-7 min-w-0 bg-zinc-900/60 border border-zinc-800 rounded-xl p-5 sm:p-6 space-y-5"
           >
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
@@ -350,7 +350,7 @@ export const BrokerageWorkspace: React.FC<BrokerageWorkspaceProps> = ({
             </div>
           </form>
 
-          <div className="lg:col-span-5 bg-zinc-900/40 border border-zinc-800 rounded-xl p-5 sm:p-6 flex flex-col justify-between space-y-5">
+          <div className="lg:col-span-5 min-w-0 bg-zinc-900/40 border border-zinc-800 rounded-xl p-5 sm:p-6 flex flex-col justify-between space-y-5">
             <div className="space-y-4">
               <h2 className="text-base font-semibold text-zinc-100">What Unlocks Once Connected</h2>
               <ul className="space-y-3 text-sm text-zinc-400">
@@ -494,7 +494,7 @@ export const BrokerageWorkspace: React.FC<BrokerageWorkspaceProps> = ({
         {/* Order Ticket */}
         <form
           onSubmit={handleSubmitOrder}
-          className="lg:col-span-4 bg-zinc-900/60 border border-zinc-800 rounded-xl p-5 space-y-4"
+          className="lg:col-span-4 min-w-0 bg-zinc-900/60 border border-zinc-800 rounded-xl p-5 space-y-4"
         >
           <div className="flex items-center justify-between">
             <h2 className="text-base font-semibold text-zinc-100">Order Ticket</h2>
@@ -652,7 +652,7 @@ export const BrokerageWorkspace: React.FC<BrokerageWorkspaceProps> = ({
         </form>
 
         {/* Positions & Orders Blotter */}
-        <div className="lg:col-span-8 bg-zinc-900/60 border border-zinc-800 rounded-xl overflow-hidden">
+        <div className="lg:col-span-8 min-w-0 bg-zinc-900/60 border border-zinc-800 rounded-xl overflow-hidden">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-5 py-3.5 border-b border-zinc-800">
             <div className="inline-flex p-1 rounded-lg bg-zinc-950 border border-zinc-800 self-start">
               <button

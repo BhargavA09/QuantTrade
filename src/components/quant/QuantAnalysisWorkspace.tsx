@@ -314,8 +314,8 @@ export const QuantAnalysisWorkspace: React.FC<QuantAnalysisWorkspaceProps> = ({
         </div>
 
         {/* Quick Asset Switcher + Segmented Module Tabs */}
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 pt-3 border-t border-zinc-800">
-          <div className="flex items-center gap-1 overflow-x-auto no-scrollbar">
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 pt-3 border-t border-zinc-800 w-full min-w-0">
+          <div className="flex items-center gap-1 overflow-x-auto no-scrollbar w-full md:w-auto min-w-0">
             {QUICK_TICKERS.map((sym) => (
               <button
                 key={sym}
@@ -332,7 +332,7 @@ export const QuantAnalysisWorkspace: React.FC<QuantAnalysisWorkspaceProps> = ({
             ))}
           </div>
 
-          <div className="flex items-center gap-1 p-1 bg-zinc-950 border border-zinc-800 rounded-lg overflow-x-auto no-scrollbar">
+          <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-1 p-1 bg-zinc-950 border border-zinc-800 rounded-lg w-full md:w-auto min-w-0">
             {[
               { id: 'diagnostics', label: 'Time-Series & Risk', icon: Activity },
               { id: 'backtest', label: 'Strategy Backtester', icon: TrendingUp },
@@ -346,14 +346,14 @@ export const QuantAnalysisWorkspace: React.FC<QuantAnalysisWorkspaceProps> = ({
                   key={tab.id}
                   onClick={() => setActiveModule(tab.id as QuantModuleTab)}
                   className={cn(
-                    'px-3 py-1.5 rounded-md text-xs font-medium flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0',
+                    'min-h-[38px] sm:min-h-0 px-2.5 sm:px-3 py-1.5 rounded-md text-xs font-medium flex items-center justify-center sm:justify-start gap-1.5 transition-colors whitespace-nowrap',
                     activeModule === tab.id
                       ? 'bg-emerald-600 text-white'
                       : 'text-zinc-400 hover:text-zinc-200'
                   )}
                 >
-                  <Icon className="w-3.5 h-3.5" />
-                  {tab.label}
+                  <Icon className="w-3.5 h-3.5 shrink-0" />
+                  <span className="truncate">{tab.label}</span>
                 </button>
               );
             })}

@@ -50,9 +50,14 @@
     transition-delay: 0s !important;
   }
 
+  html,
+  body {
+    max-width: 100%;
+    overflow-x: clip;
+  }
+
   body {
     @apply bg-zinc-950 text-zinc-100 font-sans antialiased;
-    overflow-x: clip;
     -ms-overflow-style: none;
     scrollbar-width: none;
     background-image: 

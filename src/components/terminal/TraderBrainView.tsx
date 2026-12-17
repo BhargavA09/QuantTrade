@@ -272,10 +272,10 @@ export const TraderBrainView: React.FC<TraderBrainViewProps> = ({
       )}
 
       {/* Trader Brain Section Selector */}
-      <div className="flex flex-wrap items-center gap-1.5 p-1.5 rounded-2xl bg-zinc-900/90 border border-zinc-800 shadow-xl text-xs font-bold font-mono">
+      <div className="grid grid-cols-1 sm:flex sm:flex-wrap items-stretch sm:items-center gap-1.5 p-1.5 rounded-2xl bg-zinc-900/90 border border-zinc-800 shadow-xl text-xs font-bold font-mono w-full min-w-0">
         <button
           onClick={() => setActiveSection('all')}
-          className={`px-3 py-1.5 rounded-xl transition-all ${
+          className={`min-h-[40px] sm:min-h-[34px] px-3 py-1.5 rounded-xl transition-all text-left sm:text-center ${
             activeSection === 'all'
               ? 'bg-zinc-800 text-white shadow-sm'
               : 'text-zinc-400 hover:text-white'
@@ -287,62 +287,68 @@ export const TraderBrainView: React.FC<TraderBrainViewProps> = ({
         {/* Intraday Strategies & Daily Stock Picks (Penny Stocks & All Markets) */}
         <button
           onClick={() => setActiveSection('intraday')}
-          className={`px-3.5 py-1.5 rounded-xl transition-all flex items-center gap-2 ${
+          className={`min-h-[40px] sm:min-h-[34px] px-3.5 py-1.5 rounded-xl transition-all flex items-center justify-between sm:justify-start gap-2 ${
             activeSection === 'intraday'
               ? 'bg-amber-500 text-zinc-950 font-black shadow-md shadow-amber-950/40'
               : 'text-amber-400 hover:text-amber-300'
           }`}
         >
-          <Zap className="w-3.5 h-3.5 text-amber-400" />
-          <span>Intraday Strategies &amp; Daily Stock Picks</span>
-          <span className="text-[9px] px-1.5 py-0.2 rounded bg-amber-500/20 text-amber-300 font-bold">PENNY + ALL</span>
+          <span className="flex items-center gap-2 min-w-0">
+            <Zap className={`w-3.5 h-3.5 shrink-0 ${activeSection === 'intraday' ? 'text-zinc-950' : 'text-amber-400'}`} />
+            <span className="truncate">Intraday Strategies &amp; Daily Picks</span>
+          </span>
+          <span className={`text-[9px] px-1.5 py-0.5 rounded font-bold shrink-0 ${activeSection === 'intraday' ? 'bg-zinc-950/15 text-zinc-950' : 'bg-amber-500/20 text-amber-300'}`}>PENNY + ALL</span>
         </button>
 
         <button
           onClick={() => setActiveSection('correlation')}
-          className={`px-3.5 py-1.5 rounded-xl transition-all flex items-center gap-2 ${
+          className={`min-h-[40px] sm:min-h-[34px] px-3.5 py-1.5 rounded-xl transition-all flex items-center justify-between sm:justify-start gap-2 ${
             activeSection === 'correlation'
               ? 'bg-emerald-600 text-white shadow-sm shadow-emerald-950/40'
               : 'text-emerald-400 hover:text-emerald-300'
           }`}
         >
-          <Network className="w-3.5 h-3.5" />
-          <span>Dynamic Correlation Matrix</span>
-          <span className="text-[9px] px-1.5 py-0.2 rounded bg-emerald-500/20 text-emerald-200">D3.JS</span>
+          <span className="flex items-center gap-2 min-w-0">
+            <Network className="w-3.5 h-3.5 shrink-0" />
+            <span className="truncate">Dynamic Correlation Matrix</span>
+          </span>
+          <span className="text-[9px] px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-200 shrink-0">D3.JS</span>
         </button>
         <button
           onClick={() => setActiveSection('risk')}
-          className={`px-3.5 py-1.5 rounded-xl transition-all flex items-center gap-2 ${
+          className={`min-h-[40px] sm:min-h-[34px] px-3.5 py-1.5 rounded-xl transition-all flex items-center justify-between sm:justify-start gap-2 ${
             activeSection === 'risk'
               ? 'bg-rose-600 text-white shadow-sm shadow-rose-950/40'
               : 'text-rose-400 hover:text-rose-300'
           }`}
         >
-          <ShieldAlert className="w-3.5 h-3.5" />
-          <span>Risk Management</span>
-          <span className="text-[9px] px-1.5 py-0.2 rounded bg-rose-500/20 text-rose-200">D3.JS</span>
+          <span className="flex items-center gap-2 min-w-0">
+            <ShieldAlert className="w-3.5 h-3.5 shrink-0" />
+            <span className="truncate">Risk Management</span>
+          </span>
+          <span className="text-[9px] px-1.5 py-0.5 rounded bg-rose-500/20 text-rose-200 shrink-0">D3.JS</span>
         </button>
         <button
           onClick={() => setActiveSection('ledger')}
-          className={`px-3 py-1.5 rounded-xl transition-all flex items-center gap-2 ${
+          className={`min-h-[40px] sm:min-h-[34px] px-3 py-1.5 rounded-xl transition-all flex items-center gap-2 ${
             activeSection === 'ledger'
               ? 'bg-indigo-600 text-white shadow-sm'
               : 'text-zinc-400 hover:text-white'
           }`}
         >
-          <BookOpen className="w-3.5 h-3.5" />
-          <span>Experience Ledger ({brainState.mistakes.length + brainState.successes.length})</span>
+          <BookOpen className="w-3.5 h-3.5 shrink-0" />
+          <span className="truncate">Experience Ledger ({brainState.mistakes.length + brainState.successes.length})</span>
         </button>
         <button
           onClick={() => setActiveSection('factors')}
-          className={`px-3 py-1.5 rounded-xl transition-all flex items-center gap-2 ${
+          className={`min-h-[40px] sm:min-h-[34px] px-3 py-1.5 rounded-xl transition-all flex items-center gap-2 ${
             activeSection === 'factors'
               ? 'bg-indigo-600 text-white shadow-sm'
               : 'text-zinc-400 hover:text-white'
           }`}
         >
-          <Sliders className="w-3.5 h-3.5" />
-          <span>Quant Factors (W_t)</span>
+          <Sliders className="w-3.5 h-3.5 shrink-0" />
+          <span className="truncate">Quant Factors (W_t)</span>
         </button>
       </div>
 

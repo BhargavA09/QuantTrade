@@ -143,14 +143,29 @@ function AppShell() {
         setIsMobileNavOpen(false);
       }
     };
+    const handleResize = () => {
+      if (window.innerWidth >= 1024) {
+        setIsMobileNavOpen(false);
+      }
+    };
     window.addEventListener('keydown', handleKeyDown);
+    window.addEventListener('resize', handleResize);
     return () => {
       unsubBrain();
       unsubVault();
       unsubBroker();
       window.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('resize', handleResize);
     };
   }, []);
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    document.body.style.overflow = isMobileNavOpen ? 'hidden' : '';
+    return () => {
+      document.body.style.overflow = '';
+    };
+  }, [isMobileNavOpen]);
 
   const displayEquity = brokerStatus.connected && typeof brokerStatus.equity === 'number'
     ? brokerStatus.equity
@@ -198,7 +213,7 @@ function AppShell() {
                   key={item.id}
                   type="button"
                   onClick={() => navigateTo(item.id)}
-                  className={`w-full min-h-[38px] px-2.5 py-2 rounded-lg text-sm font-medium flex items-center justify-between transition-colors whitespace-nowrap ${
+                  className={`w-full min-h-[44px] lg:min-h-[38px] px-3 py-2 rounded-lg text-sm font-medium flex items-center justify-between transition-colors whitespace-nowrap ${
                     isActive
                       ? 'bg-zinc-800/90 text-zinc-50'
                       : 'text-zinc-400 hover:text-zinc-100 hover:bg-zinc-900'
@@ -293,7 +308,7 @@ function AppShell() {
   );
 
   return (
-    <div className="min-h-screen bg-zinc-950 text-zinc-100 font-sans antialiased flex">
+    <div className="min-h-screen w-full max-w-full bg-zinc-950 text-zinc-100 font-sans antialiased flex overflow-x-clip">
       {/* Desktop Fixed Sidebar */}
       <aside className="hidden lg:block w-56 shrink-0 sticky top-0 h-screen z-30">
         {SidebarContent}
@@ -301,29 +316,29 @@ function AppShell() {
 
       {/* Mobile Slide-Over Drawer */}
       {isMobileNavOpen && (
-        <div className="fixed inset-0 z-50 lg:hidden flex">
+        <div className="fixed inset-0 z-50 lg:hidden flex" role="dialog" aria-modal="true" aria-label="Navigation menu">
           <div
-            className="fixed inset-0 bg-black/70 backdrop-blur-sm"
+            className="fixed inset-0 bg-black/75 backdrop-blur-sm"
             onClick={() => setIsMobileNavOpen(false)}
           />
-          <aside className="relative w-64 max-w-[82vw] h-full z-10 shadow-2xl">
+          <aside className="relative w-72 max-w-[84vw] h-full z-10 shadow-2xl">
             {SidebarContent}
           </aside>
         </div>
       )}
 
       {/* Right Column: Header + Main Content */}
-      <div className="flex-1 min-w-0 flex flex-col min-h-screen">
+      <div className="flex-1 min-w-0 w-full flex flex-col min-h-screen">
         <OfflineConnectivityBanner />
 
         {/* Compact Single-Row Top Header (56px) */}
-        <header className="h-14 sticky top-0 z-30 bg-zinc-950/90 backdrop-blur-md border-b border-zinc-800/80 px-3 sm:px-6 flex items-center justify-between gap-3">
+        <header className="h-14 sticky top-0 z-30 bg-zinc-950/95 backdrop-blur-md border-b border-zinc-800/80 px-3 sm:px-6 flex items-center justify-between gap-2 sm:gap-3 w-full min-w-0">
           {/* Left: Hamburger + Breadcrumb */}
-          <div className="flex items-center gap-2.5 min-w-0">
+          <div className="flex items-center gap-2 sm:gap-2.5 min-w-0">
             <button
               type="button"
               onClick={() => setIsMobileNavOpen(true)}
-              className="lg:hidden min-w-[38px] min-h-[38px] inline-flex items-center justify-center rounded-lg border border-zinc-800 bg-zinc-900 text-zinc-300 hover:text-white shrink-0"
+              className="lg:hidden min-w-[40px] min-h-[40px] inline-flex items-center justify-center rounded-lg border border-zinc-800 bg-zinc-900 text-zinc-200 hover:text-white shrink-0"
               aria-label="Open navigation menu"
             >
               <Menu className="w-4 h-4" />
@@ -332,8 +347,15 @@ function AppShell() {
               <span className="font-semibold text-zinc-100 truncate">{TAB_LABELS[activeTab]}</span>
               {(activeTab === 'terminal' || activeTab === 'quant' || activeTab === 'analyst' || activeTab === 'broker') && (
                 <>
-                  <ChevronRight className="w-3.5 h-3.5 text-zinc-600 shrink-0 hidden sm:inline" />
-                  <span className="font-mono text-xs text-zinc-400 hidden sm:inline">{selectedTicker}</span>
+                  <ChevronRight className="w-3.5 h-3.5 text-zinc-600 shrink-0" />
+                  <button
+                    type="button"
+                    onClick={() => setIsCommandPaletteOpen(true)}
+                    className="font-mono text-xs text-emerald-400 hover:text-emerald-300 truncate max-w-[80px] sm:max-w-none"
+                    title="Switch active symbol"
+                  >
+                    {selectedTicker}
+                  </button>
                 </>
               )}
             </div>
@@ -381,6 +403,7 @@ function AppShell() {
               selectedTicker={selectedTicker}
               onSelectTicker={handleSelectTicker}
               onNavigateToBrain={() => navigateTo('brain')}
+              onNavigateToBroker={() => navigateTo('broker')}
               externalSubTab={pendingTerminalSubTab}
               onExternalSubTabHandled={() => setPendingTerminalSubTab(null)}
             />

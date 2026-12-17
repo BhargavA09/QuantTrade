@@ -156,8 +156,21 @@ export class ApiClient {
       }
 
       try {
+        const extraHeaders: Record<string, string> = {};
+        if (typeof window !== 'undefined' && url.startsWith('/api')) {
+          try {
+            const brokerSid = sessionStorage.getItem('qt_broker_session_id');
+            if (brokerSid) extraHeaders['X-Broker-Session'] = brokerSid;
+          } catch {
+            // ignore storage restrictions
+          }
+        }
         const response = await fetch(fullUrl, {
           ...fetchOptions,
+          headers: {
+            ...extraHeaders,
+            ...(fetchOptions.headers as Record<string, string> || {}),
+          },
           signal: controller.signal
         });
         clearTimeout(timer);

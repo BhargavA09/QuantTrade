@@ -1,9 +1,19 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
+import {
+  ResponsiveContainer,
+  ComposedChart,
+  Area,
+  Line,
+  XAxis,
+  YAxis,
+  CartesianGrid,
+  Tooltip,
+  ReferenceLine
+} from 'recharts';
 import { 
   Search, 
   TrendingUp, 
   TrendingDown, 
-  Newspaper, 
   ShieldAlert, 
   ExternalLink, 
   Radio, 
@@ -11,25 +21,19 @@ import {
   Sparkles, 
   Clock, 
   Target, 
-  Layers, 
-  Sliders, 
-  Eye, 
-  ChevronRight,
-  Flame,
-  CheckCircle2,
-  Calendar,
-  Lock,
-  ArrowUpRight,
-  ArrowDownRight,
-  Compass,
-  RotateCw,
-  Copy
+  CheckCircle2, 
+  Calendar, 
+  Lock, 
+  ArrowUpRight, 
+  Compass, 
+  RotateCw, 
+  Copy,
+  Building2
 } from 'lucide-react';
 import { 
   fetchStockProjectionIntelligence, 
   StockProjectionIntelligence,
-  StockInsiderTransaction,
-  InstitutionalWhaleFlow
+  ProjectionPercentilePoint
 } from '../../services/api/marketService';
 import { EXPANDED_STOCK_DATABASE } from '../../data/expandedStockDatabase';
 import { 
@@ -39,10 +43,12 @@ import {
 import { quantTraderBrain } from '../../services/QuantTraderBrain';
 import { findNearestRelevantMatch, IntelligentSearchResponse } from '../../utils/intelligentSearch';
 import { livePriceStreamService } from '../../services/api/livePriceStreamService';
+import { brokerService, BrokerStatus } from '../../services/brokerService';
 
 interface StockSearchScenarioProjectionProps {
   initialTicker?: string;
   onSelectTicker?: (ticker: string) => void;
+  onNavigateToBroker?: () => void;
 }
 
 const REGIONAL_QUICK_TICKERS: Record<string, { label: string; icon: string; tickers: string[] }> = {
@@ -55,9 +61,49 @@ const REGIONAL_QUICK_TICKERS: Record<string, { label: string; icon: string; tick
   'CRYPTO': { label: 'Crypto & Commodities', icon: '⚡', tickers: ['BTC-USD', 'ETH-USD', 'GC=F', 'SI=F', 'CL=F'] }
 };
 
+const FanChartTooltip: React.FC<{ active?: boolean; payload?: any[]; currSym: string; decimals: number }> = ({
+  active,
+  payload,
+  currSym,
+  decimals
+}) => {
+  if (!active || !payload || payload.length === 0) return null;
+  const pt = payload[0]?.payload as ProjectionPercentilePoint | undefined;
+  if (!pt) return null;
+  return (
+    <div className="rounded-xl bg-zinc-950/95 border border-zinc-700 p-3 shadow-2xl text-xs font-mono tabular-nums space-y-1.5 min-w-[190px]">
+      <div className="flex items-center justify-between text-zinc-400 border-b border-zinc-800 pb-1">
+        <span className="font-semibold text-white">{pt.date}</span>
+        <span>Day {pt.day}</span>
+      </div>
+      <div className="flex justify-between text-emerald-400">
+        <span>95th Bull</span>
+        <span className="font-bold">{currSym}{Number(pt.p95).toFixed(decimals)}</span>
+      </div>
+      <div className="flex justify-between text-emerald-200/80">
+        <span>75th Upper IQR</span>
+        <span>{currSym}{Number(pt.p75).toFixed(decimals)}</span>
+      </div>
+      <div className="flex justify-between text-indigo-300 font-bold">
+        <span>50th Median</span>
+        <span>{currSym}{Number(pt.p50).toFixed(decimals)}</span>
+      </div>
+      <div className="flex justify-between text-zinc-300">
+        <span>25th Lower IQR</span>
+        <span>{currSym}{Number(pt.p25).toFixed(decimals)}</span>
+      </div>
+      <div className="flex justify-between text-rose-400">
+        <span>5th Bear VaR</span>
+        <span className="font-bold">{currSym}{Number(pt.p5).toFixed(decimals)}</span>
+      </div>
+    </div>
+  );
+};
+
 export const StockSearchScenarioProjection: React.FC<StockSearchScenarioProjectionProps> = ({
   initialTicker = 'NVDA',
-  onSelectTicker
+  onSelectTicker,
+  onNavigateToBroker
 }) => {
   const getSavedTicker = (): string => {
     try {
@@ -101,6 +147,8 @@ export const StockSearchScenarioProjection: React.FC<StockSearchScenarioProjecti
   const [isRefreshingNews, setIsRefreshingNews] = useState<boolean>(false);
   const [modelToast, setModelToast] = useState<string | null>(null);
   const [copiedPlanTicker, setCopiedPlanTicker] = useState<string | null>(null);
+  const [brokerStatus, setBrokerStatus] = useState<BrokerStatus>(() => brokerService.getStatusSnapshot());
+  const prevBrokerConnectedRef = useRef<boolean>(brokerStatus.connected);
 
   const handleCopyPlan = (rec: IntradayStockRecommendation, ticker: string, currSym: string, dec: number) => {
     const planText = [
@@ -177,6 +225,20 @@ export const StockSearchScenarioProjection: React.FC<StockSearchScenarioProjecti
     }
   }, [noiseScanTick, activeTicker]);
 
+  // Live Brokerage Session Sync: reload calibrated projection when broker connects or disconnects
+  useEffect(() => {
+    const unsub = brokerService.subscribe((next) => {
+      setBrokerStatus(next);
+      if (prevBrokerConnectedRef.current !== next.connected) {
+        prevBrokerConnectedRef.current = next.connected;
+        if (activeTicker) {
+          loadTickerProjection(activeTicker);
+        }
+      }
+    });
+    return () => unsub();
+  }, [activeTicker]);
+
   // Real-Time Live Streaming Price Ingestion & Dynamic Model Re-Projection
   useEffect(() => {
     if (!activeTicker) return;
@@ -205,10 +267,31 @@ export const StockSearchScenarioProjection: React.FC<StockSearchScenarioProjecti
           const nextMedian = mcPrev?.expectedPriceMedian ? parseFloat((mcPrev.expectedPriceMedian * priceRatio).toFixed(dec)) : tick.price;
           const nextHigh95 = mcPrev?.targetHigh95 ? parseFloat((mcPrev.targetHigh95 * priceRatio).toFixed(dec)) : tick.price * 1.1;
           const nextLow95 = mcPrev?.targetLow95 ? parseFloat((mcPrev.targetLow95 * priceRatio).toFixed(dec)) : tick.price * 0.9;
+          const nextFan = mcPrev?.percentileFan
+            ? mcPrev.percentileFan.map(pt => ({
+                ...pt,
+                spot: tick.price,
+                p5: parseFloat((pt.p5 * priceRatio).toFixed(dec)),
+                p25: parseFloat((pt.p25 * priceRatio).toFixed(dec)),
+                p50: parseFloat((pt.p50 * priceRatio).toFixed(dec)),
+                p75: parseFloat((pt.p75 * priceRatio).toFixed(dec)),
+                p95: parseFloat((pt.p95 * priceRatio).toFixed(dec))
+              }))
+            : mcPrev?.percentileFan;
 
           return {
             ...prev,
             currentPrice: tick.price,
+            change: tick.change ?? prev.change,
+            changePercent: tick.changePercent ?? prev.changePercent,
+            calibration: prev.calibration ? {
+              ...prev.calibration,
+              bid: tick.bid && tick.bid > 0 ? tick.bid : prev.calibration.bid,
+              ask: tick.ask && tick.ask > 0 ? tick.ask : prev.calibration.ask,
+              spreadBps: tick.spreadBps !== undefined && tick.spreadBps > 0 ? tick.spreadBps : prev.calibration.spreadBps,
+              vwap: tick.vwap && tick.vwap > 0 ? tick.vwap : prev.calibration.vwap,
+              dataSource: tick.source || prev.calibration.dataSource
+            } : prev.calibration,
             insiderIntelligence: prev.insiderIntelligence ? {
               ...prev.insiderIntelligence,
               currentPrice: tick.price
@@ -218,7 +301,8 @@ export const StockSearchScenarioProjection: React.FC<StockSearchScenarioProjecti
               expectedPriceMedian: nextMedian,
               expectedReturnPct: parseFloat((((nextMedian - tick.price) / tick.price) * 100).toFixed(2)),
               targetHigh95: nextHigh95,
-              targetLow95: nextLow95
+              targetLow95: nextLow95,
+              percentileFan: nextFan
             } : mcPrev,
             scenarioOverview: prev.scenarioOverview ? {
               baseCase: updateScenario(prev.scenarioOverview.baseCase),
@@ -463,29 +547,86 @@ export const StockSearchScenarioProjection: React.FC<StockSearchScenarioProjecti
   const mc = data?.monteCarloProjection;
   const insider = data?.insiderIntelligence;
   const scenarios = data?.scenarioOverview;
+  const calibration = data?.calibration;
+  const brokerPos = data?.brokerPosition;
   const currSym = getCurrencySymbol(activeTicker);
 
+  const fanChartData = useMemo(() => {
+    if (!mc) return [];
+    const baseFan: ProjectionPercentilePoint[] =
+      mc.percentileFan && mc.percentileFan.length > 0
+        ? mc.percentileFan
+        : Array.from({ length: 31 }, (_, day) => {
+            const w = day / 30;
+            const spreadW = Math.sqrt(w);
+            const p50 = currentPrice + (mc.expectedPriceMedian - currentPrice) * w;
+            const p95 = currentPrice + (mc.targetHigh95 - currentPrice) * spreadW;
+            const p5 = Math.max(0.0001, currentPrice + (mc.targetLow95 - currentPrice) * spreadW);
+            const p75 = (p50 + p95) / 2;
+            const p25 = (p50 + p5) / 2;
+            return {
+              day,
+              date: day === 0 ? 'Today' : `D+${day}`,
+              spot: currentPrice,
+              p5: Number(p5.toFixed(priceDecimals)),
+              p25: Number(p25.toFixed(priceDecimals)),
+              p50: Number(p50.toFixed(priceDecimals)),
+              p75: Number(p75.toFixed(priceDecimals)),
+              p95: Number(p95.toFixed(priceDecimals))
+            };
+          });
+
+    return baseFan.map(pt => ({
+      ...pt,
+      band90: [pt.p5, pt.p95] as [number, number],
+      band50: [pt.p25, pt.p75] as [number, number]
+    }));
+  }, [mc, currentPrice, priceDecimals]);
+
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 w-full min-w-0">
       {/* 1. Search Bar & Global Quick Ticker Selector Header */}
-      <div className="rounded-2xl bg-gradient-to-br from-zinc-900 via-zinc-900/90 to-zinc-950 border border-zinc-800 p-6 shadow-2xl space-y-4">
+      <div className="rounded-2xl bg-zinc-900/80 border border-zinc-800 p-5 sm:p-6 shadow-xl space-y-4">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-          <div className="space-y-1">
-            <div className="flex items-center gap-2">
-              <span className="text-[10px] font-black uppercase tracking-wider px-2 py-0.5 rounded bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 font-mono flex items-center gap-1.5">
-                <Radio className="w-3 h-3 text-emerald-400 animate-pulse" />
-                GLOBAL PROJECTION ENGINE
+          <div className="space-y-1.5 min-w-0">
+            <div className="flex items-center gap-2 flex-wrap text-xs font-mono">
+              <span className={calibration?.brokerActiveForSymbol ? 'text-emerald-400 font-semibold' : 'text-zinc-400 font-semibold'}>
+                {calibration?.brokerActiveForSymbol
+                  ? 'Alpaca Broker IEX Live'
+                  : calibration?.dataSource || 'Multi-Source Consensus'}
               </span>
-              <span className="text-xs text-zinc-500 font-mono">
-                Worldwide Exchanges · Penny Stocks · SEC Form 4 Insiders · Live News Catalysts
+              <span className="text-zinc-600" aria-hidden="true">·</span>
+              <span className="text-zinc-400 tabular-nums">
+                {calibration?.simulationsCount || 1000} Fat-Tailed Paths
               </span>
+              {calibration && calibration.historicalBarCount > 0 && (
+                <>
+                  <span className="text-zinc-600 hidden sm:inline" aria-hidden="true">·</span>
+                  <span className="text-zinc-400 hidden sm:inline tabular-nums">
+                    {calibration.historicalBarCount} Daily Bars
+                  </span>
+                </>
+              )}
+              {!brokerStatus.connected && onNavigateToBroker && (
+                <>
+                  <span className="text-zinc-600" aria-hidden="true">·</span>
+                  <button
+                    type="button"
+                    onClick={onNavigateToBroker}
+                    className="inline-flex items-center gap-1 text-emerald-400 hover:text-emerald-300 font-semibold transition-colors"
+                  >
+                    <Building2 className="w-3.5 h-3.5" />
+                    <span>Connect Broker API</span>
+                  </button>
+                </>
+              )}
             </div>
-            <h2 className="text-xl sm:text-2xl font-black text-white tracking-tight flex items-center gap-2.5">
-              <Target className="w-6 h-6 text-emerald-400 shrink-0" />
-              <span>Global Stock Projection & Forward Scenario Intelligence</span>
+            <h2 className="text-xl sm:text-2xl font-bold text-white tracking-tight flex items-center gap-2.5">
+              <Target className="w-5 h-5 text-emerald-400 shrink-0" />
+              <span>Forward Scenario &amp; Monte Carlo Projection</span>
             </h2>
             <p className="text-xs text-zinc-400 max-w-2xl leading-relaxed">
-              Search ANY equity, penny stock, Canadian TSX, or international stock from any market in the world to run dynamic 30-day forward Monte Carlo simulations, inspect C-suite Form 4 insider transactions, scan live news wires, and review future price trajectories.
+              Calibrated from exchange OHLCV bars, RiskMetrics EWMA volatility, shrunk momentum drift, live news sentiment, and SEC Form 4 insider order flow.
             </p>
           </div>
 
@@ -520,11 +661,8 @@ export const StockSearchScenarioProjection: React.FC<StockSearchScenarioProjecti
             {searchResults.length > 0 && (
               <div className="absolute left-0 right-0 top-full mt-2 bg-zinc-900/95 border border-zinc-700/80 rounded-xl shadow-2xl z-50 p-2 space-y-1 backdrop-blur-md max-h-80 overflow-y-auto">
                 <div className="flex items-center justify-between text-[10px] uppercase font-bold text-zinc-400 px-2 py-1 border-b border-zinc-800">
-                  <span>Global Exchange & LSE Open Matches</span>
-                  <span className="text-emerald-400 font-mono flex items-center gap-1">
-                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-                    Live Streaming Prices
-                  </span>
+                  <span>Global Exchange Matches</span>
+                  <span className="text-emerald-400 font-mono">Live Quotes</span>
                 </div>
 
                 {/* Nearest Match Typo Correction Callout */}
@@ -683,9 +821,9 @@ export const StockSearchScenarioProjection: React.FC<StockSearchScenarioProjecti
       )}
 
       {loading && !data && (
-        <div className="p-12 text-center text-zinc-500 font-mono text-sm space-y-2">
-          <div className="animate-pulse text-emerald-400 text-lg">⚡ Simulating Multi-Scenario Forward Paths...</div>
-          <p className="text-xs text-zinc-500">Cross-referencing SEC Form 4 insider disclosures & live news wires for {activeTicker}</p>
+        <div className="p-10 text-center text-zinc-400 font-mono text-sm space-y-2 rounded-2xl bg-zinc-900/50 border border-zinc-800">
+          <div className="text-emerald-400 text-base font-semibold">Running 1,000-Path Forward Simulation for {activeTicker}…</div>
+          <p className="text-xs text-zinc-500">Pulling exchange OHLCV bars, SEC Form 4 disclosures, and news wires</p>
         </div>
       )}
 
@@ -693,71 +831,170 @@ export const StockSearchScenarioProjection: React.FC<StockSearchScenarioProjecti
         <div className="space-y-6">
           
           {/* 2. Top Metric Snapshot for Searched Stock */}
-          <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-5 gap-3">
-            <div className="p-3.5 rounded-xl bg-zinc-900/80 border border-zinc-800 space-y-1 relative group">
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
+            <div className="p-3.5 rounded-xl bg-zinc-900/80 border border-zinc-800 space-y-1">
               <div className="flex items-center justify-between">
-                <span className="text-[10px] text-zinc-500 uppercase font-bold flex items-center gap-1">
-                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                <span className="text-[10px] text-zinc-400 uppercase font-semibold tracking-wider">
                   Live Quote ({data.ticker})
                 </span>
                 <button
                   onClick={() => loadTickerProjection(data.ticker)}
                   disabled={loading}
-                  title="Refresh Live Price for Searched Stock"
+                  title="Refresh Live Quote & Projection"
                   className="text-zinc-400 hover:text-emerald-400 transition-colors p-1 rounded hover:bg-zinc-800"
                 >
                   <RotateCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin text-emerald-400' : ''}`} />
                 </button>
               </div>
-              <div className="text-2xl font-black text-white font-mono flex items-baseline gap-1.5">
+              <div className="text-2xl font-bold text-white font-mono tabular-nums flex items-baseline gap-2 flex-wrap">
                 <span>{currSym}{data.currentPrice.toFixed(priceDecimals)}</span>
-                <span className="text-[10px] text-zinc-500 font-sans font-normal">
-                  {lastRefreshedTime}
-                </span>
+                {typeof data.changePercent === 'number' && (
+                  <span className={`text-xs font-semibold ${data.changePercent >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+                    {data.changePercent >= 0 ? '+' : ''}{data.changePercent.toFixed(2)}%
+                  </span>
+                )}
               </div>
-              <span className="text-[10px] text-zinc-400 truncate block">{data.companyName}</span>
-            </div>
-
-            <div className="p-3.5 rounded-xl bg-zinc-900/80 border border-zinc-800 space-y-1">
-              <span className="text-[10px] text-zinc-500 uppercase font-bold block">30D Expected Median</span>
-              <div className="text-2xl font-black text-emerald-400 font-mono">
-                {currSym}{mc?.expectedPriceMedian ? mc.expectedPriceMedian.toFixed(priceDecimals) : '---'}
-              </div>
-              <span className="text-[10px] text-emerald-400 block font-mono">
-                {mc?.expectedReturnPct && mc.expectedReturnPct >= 0 ? '+' : ''}{mc?.expectedReturnPct.toFixed(2)}% Expected
+              <span className="text-[11px] text-zinc-400 truncate block font-mono tabular-nums">
+                {calibration && calibration.bid > 0 && calibration.ask > 0
+                  ? `Bid ${currSym}${calibration.bid.toFixed(priceDecimals)} · Ask ${currSym}${calibration.ask.toFixed(priceDecimals)} (${calibration.spreadBps} bps)`
+                  : `${data.companyName} · ${lastRefreshedTime}`}
               </span>
             </div>
 
             <div className="p-3.5 rounded-xl bg-zinc-900/80 border border-zinc-800 space-y-1">
-              <span className="text-[10px] text-zinc-500 uppercase font-bold block">Probability of Profit</span>
-              <div className="text-2xl font-black text-indigo-400 font-mono">
-                {mc?.probProfitPct.toFixed(1)}%
+              <span className="text-[10px] text-zinc-400 uppercase font-semibold tracking-wider block">30D Expected Median</span>
+              <div className="text-2xl font-bold text-emerald-400 font-mono tabular-nums">
+                {currSym}{mc?.expectedPriceMedian ? mc.expectedPriceMedian.toFixed(priceDecimals) : '---'}
               </div>
-              <span className="text-[10px] text-zinc-400 block">Monte Carlo 500 Paths</span>
+              <span className={`text-[11px] block font-mono tabular-nums ${
+                (mc?.expectedReturnPct ?? 0) >= 0 ? 'text-emerald-400' : 'text-rose-400'
+              }`}>
+                {mc?.expectedReturnPct !== undefined && mc.expectedReturnPct >= 0 ? '+' : ''}{mc?.expectedReturnPct.toFixed(2)}% projected
+              </span>
             </div>
 
             <div className="p-3.5 rounded-xl bg-zinc-900/80 border border-zinc-800 space-y-1">
-              <span className="text-[10px] text-zinc-500 uppercase font-bold block">Insider Conviction</span>
-              <div className={`text-sm font-black font-mono truncate ${
+              <span className="text-[10px] text-zinc-400 uppercase font-semibold tracking-wider block">Probability of Profit</span>
+              <div className="text-2xl font-bold text-indigo-400 font-mono tabular-nums">
+                {mc?.probProfitPct.toFixed(1)}%
+              </div>
+              <span className="text-[11px] text-zinc-400 block tabular-nums">
+                {calibration?.simulationsCount || 1000}-Path EWMA Calibration
+              </span>
+            </div>
+
+            <div className="p-3.5 rounded-xl bg-zinc-900/80 border border-zinc-800 space-y-1">
+              <span className="text-[10px] text-zinc-400 uppercase font-semibold tracking-wider block">Insider Conviction</span>
+              <div className={`text-sm font-bold font-mono truncate ${
                 (insider?.netScore ?? 0) > 10 
                   ? 'text-emerald-400' 
                   : ((insider?.netScore ?? 0) < -10 ? 'text-rose-400' : 'text-amber-400')
               }`}>
                 {insider?.insiderConviction.replace(/_/g, ' ') || 'NEUTRAL'}
               </div>
-              <span className="text-[10px] text-zinc-400 block">
-                Net Score: {insider?.netScore && insider.netScore >= 0 ? '+' : ''}{insider?.netScore}
+              <span className="text-[11px] text-zinc-400 block font-mono tabular-nums">
+                Net Score: {insider?.netScore !== undefined && insider.netScore >= 0 ? '+' : ''}{insider?.netScore}
               </span>
             </div>
 
-            <div className="p-3.5 rounded-xl bg-zinc-900/80 border border-zinc-800 space-y-1">
-              <span className="text-[10px] text-zinc-500 uppercase font-bold block">30D Value at Risk (95%)</span>
-              <div className="text-2xl font-black text-rose-400 font-mono">
+            <div className="p-3.5 rounded-xl bg-zinc-900/80 border border-zinc-800 space-y-1 col-span-2 sm:col-span-1">
+              <span className="text-[10px] text-zinc-400 uppercase font-semibold tracking-wider block">30D Value at Risk (95%)</span>
+              <div className="text-2xl font-bold text-rose-400 font-mono tabular-nums">
                 {mc?.var95Pct.toFixed(1)}%
               </div>
-              <span className="text-[10px] text-zinc-400 block">Lower bound: {currSym}{mc?.targetLow95 ? mc.targetLow95.toFixed(priceDecimals) : '---'}</span>
+              <span className="text-[11px] text-zinc-400 block font-mono tabular-nums">
+                95% Floor: {currSym}{mc?.targetLow95 ? mc.targetLow95.toFixed(priceDecimals) : '---'}
+              </span>
             </div>
           </div>
+
+          {/* 2B. Quantitative Model Calibration & Microstructure Telemetry */}
+          {calibration && (
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 p-3.5 rounded-xl bg-zinc-900/60 border border-zinc-800 text-xs font-mono tabular-nums">
+              <div>
+                <span className="text-[10px] uppercase text-zinc-500 block font-sans">EWMA Vol (Ann.)</span>
+                <span className="text-sm font-bold text-white">{calibration.ewmaVolAnnualPct.toFixed(1)}%</span>
+              </div>
+              <div>
+                <span className="text-[10px] uppercase text-zinc-500 block font-sans">Realized Vol</span>
+                <span className="text-sm font-bold text-zinc-200">{calibration.realizedVolAnnualPct.toFixed(1)}%</span>
+              </div>
+              <div>
+                <span className="text-[10px] uppercase text-zinc-500 block font-sans">Shrunk Drift</span>
+                <span className={`text-sm font-bold ${calibration.annualDriftPct >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+                  {calibration.annualDriftPct >= 0 ? '+' : ''}{calibration.annualDriftPct.toFixed(1)}%
+                </span>
+              </div>
+              <div>
+                <span className="text-[10px] uppercase text-zinc-500 block font-sans">RSI-14</span>
+                <span className={`text-sm font-bold ${
+                  calibration.rsi14 >= 70 ? 'text-rose-400' : calibration.rsi14 <= 30 ? 'text-emerald-400' : 'text-zinc-200'
+                }`}>
+                  {calibration.rsi14.toFixed(1)}
+                </span>
+              </div>
+              <div>
+                <span className="text-[10px] uppercase text-zinc-500 block font-sans">ATR-14 Daily</span>
+                <span className="text-sm font-bold text-amber-300">{calibration.atrPct.toFixed(2)}%</span>
+              </div>
+              <div>
+                <span className="text-[10px] uppercase text-zinc-500 block font-sans">
+                  {calibration.vwap > 0 ? 'Session VWAP' : 'Model Reliability'}
+                </span>
+                <span className="text-sm font-bold text-emerald-400">
+                  {calibration.vwap > 0
+                    ? `${currSym}${calibration.vwap.toFixed(priceDecimals)}`
+                    : `${calibration.reliabilityScore}%`}
+                </span>
+              </div>
+            </div>
+          )}
+
+          {/* 2C. Live Alpaca Brokerage Position 30D Impact */}
+          {brokerPos && (
+            <div className="rounded-xl bg-zinc-900/80 border border-emerald-500/30 p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+              <div className="space-y-1">
+                <div className="flex items-center gap-2 text-xs font-mono">
+                  <Building2 className="w-4 h-4 text-emerald-400" />
+                  <span className="font-bold text-white">
+                    Open {brokerPos.paper ? 'Alpaca Paper' : 'Alpaca Live'} Position · {brokerPos.symbol}
+                  </span>
+                  <span className="text-zinc-400">
+                    {brokerPos.qty} shares @ {currSym}{brokerPos.avgEntryPrice.toFixed(priceDecimals)}
+                  </span>
+                </div>
+                <div className="text-xs text-zinc-400 font-mono tabular-nums">
+                  Market Value: <strong className="text-white">${brokerPos.marketValue.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong>
+                  {' · '}
+                  Unrealized P&amp;L:{' '}
+                  <strong className={brokerPos.unrealizedPl >= 0 ? 'text-emerald-400' : 'text-rose-400'}>
+                    {brokerPos.unrealizedPl >= 0 ? '+' : '-'}${Math.abs(brokerPos.unrealizedPl).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ({(brokerPos.unrealizedPlpc * 100).toFixed(2)}%)
+                  </strong>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-3 gap-4 text-xs font-mono tabular-nums border-t lg:border-t-0 lg:border-l border-zinc-800 pt-3 lg:pt-0 lg:pl-5">
+                <div>
+                  <span className="text-[10px] uppercase text-zinc-500 block font-sans">30D Bear P&amp;L</span>
+                  <span className={`text-sm font-bold ${brokerPos.projectedBearPnl >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+                    {brokerPos.projectedBearPnl >= 0 ? '+' : '-'}${Math.abs(brokerPos.projectedBearPnl).toLocaleString('en-US', { maximumFractionDigits: 0 })}
+                  </span>
+                </div>
+                <div>
+                  <span className="text-[10px] uppercase text-zinc-500 block font-sans">30D Base Median</span>
+                  <span className={`text-sm font-bold ${brokerPos.projectedBasePnl >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+                    {brokerPos.projectedBasePnl >= 0 ? '+' : '-'}${Math.abs(brokerPos.projectedBasePnl).toLocaleString('en-US', { maximumFractionDigits: 0 })}
+                  </span>
+                </div>
+                <div>
+                  <span className="text-[10px] uppercase text-zinc-500 block font-sans">30D Bull P&amp;L</span>
+                  <span className={`text-sm font-bold ${brokerPos.projectedBullPnl >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+                    {brokerPos.projectedBullPnl >= 0 ? '+' : '-'}${Math.abs(brokerPos.projectedBullPnl).toLocaleString('en-US', { maximumFractionDigits: 0 })}
+                  </span>
+                </div>
+              </div>
+            </div>
+          )}
 
           {/* Model Toast Notification */}
           {modelToast && (
@@ -776,36 +1013,29 @@ export const StockSearchScenarioProjection: React.FC<StockSearchScenarioProjecti
           )}
 
           {/* =========================================================================
-              NEW: INTRADAY BUY RECOMMENDATION & OUT PRICE CAP MODEL (CORE REQUIREMENT)
+              INTRADAY BUY RECOMMENDATION & OUT PRICE CAP MODEL
              ========================================================================= */}
           {(() => {
             const intradayRec = intradayStrategyEngine.getIntradayRecommendationForStock(data.ticker, data.currentPrice);
             const dec = data.currentPrice < 1.0 ? 4 : (data.currentPrice < 5.0 ? 3 : 2);
             return (
-              <div className="rounded-2xl bg-gradient-to-br from-zinc-900 via-zinc-900/90 to-zinc-950 border border-emerald-500/30 p-5 space-y-4 shadow-2xl relative overflow-hidden">
-                <div className="absolute -top-12 -right-12 w-44 h-44 bg-emerald-500/10 rounded-full blur-3xl pointer-events-none" />
-                
+              <div className="rounded-2xl bg-zinc-900/80 border border-zinc-800 p-5 space-y-4 shadow-xl">
                 {/* Header */}
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-zinc-800 pb-3">
                   <div className="space-y-1">
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <span className="text-[10px] font-black uppercase tracking-wider px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 font-mono flex items-center gap-1.5">
-                        <Zap className="w-3 h-3 text-emerald-400" />
-                        EVERYDAY INTRADAY BUY &amp; OUT PRICE CAP MODEL
-                      </span>
-                      <span className="text-[10px] font-mono text-zinc-400">
-                        {intradayRec.everydayResearch.researchDate}
-                      </span>
-                      <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-zinc-800 text-zinc-300">
-                        Tape: {intradayRec.everydayResearch.volumeProfileStatus}
-                      </span>
+                    <div className="flex items-center gap-2 flex-wrap text-[11px] font-mono text-zinc-400">
+                      <span className="text-emerald-400 font-semibold">Intraday Execution Plan</span>
+                      <span aria-hidden="true">·</span>
+                      <span>{intradayRec.everydayResearch.researchDate}</span>
+                      <span aria-hidden="true">·</span>
+                      <span>Tape: {intradayRec.everydayResearch.volumeProfileStatus}</span>
                     </div>
-                    <h3 className="text-base font-black text-white flex items-center gap-2">
-                      <Target className="w-5 h-5 text-emerald-400" />
+                    <h3 className="text-base font-bold text-white flex items-center gap-2">
+                      <Target className="w-4 h-4 text-emerald-400 shrink-0" />
                       <span>Intraday Recommendation &amp; Mandatory Out Cap for {data.ticker}</span>
                     </h3>
                     <p className="text-xs text-zinc-400">
-                      Dynamic intraday research calculating peak ATR expansion and strict profit-taking ceiling before afternoon reversal traps.
+                      Dynamic intraday bounds derived from peak ATR expansion and profit-taking ceiling before afternoon reversals.
                     </p>
                   </div>
 
@@ -941,9 +1171,8 @@ export const StockSearchScenarioProjection: React.FC<StockSearchScenarioProjecti
 
                 {/* Model Execution Actions */}
                 <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-zinc-800/80">
-                  <div className="text-[10px] text-zinc-400 font-mono flex items-center gap-2">
-                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-                    <span>Live Intraday Strategy Engine · Calibrated {intradayRec.lastUpdated}</span>
+                  <div className="text-[11px] text-zinc-400 font-mono">
+                    Intraday Engine · Calibrated {intradayRec.lastUpdated}
                   </div>
 
                   <div className="flex items-center gap-2">
@@ -1098,86 +1327,99 @@ export const StockSearchScenarioProjection: React.FC<StockSearchScenarioProjecti
               </div>
             )}
 
-            {/* Visual Forward Trajectory Sparkline / Horizon Paths */}
-            {mc && mc.timeline && (
-              <div className="space-y-2 pt-2">
-                <div className="flex items-center justify-between text-xs">
-                  <span className="text-[11px] font-bold text-zinc-400">
-                    Monte Carlo 30-Day Simulated Trajectories:
+            {/* Interactive 30-Day Monte Carlo Confidence Fan Chart */}
+            {mc && fanChartData.length > 0 && (
+              <div className="space-y-3 pt-2">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+                  <span className="text-xs font-semibold text-zinc-300">
+                    Monte Carlo 30-Day Percentile Confidence Fan ({calibration?.simulationsCount || 1000} paths)
                   </span>
-                  <div className="flex items-center gap-3 font-mono text-[10px]">
-                    <span className="text-emerald-400">Upper 95%: {currSym}{mc.targetHigh95.toFixed(priceDecimals)}</span>
-                    <span className="text-zinc-400">Median: {currSym}{mc.expectedPriceMedian.toFixed(priceDecimals)}</span>
-                    <span className="text-rose-400">Lower 95%: {currSym}{mc.targetLow95.toFixed(priceDecimals)}</span>
+                  <div className="flex items-center gap-3 flex-wrap font-mono text-[11px] tabular-nums">
+                    <span className="text-emerald-400">P95 Bull: {currSym}{mc.targetHigh95.toFixed(priceDecimals)}</span>
+                    <span className="text-indigo-300">P50 Median: {currSym}{mc.expectedPriceMedian.toFixed(priceDecimals)}</span>
+                    <span className="text-rose-400">P5 Bear: {currSym}{mc.targetLow95.toFixed(priceDecimals)}</span>
                   </div>
                 </div>
 
-                {/* SVG Visualizer */}
-                <div className="bg-zinc-950 rounded-xl p-3 border border-zinc-800/80 overflow-hidden">
-                  <svg className="w-full h-28" viewBox="0 0 600 110" preserveAspectRatio="none">
-                    {/* Background Grid */}
-                    <line x1="0" y1="20" x2="600" y2="20" stroke="#27272a" strokeDasharray="3,3" />
-                    <line x1="0" y1="55" x2="600" y2="55" stroke="#27272a" strokeDasharray="3,3" />
-                    <line x1="0" y1="90" x2="600" y2="90" stroke="#27272a" strokeDasharray="3,3" />
-
-                    {/* Sample Paths */}
-                    {mc.samplePaths && mc.samplePaths.slice(0, 10).map((path, idx) => {
-                      const points = path.map((val, i) => {
-                        const x = (i / (path.length - 1)) * 600;
-                        const minP = mc.targetLow95 * 0.95;
-                        const maxP = mc.targetHigh95 * 1.05;
-                        const y = 100 - ((val - minP) / (maxP - minP)) * 90;
-                        return `${x},${y}`;
-                      }).join(' ');
-
-                      return (
-                        <polyline
-                          key={idx}
-                          fill="none"
-                          stroke={idx % 2 === 0 ? 'rgba(52, 211, 153, 0.25)' : 'rgba(99, 102, 241, 0.2)'}
-                          strokeWidth="1.2"
-                          points={points}
+                <div className="bg-zinc-950 rounded-xl p-3 sm:p-4 border border-zinc-800/80 space-y-2">
+                  <div className="h-72 sm:h-80 w-full">
+                    <ResponsiveContainer width="100%" height="100%">
+                      <ComposedChart data={fanChartData} margin={{ top: 10, right: 12, left: 0, bottom: 0 }}>
+                        <CartesianGrid strokeDasharray="3 3" stroke="#27272a" />
+                        <XAxis
+                          dataKey="date"
+                          stroke="#71717a"
+                          tick={{ fontSize: 10, fill: '#a1a1aa' }}
+                          minTickGap={22}
                         />
-                      );
-                    })}
+                        <YAxis
+                          stroke="#71717a"
+                          tick={{ fontSize: 10, fill: '#a1a1aa' }}
+                          domain={['auto', 'auto']}
+                          width={58}
+                          tickFormatter={(v) => `${currSym}${Number(v).toFixed(priceDecimals)}`}
+                        />
+                        <Tooltip content={<FanChartTooltip currSym={currSym} decimals={priceDecimals} />} />
+                        <ReferenceLine
+                          y={data.currentPrice}
+                          stroke="#71717a"
+                          strokeDasharray="4 4"
+                        />
+                        <Area
+                          type="monotone"
+                          dataKey="band90"
+                          stroke="none"
+                          fill="#6366f1"
+                          fillOpacity={0.14}
+                          isAnimationActive={false}
+                        />
+                        <Area
+                          type="monotone"
+                          dataKey="band50"
+                          stroke="none"
+                          fill="#10b981"
+                          fillOpacity={0.22}
+                          isAnimationActive={false}
+                        />
+                        <Line
+                          type="monotone"
+                          dataKey="p95"
+                          name="P95 Bull Bound"
+                          stroke="#34d399"
+                          strokeWidth={1.6}
+                          strokeDasharray="4 2"
+                          dot={false}
+                          isAnimationActive={false}
+                        />
+                        <Line
+                          type="monotone"
+                          dataKey="p50"
+                          name="P50 Median"
+                          stroke="#818cf8"
+                          strokeWidth={2.5}
+                          dot={false}
+                          isAnimationActive={false}
+                        />
+                        <Line
+                          type="monotone"
+                          dataKey="p5"
+                          name="P5 Bear VaR"
+                          stroke="#f43f5e"
+                          strokeWidth={1.6}
+                          strokeDasharray="4 2"
+                          dot={false}
+                          isAnimationActive={false}
+                        />
+                      </ComposedChart>
+                    </ResponsiveContainer>
+                  </div>
 
-                    {/* Bull Case Target Line */}
-                    <line
-                      x1="0"
-                      y1="22"
-                      x2="600"
-                      y2="22"
-                      stroke="#34d399"
-                      strokeWidth="1.5"
-                      strokeDasharray="4,2"
-                    />
-
-                    {/* Median Expected Path */}
-                    <line
-                      x1="0"
-                      y1="55"
-                      x2="600"
-                      y2="55"
-                      stroke="#818cf8"
-                      strokeWidth="2"
-                    />
-
-                    {/* Bear Case Target Line */}
-                    <line
-                      x1="0"
-                      y1="90"
-                      x2="600"
-                      y2="90"
-                      stroke="#f43f5e"
-                      strokeWidth="1.5"
-                      strokeDasharray="4,2"
-                    />
-                  </svg>
-                  
-                  <div className="flex items-center justify-between text-[10px] font-mono text-zinc-500 pt-1">
-                    <span>Day 1 (Today: {currSym}{data.currentPrice.toFixed(priceDecimals)})</span>
-                    <span>Day 15 (Mid-Cycle)</span>
-                    <span>Day 30 (Projection Target Horizon)</span>
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono text-zinc-500 pt-1 border-t border-zinc-800/70 tabular-nums">
+                    <span>Spot: {currSym}{data.currentPrice.toFixed(priceDecimals)}</span>
+                    <div className="flex items-center gap-3 flex-wrap text-zinc-400">
+                      <span>Shaded: 5th–95th (outer) · 25th–75th IQR (inner)</span>
+                    </div>
+                    <span>Horizon: +30 Trading Days</span>
                   </div>
                 </div>
               </div>
@@ -1190,56 +1432,40 @@ export const StockSearchScenarioProjection: React.FC<StockSearchScenarioProjecti
             return (
               <div className="rounded-2xl bg-zinc-900/80 border border-zinc-800 p-5 space-y-4 shadow-xl">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-zinc-800 pb-3">
-                  <div className="flex items-center gap-2">
-                    <Eye className="w-5 h-5 text-amber-400 shrink-0" />
-                    <div>
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <h3 className="text-base font-bold text-white">
-                          SEC Form 4 Inside Information & Executive Order Flow
-                        </h3>
-                        {hasTransactions ? (
-                          <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 font-bold flex items-center gap-1">
-                            <CheckCircle2 className="w-3 h-3 text-emerald-400" />
-                            OFFICIAL SEC EDGAR DISCLOSURES
-                          </span>
-                        ) : (
-                          <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-zinc-800 text-zinc-400 border border-zinc-700 font-bold flex items-center gap-1">
-                            <Lock className="w-3 h-3 text-zinc-500" />
-                            NO ACTIVE DISCLOSURES AT THE MOMENT
-                          </span>
-                        )}
-                      </div>
-                      <p className="text-xs text-zinc-400">
-                        Disclosures from corporate officers, directors, and 10% beneficial owners for {data.ticker}
-                      </p>
+                  <div>
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <h3 className="text-base font-bold text-white">
+                        SEC Form 4 Executive Order Flow
+                      </h3>
+                      <span className={`text-[11px] font-mono ${hasTransactions ? 'text-emerald-400' : 'text-zinc-500'}`}>
+                        {hasTransactions ? 'Official SEC EDGAR Filings' : 'Zero Active Filings'}
+                      </span>
                     </div>
+                    <p className="text-xs text-zinc-400">
+                      Disclosures from corporate officers, directors, and 10% beneficial owners for {data.ticker}
+                    </p>
                   </div>
 
-                  {hasTransactions ? (
-                    <div className="flex items-center gap-2 sm:gap-3 font-mono text-xs flex-wrap">
-                      <div className="px-3 py-1 rounded-xl bg-zinc-950 border border-zinc-800">
-                        <span className="text-zinc-500 text-[10px] block uppercase font-bold">C-Suite Net Buying Ratio</span>
-                        <span className="font-black text-emerald-400">{insider.netBuyingPercent}%</span>
+                  {hasTransactions && (
+                    <div className="flex items-center gap-4 font-mono text-xs tabular-nums flex-wrap">
+                      <div>
+                        <span className="text-zinc-500 text-[10px] block uppercase">Net Buying</span>
+                        <span className="font-bold text-emerald-400">{insider.netBuyingPercent}%</span>
                       </div>
-                      <div className="px-3 py-1 rounded-xl bg-zinc-950 border border-zinc-800">
-                        <span className="text-zinc-500 text-[10px] block uppercase font-bold">Net Cash Flow</span>
-                        <span className={`font-black ${insider.netCashFlow >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+                      <div>
+                        <span className="text-zinc-500 text-[10px] block uppercase">Net Cash Flow</span>
+                        <span className={`font-bold ${insider.netCashFlow >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
                           {formatCashFlow(insider.netCashFlow)}
                         </span>
                       </div>
                       {insider.totalBoughtCash > 0 && (
-                        <div className="px-3 py-1 rounded-xl bg-zinc-950 border border-zinc-800 hidden md:block">
-                          <span className="text-zinc-500 text-[10px] block uppercase font-bold">Total Bought</span>
-                          <span className="font-black text-emerald-400">
+                        <div className="hidden md:block">
+                          <span className="text-zinc-500 text-[10px] block uppercase">Total Bought</span>
+                          <span className="font-bold text-emerald-400">
                             {formatCashFlow(insider.totalBoughtCash)}
                           </span>
                         </div>
                       )}
-                    </div>
-                  ) : (
-                    <div className="px-3 py-1.5 rounded-xl bg-zinc-950 border border-zinc-800 font-mono text-[11px] text-zinc-400 flex items-center gap-2">
-                      <span className="w-2 h-2 rounded-full bg-zinc-500" />
-                      <span>Zero Form 4 Transactions Filed</span>
                     </div>
                   )}
                 </div>
@@ -1313,29 +1539,13 @@ export const StockSearchScenarioProjection: React.FC<StockSearchScenarioProjecti
                     </table>
                   </div>
                 ) : (
-                  <div className="py-8 px-5 rounded-xl bg-zinc-950/60 border border-zinc-850 text-center space-y-3">
-                    <div className="w-12 h-12 rounded-2xl bg-zinc-900 border border-zinc-800 flex items-center justify-center mx-auto text-zinc-500">
-                      <ShieldAlert className="w-6 h-6 text-zinc-400" />
-                    </div>
-                    <div className="space-y-1">
-                      <h4 className="text-sm font-bold text-zinc-200">
-                        No information at the moment
-                      </h4>
-                      <p className="text-xs text-zinc-400 max-w-md mx-auto leading-relaxed">
-                        No official SEC Form 4 insider transactions are available at the moment for {data.ticker}. We only display legally verified SEC EDGAR disclosures with zero synthetic placeholders.
-                      </p>
-                    </div>
-                    <div className="flex flex-wrap items-center justify-center gap-2 pt-1 font-mono text-[10px]">
-                      <span className="px-2.5 py-1 rounded-md bg-zinc-900 text-zinc-400 border border-zinc-800">
-                        SEC EDGAR Database Polled
-                      </span>
-                      <span className="px-2.5 py-1 rounded-md bg-zinc-900 text-zinc-400 border border-zinc-800">
-                        Zero Synthetic Fillers
-                      </span>
-                      <span className="px-2.5 py-1 rounded-md bg-zinc-900 text-zinc-400 border border-zinc-800">
-                        Active Reporting Window
-                      </span>
-                    </div>
+                  <div className="py-6 px-4 rounded-xl bg-zinc-950/60 border border-zinc-800 text-center space-y-1.5">
+                    <h4 className="text-sm font-semibold text-zinc-200">
+                      No active Form 4 filings for {data.ticker}
+                    </h4>
+                    <p className="text-xs text-zinc-400 max-w-md mx-auto leading-relaxed">
+                      Only verified SEC EDGAR filings are displayed here without synthetic placeholders.
+                    </p>
                   </div>
                 )}
 
@@ -1366,24 +1576,18 @@ export const StockSearchScenarioProjection: React.FC<StockSearchScenarioProjecti
           <div className="rounded-2xl bg-zinc-900/80 border border-zinc-800 p-5 space-y-4 shadow-xl">
             <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 border-b border-zinc-800 pb-3">
               <div className="flex items-center gap-2.5">
-                <div className="w-8 h-8 rounded-lg bg-indigo-500/20 border border-indigo-500/30 flex items-center justify-center text-indigo-400">
-                  <Radio className="w-4 h-4 animate-pulse" />
-                </div>
+                <Radio className="w-4 h-4 text-indigo-400 shrink-0" />
                 <div>
                   <div className="flex items-center gap-2 flex-wrap">
-                    <h3 className="text-base font-bold text-white flex items-center gap-2">
-                      Continuous Market Noise & News Catalyst Scanner ({data.ticker})
+                    <h3 className="text-base font-bold text-white">
+                      Market Noise &amp; News Catalyst Scanner ({data.ticker})
                     </h3>
-                    <span className="text-[9px] font-mono px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 font-bold flex items-center gap-1">
-                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-ping" />
-                      AUTO-STREAMING (12s)
-                    </span>
-                    <span className="text-[10px] font-mono text-zinc-500 hidden sm:inline">
-                      Last Scan: {lastNoiseScanTime}
+                    <span className="text-[11px] font-mono text-zinc-400">
+                      Auto-refresh 12s · Last scan {lastNoiseScanTime}
                     </span>
                   </div>
                   <p className="text-xs text-zinc-400">
-                    Real-time automated scanning of market noise, news catalysts, rumors, and analyst wires for {data.ticker}
+                    Classifies high-impact catalysts, analyst notes, and short-term market noise for {data.ticker}
                   </p>
                 </div>
               </div>
@@ -1463,13 +1667,13 @@ export const StockSearchScenarioProjection: React.FC<StockSearchScenarioProjecti
 
               if (filtered.length === 0) {
                 return (
-                  <div className="py-8 px-4 rounded-xl bg-zinc-950/50 border border-zinc-850 text-center space-y-2">
-                    <Radio className="w-6 h-6 text-indigo-400 animate-pulse mx-auto" />
+                  <div className="py-6 px-4 rounded-xl bg-zinc-950/50 border border-zinc-800 text-center space-y-1.5">
+                    <Radio className="w-5 h-5 text-indigo-400 mx-auto" />
                     <div className="text-sm font-semibold text-zinc-300">
-                      Scanning live news wires for {data.ticker}...
+                      Scanning news wires for {data.ticker}…
                     </div>
                     <p className="text-xs text-zinc-500 max-w-sm mx-auto">
-                      Noise scanner continuously listening to market wires, SEC 8-K disclosures, and news streams.
+                      Listening to market wires, SEC 8-K disclosures, and analyst updates.
                     </p>
                   </div>
                 );

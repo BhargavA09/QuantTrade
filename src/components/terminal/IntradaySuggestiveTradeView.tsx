@@ -371,9 +371,9 @@ export const IntradaySuggestiveTradeView: React.FC<IntradaySuggestiveTradeViewPr
       </div>
 
       {/* 2. Controls, Category Filters & Search Bar */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3 rounded-2xl bg-zinc-900/90 border border-zinc-800 shadow-xl">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3 rounded-2xl bg-zinc-900/90 border border-zinc-800 shadow-xl w-full min-w-0">
         {/* Category Tabs */}
-        <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5">
+        <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5 w-full sm:w-auto min-w-0">
           {[
             { id: 'ALL', label: 'All Picks', icon: '🌐' },
             { id: 'PENNY', label: 'Penny Stocks (< $5)', icon: '🪙' },
