@@ -52,6 +52,8 @@ import FairValueAnalysis from '../FairValueAnalysis';
 import OptionsSimulation from '../OptionsSimulation';
 import { TimeVolMomentumOptionsEngine } from './TimeVolMomentumOptionsEngine';
 import { cn } from '../../utils/cn';
+import { AlgoForecastPanel } from './AlgoForecastPanel';
+import { runPairsGridSearch, computeKellyCriterionBasket, PairsGridSearchResult } from '../../utils/algoTradingEngine';
 
 interface QuantAnalysisWorkspaceProps {
   selectedTicker: string;
@@ -60,7 +62,7 @@ interface QuantAnalysisWorkspaceProps {
   onNavigateToAnalyst?: () => void;
 }
 
-type QuantModuleTab = 'diagnostics' | 'backtest' | 'pairs_mc' | 'portfolio' | 'derivatives';
+type QuantModuleTab = 'diagnostics' | 'backtest' | 'pairs_mc' | 'portfolio' | 'derivatives' | 'forecast';
 
 const QUICK_TICKERS = ['NVDA', 'AAPL', 'MSFT', 'AMZN', 'TSLA', 'SPY', 'QQQ', 'BTC-USD'];
 const PRESET_BASKETS: { label: string; tickers: string[] }[] = [
@@ -100,6 +102,10 @@ export const QuantAnalysisWorkspace: React.FC<QuantAnalysisWorkspaceProps> = ({
   const [pairEntryZ, setPairEntryZ] = useState<number>(2.0);
   const [pairsData, setPairsData] = useState<PairsTradingResult | null>(null);
   const [pairsLoading, setPairsLoading] = useState<boolean>(false);
+  const [pairsGridResult, setPairsGridResult] = useState<PairsGridSearchResult | null>(null);
+  const [pairsGridError, setPairsGridError] = useState<string | null>(null);
+  const [pairsGridLoading, setPairsGridLoading] = useState<boolean>(false);
+  const [selectedLookback, setSelectedLookback] = useState<number>(100);
 
   const [mcHorizon, setMcHorizon] = useState<number>(90);
   const [mcSims, setMcSims] = useState<number>(1500);
@@ -170,6 +176,73 @@ export const QuantAnalysisWorkspace: React.FC<QuantAnalysisWorkspaceProps> = ({
     }
   }, [selectedTicker, btLookback, signalType, btStopLoss, btTakeProfit, btCommissionBps]);
 
+  const loadPairsGrid = useCallback(async () => {
+    setPairsGridLoading(true);
+    setPairsGridError(null);
+    try {
+      const cleanY = pairY.trim().toUpperCase();
+      const cleanX = pairX.trim().toUpperCase();
+      if (!cleanY || !cleanX || cleanY === cleanX) {
+        setPairsGridResult(null);
+        setPairsGridError('Select two distinct tickers for grid search.');
+        return;
+      }
+      const [resY, resX] = await Promise.all([
+        fetch(`/api/stock/history/${encodeURIComponent(cleanY)}?range=1y&interval=1d`),
+        fetch(`/api/stock/history/${encodeURIComponent(cleanX)}?range=1y&interval=1d`),
+      ]);
+      if (!resY.ok || !resX.ok) {
+        setPairsGridResult(null);
+        setPairsGridError('Aligned daily history unavailable for grid search.');
+        return;
+      }
+      const [jsonY, jsonX] = await Promise.all([resY.json(), resX.json()]);
+      const rowsY: Array<{ date?: string; adjClose?: number; close?: number }> = Array.isArray(jsonY)
+        ? jsonY
+        : Array.isArray(jsonY?.history)
+          ? jsonY.history
+          : [];
+      const rowsX: Array<{ date?: string; adjClose?: number; close?: number }> = Array.isArray(jsonX)
+        ? jsonX
+        : Array.isArray(jsonX?.history)
+          ? jsonX.history
+          : [];
+
+      const mapY = new Map<string, number>();
+      for (const row of rowsY) {
+        const d = typeof row.date === 'string' ? row.date.slice(0, 10) : '';
+        const p = Number(row.adjClose ?? row.close);
+        if (d && Number.isFinite(p) && p > 0) mapY.set(d, p);
+      }
+
+      const alignedSeries: Array<{ date: string; closeA: number; closeB: number }> = [];
+      for (const row of rowsX) {
+        const d = typeof row.date === 'string' ? row.date.slice(0, 10) : '';
+        const closeB = Number(row.adjClose ?? row.close);
+        const closeA = mapY.get(d);
+        if (d && closeA !== undefined && Number.isFinite(closeB) && closeB > 0) {
+          alignedSeries.push({ date: d, closeA, closeB });
+        }
+      }
+      alignedSeries.sort((a, b) => a.date.localeCompare(b.date));
+
+      const res = runPairsGridSearch(alignedSeries, 100000);
+      if (res.supported) {
+        setPairsGridResult(res);
+        setPairsGridError(null);
+        setSelectedLookback((prev) => (res.lookbacks.includes(prev) ? prev : res.bestCell.lookback));
+      } else {
+        setPairsGridResult(null);
+        setPairsGridError('reason' in res && res.reason ? res.reason : 'Insufficient aligned daily history for grid search.');
+      }
+    } catch {
+      setPairsGridResult(null);
+      setPairsGridError('Aligned daily history unavailable for grid search.');
+    } finally {
+      setPairsGridLoading(false);
+    }
+  }, [pairY, pairX]);
+
   const loadPairsAndMC = useCallback(async () => {
     setPairsLoading(true);
     setMcLoading(true);
@@ -177,6 +250,7 @@ export const QuantAnalysisWorkspace: React.FC<QuantAnalysisWorkspaceProps> = ({
       const [pRes, mRes] = await Promise.all([
         fetchPairsTrading({ tickerY: pairY, tickerX: pairX, lookback: 252, entryZ: pairEntryZ }).catch(() => null),
         fetchMonteCarloRisk({ ticker: selectedTicker, horizon: mcHorizon, sims: mcSims }).catch(() => null),
+        loadPairsGrid(),
       ]);
       setPairsData(pRes);
       setMcData(mRes);
@@ -184,7 +258,7 @@ export const QuantAnalysisWorkspace: React.FC<QuantAnalysisWorkspaceProps> = ({
       setPairsLoading(false);
       setMcLoading(false);
     }
-  }, [pairY, pairX, pairEntryZ, selectedTicker, mcHorizon, mcSims]);
+  }, [pairY, pairX, pairEntryZ, selectedTicker, mcHorizon, mcSims, loadPairsGrid]);
 
   const loadPortfolioAndCorr = useCallback(async () => {
     setPortfolioLoading(true);
@@ -217,7 +291,7 @@ export const QuantAnalysisWorkspace: React.FC<QuantAnalysisWorkspaceProps> = ({
     if (activeModule === 'backtest') loadBacktest();
     if (activeModule === 'pairs_mc') loadPairsAndMC();
     if (activeModule === 'portfolio') loadPortfolioAndCorr();
-    if (activeModule === 'derivatives') loadStockSnapshot();
+    if (activeModule === 'derivatives' || activeModule === 'forecast') loadStockSnapshot();
   }, [activeModule, loadDiagnostics, loadBacktest, loadPairsAndMC, loadPortfolioAndCorr, loadStockSnapshot]);
 
   const handleTickerSubmit = (e: React.FormEvent) => {
@@ -269,7 +343,7 @@ export const QuantAnalysisWorkspace: React.FC<QuantAnalysisWorkspaceProps> = ({
                 </>
               ) : null}
               <span aria-hidden="true">·</span>
-              <span className="text-zinc-500">Yahoo Finance v8 OHLCV · SEC EDGAR · Nasdaq Chain</span>
+              <span className="text-zinc-500">Yahoo Finance v8 OHLCV · SEC EDGAR · Coinbase Spot</span>
             </div>
           </div>
 
@@ -339,6 +413,7 @@ export const QuantAnalysisWorkspace: React.FC<QuantAnalysisWorkspaceProps> = ({
               { id: 'pairs_mc', label: 'Cointegration & VaR', icon: GitCompare },
               { id: 'portfolio', label: 'MPT & Correlations', icon: PieChart },
               { id: 'derivatives', label: 'Options & SEC Valuation', icon: Calculator },
+              { id: 'forecast', label: 'ML Forecasting', icon: Sliders },
             ].map((tab) => {
               const Icon = tab.icon;
               return (
@@ -814,6 +889,7 @@ export const QuantAnalysisWorkspace: React.FC<QuantAnalysisWorkspaceProps> = ({
 
       {/* MODULE 3: PAIRS COINTEGRATION & CALIBRATED MONTE CARLO */}
       {activeModule === 'pairs_mc' && (
+        <div className="space-y-6">
         <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
           {/* Left: Engle-Granger Pairs Cointegration */}
           <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-4 sm:p-5 space-y-4">
@@ -848,7 +924,7 @@ export const QuantAnalysisWorkspace: React.FC<QuantAnalysisWorkspaceProps> = ({
                 />
                 <button
                   onClick={loadPairsAndMC}
-                  className="px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold"
+                  className="px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold whitespace-nowrap shrink-0"
                 >
                   Test
                 </button>
@@ -963,6 +1039,194 @@ export const QuantAnalysisWorkspace: React.FC<QuantAnalysisWorkspaceProps> = ({
             ) : null}
           </div>
         </div>
+
+          {/* Ch. 16.3 Pairs 3x3x3 Grid Search */}
+          <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-4 sm:p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 className="text-sm font-semibold text-white">Mean-Reversion Pairs 3×3×3 Grid Search</h2>
+                <p className="text-xs text-zinc-400">
+                  {pairY.trim().toUpperCase()} / {pairX.trim().toUpperCase()} · Rolling lookback × Z-entry × Z-exit optimization with Interactive Brokers commissions
+                </p>
+              </div>
+              {pairsGridResult && (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-[11px] text-zinc-400 mr-1">Lookback:</span>
+                  {pairsGridResult.lookbacks.map((lb) => (
+                    <button
+                      key={lb}
+                      onClick={() => setSelectedLookback(lb)}
+                      className={cn(
+                        'px-2.5 py-1 rounded-md text-xs font-mono tabular-nums border transition-colors whitespace-nowrap shrink-0',
+                        selectedLookback === lb
+                          ? 'bg-emerald-600 border-emerald-500 text-white font-semibold'
+                          : 'bg-zinc-950 border-zinc-800 text-zinc-300 hover:text-white'
+                      )}
+                    >
+                      {lb}D
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {pairsGridLoading && !pairsGridResult ? (
+              <div className="h-56 bg-zinc-950 rounded-lg animate-pulse" />
+            ) : !pairsGridResult ? (
+              <div className="bg-zinc-950 border border-zinc-800 rounded-lg p-4 text-xs text-zinc-400">
+                {pairsGridError || 'Aligned daily history unavailable for grid search.'}
+              </div>
+            ) : (
+              <div className="space-y-4">
+                <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2.5">
+                  {[
+                    { label: 'Best Lookback', value: `${pairsGridResult.bestCell.lookback}D`, tone: 'text-white' },
+                    { label: 'Z-Entry / Exit', value: `${pairsGridResult.bestCell.zEntry.toFixed(1)} / ${pairsGridResult.bestCell.zExit.toFixed(1)}`, tone: 'text-white' },
+                    { label: 'Sharpe', value: pairsGridResult.bestCell.sharpe.toFixed(2), tone: pairsGridResult.bestCell.sharpe >= 0 ? 'text-emerald-400' : 'text-rose-400' },
+                    { label: 'Max DD', value: `${pairsGridResult.bestCell.maxDrawdownPct.toFixed(2)}%`, tone: 'text-amber-400' },
+                    { label: 'Total Return', value: `${pairsGridResult.bestCell.totalReturnPct >= 0 ? '+' : ''}${pairsGridResult.bestCell.totalReturnPct.toFixed(2)}%`, tone: pairsGridResult.bestCell.totalReturnPct >= 0 ? 'text-emerald-400' : 'text-rose-400' },
+                    { label: 'Trades', value: `${pairsGridResult.bestCell.trades}`, tone: 'text-zinc-200' },
+                    { label: 'IB Commission', value: `$${pairsGridResult.bestCell.totalCommission.toFixed(0)}`, tone: 'text-zinc-300' },
+                  ].map((kpi) => (
+                    <div key={kpi.label} className="bg-zinc-950 border border-zinc-800/80 rounded-lg p-2.5">
+                      <div className="text-[11px] text-zinc-400">{kpi.label}</div>
+                      <div className={cn('text-sm font-mono tabular-nums font-semibold mt-0.5', kpi.tone)}>{kpi.value}</div>
+                    </div>
+                  ))}
+                </div>
+
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                  <div className="overflow-x-auto bg-zinc-950 border border-zinc-800/80 rounded-lg p-3">
+                    <div className="text-xs font-medium text-zinc-300 mb-2">Sharpe Ratio Heatmap ({selectedLookback}D Lookback)</div>
+                    <table className="w-full text-xs font-mono tabular-nums border-separate border-spacing-1">
+                      <thead>
+                        <tr className="text-zinc-400">
+                          <th className="text-left font-sans font-medium py-1 px-2">Entry \ Exit</th>
+                          {pairsGridResult.zExits.map((zx) => (
+                            <th key={zx} className="text-center font-medium py-1 px-2">{zx.toFixed(1)}σ</th>
+                          ))}
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {pairsGridResult.zEntries.map((ze) => (
+                          <tr key={ze}>
+                            <td className="text-zinc-300 font-medium py-1.5 px-2 whitespace-nowrap">{ze.toFixed(1)}σ</td>
+                            {pairsGridResult.zExits.map((zx) => {
+                              const cell = pairsGridResult.cells.find(
+                                (c) => c.lookback === selectedLookback && c.zEntry === ze && c.zExit === zx
+                              );
+                              const isBest =
+                                cell &&
+                                cell.lookback === pairsGridResult.bestCell.lookback &&
+                                cell.zEntry === pairsGridResult.bestCell.zEntry &&
+                                cell.zExit === pairsGridResult.bestCell.zExit;
+                              const val = cell?.sharpe ?? 0;
+                              const colorClass =
+                                val >= 1.5
+                                  ? 'bg-emerald-500/25 text-emerald-300'
+                                  : val >= 0.75
+                                    ? 'bg-emerald-500/15 text-emerald-300'
+                                    : val >= 0
+                                      ? 'bg-zinc-800/70 text-zinc-200'
+                                      : 'bg-rose-500/15 text-rose-300';
+                              return (
+                                <td
+                                  key={zx}
+                                  className={cn(
+                                    'text-center py-2 px-2 rounded-md whitespace-nowrap',
+                                    colorClass,
+                                    isBest && 'ring-1 ring-emerald-400 font-semibold'
+                                  )}
+                                >
+                                  {cell ? val.toFixed(2) : '—'}
+                                </td>
+                              );
+                            })}
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+
+                  <div className="overflow-x-auto bg-zinc-950 border border-zinc-800/80 rounded-lg p-3">
+                    <div className="text-xs font-medium text-zinc-300 mb-2">Max Drawdown Heatmap ({selectedLookback}D Lookback)</div>
+                    <table className="w-full text-xs font-mono tabular-nums border-separate border-spacing-1">
+                      <thead>
+                        <tr className="text-zinc-400">
+                          <th className="text-left font-sans font-medium py-1 px-2">Entry \ Exit</th>
+                          {pairsGridResult.zExits.map((zx) => (
+                            <th key={zx} className="text-center font-medium py-1 px-2">{zx.toFixed(1)}σ</th>
+                          ))}
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {pairsGridResult.zEntries.map((ze) => (
+                          <tr key={ze}>
+                            <td className="text-zinc-300 font-medium py-1.5 px-2 whitespace-nowrap">{ze.toFixed(1)}σ</td>
+                            {pairsGridResult.zExits.map((zx) => {
+                              const cell = pairsGridResult.cells.find(
+                                (c) => c.lookback === selectedLookback && c.zEntry === ze && c.zExit === zx
+                              );
+                              const isBest =
+                                cell &&
+                                cell.lookback === pairsGridResult.bestCell.lookback &&
+                                cell.zEntry === pairsGridResult.bestCell.zEntry &&
+                                cell.zExit === pairsGridResult.bestCell.zExit;
+                              const val = cell?.maxDrawdownPct ?? 0;
+                              const colorClass =
+                                val <= 10
+                                  ? 'bg-emerald-500/20 text-emerald-300'
+                                  : val <= 20
+                                    ? 'bg-amber-500/15 text-amber-300'
+                                    : 'bg-rose-500/20 text-rose-300';
+                              return (
+                                <td
+                                  key={zx}
+                                  className={cn(
+                                    'text-center py-2 px-2 rounded-md whitespace-nowrap',
+                                    colorClass,
+                                    isBest && 'ring-1 ring-emerald-400 font-semibold'
+                                  )}
+                                >
+                                  {cell ? `${val.toFixed(1)}%` : '—'}
+                                </td>
+                              );
+                            })}
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+
+                <div className="bg-zinc-950 border border-zinc-800/80 rounded-lg p-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+                    <span className="text-xs font-medium text-zinc-300">
+                      Best-Cell Equity Curve ({pairsGridResult.bestCell.lookback}D · {pairsGridResult.bestCell.zEntry.toFixed(1)}σ / {pairsGridResult.bestCell.zExit.toFixed(1)}σ)
+                    </span>
+                    <span className="text-[11px] font-mono tabular-nums text-zinc-400">
+                      {pairsGridResult.barsCount} aligned daily bars
+                    </span>
+                  </div>
+                  <div className="h-52">
+                    <ResponsiveContainer width="100%" height="100%">
+                      <LineChart data={pairsGridResult.bestEquityCurve}>
+                        <CartesianGrid stroke="#27272a" strokeDasharray="3 3" />
+                        <XAxis dataKey="date" tick={{ fill: '#a1a1aa', fontSize: 10 }} minTickGap={32} />
+                        <YAxis tick={{ fill: '#a1a1aa', fontSize: 10 }} domain={['auto', 'auto']} tickFormatter={(v) => `$${(Number(v) / 1000).toFixed(0)}k`} />
+                        <Tooltip
+                          contentStyle={{ backgroundColor: '#09090b', border: '1px solid #27272a', borderRadius: 8, fontSize: 11 }}
+                          formatter={(val: unknown) => [`$${Number(val).toLocaleString(undefined, { maximumFractionDigits: 0 })}`, 'Equity']}
+                        />
+                        <Line type="monotone" dataKey="equity" name="Best-Cell Equity" stroke="#10b981" strokeWidth={2} dot={false} />
+                      </LineChart>
+                    </ResponsiveContainer>
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
       )}
 
       {/* MODULE 4: MARKOWITZ EFFICIENT FRONTIER & CORRELATION MATRIX */}
@@ -1048,32 +1312,34 @@ export const QuantAnalysisWorkspace: React.FC<QuantAnalysisWorkspaceProps> = ({
                         </ScatterChart>
                       </ResponsiveContainer>
                     </div>
-                    <table className="w-full text-xs">
-                      <thead>
-                        <tr className="border-b border-zinc-800 text-zinc-400 text-left">
-                          <th className="py-2 font-medium">Asset</th>
-                          <th className="py-2 font-medium text-right">Max Sharpe Wt</th>
-                          <th className="py-2 font-medium text-right">Min Vol Wt</th>
-                          <th className="py-2 font-medium text-right">Risk Parity Wt</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-zinc-800/70 font-mono tabular-nums">
-                        {frontierData.tickers.map((t) => (
-                          <tr key={t} className="h-9">
-                            <td className="font-semibold text-white">{t}</td>
-                            <td className="text-right text-emerald-400">{(frontierData.maxSharpePortfolio.weights[t] ?? 0).toFixed(1)}%</td>
-                            <td className="text-right text-amber-400">{(frontierData.minVolatilityPortfolio.weights[t] ?? 0).toFixed(1)}%</td>
-                            <td className="text-right text-cyan-400">{(frontierData.riskParityPortfolio?.weights[t] ?? 0).toFixed(1)}%</td>
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-xs">
+                        <thead>
+                          <tr className="border-b border-zinc-800 text-zinc-400 text-left">
+                            <th className="py-2 font-medium">Asset</th>
+                            <th className="py-2 font-medium text-right">Max Sharpe Wt</th>
+                            <th className="py-2 font-medium text-right">Min Vol Wt</th>
+                            <th className="py-2 font-medium text-right">Risk Parity Wt</th>
                           </tr>
-                        ))}
-                        <tr className="h-9 bg-zinc-950/60 font-semibold">
-                          <td className="text-zinc-300 font-sans">Portfolio Sharpe / Vol</td>
-                          <td className="text-right text-emerald-400">{frontierData.maxSharpePortfolio.sharpe.toFixed(2)} / {frontierData.maxSharpePortfolio.vol.toFixed(1)}%</td>
-                          <td className="text-right text-amber-400">{frontierData.minVolatilityPortfolio.sharpe.toFixed(2)} / {frontierData.minVolatilityPortfolio.vol.toFixed(1)}%</td>
-                          <td className="text-right text-cyan-400">{(frontierData.riskParityPortfolio?.sharpe ?? 0).toFixed(2)} / {(frontierData.riskParityPortfolio?.vol ?? 0).toFixed(1)}%</td>
-                        </tr>
-                      </tbody>
-                    </table>
+                        </thead>
+                        <tbody className="divide-y divide-zinc-800/70 font-mono tabular-nums">
+                          {frontierData.tickers.map((t) => (
+                            <tr key={t} className="h-9">
+                              <td className="font-semibold text-white">{t}</td>
+                              <td className="text-right text-emerald-400">{(frontierData.maxSharpePortfolio.weights[t] ?? 0).toFixed(1)}%</td>
+                              <td className="text-right text-amber-400">{(frontierData.minVolatilityPortfolio.weights[t] ?? 0).toFixed(1)}%</td>
+                              <td className="text-right text-cyan-400">{(frontierData.riskParityPortfolio?.weights[t] ?? 0).toFixed(1)}%</td>
+                            </tr>
+                          ))}
+                          <tr className="h-9 bg-zinc-950/60 font-semibold">
+                            <td className="text-zinc-300 font-sans">Portfolio Sharpe / Vol</td>
+                            <td className="text-right text-emerald-400">{frontierData.maxSharpePortfolio.sharpe.toFixed(2)} / {frontierData.maxSharpePortfolio.vol.toFixed(1)}%</td>
+                            <td className="text-right text-amber-400">{frontierData.minVolatilityPortfolio.sharpe.toFixed(2)} / {frontierData.minVolatilityPortfolio.vol.toFixed(1)}%</td>
+                            <td className="text-right text-cyan-400">{(frontierData.riskParityPortfolio?.sharpe ?? 0).toFixed(2)} / {(frontierData.riskParityPortfolio?.vol ?? 0).toFixed(1)}%</td>
+                          </tr>
+                        </tbody>
+                      </table>
+                    </div>
                   </>
                 ) : (
                   <p className="text-xs text-zinc-400">{frontierData?.error || 'Frontier calculation unavailable for selected tickers.'}</p>
@@ -1127,6 +1393,82 @@ export const QuantAnalysisWorkspace: React.FC<QuantAnalysisWorkspaceProps> = ({
               </div>
             </div>
           )}
+
+          {frontierData?.success && Array.isArray(frontierData.assetStats) && frontierData.assetStats.length > 0 && (() => {
+            const kelly = computeKellyCriterionBasket(frontierData.assetStats, rfRate);
+            return (
+              <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-4 sm:p-5 space-y-4">
+                <div>
+                  <h2 className="text-sm font-semibold text-white">Kelly Criterion &amp; Half-Kelly Position Sizing</h2>
+                  <p className="text-xs text-zinc-400">
+                    Continuous-time leverage formula f* = (μ − r) / σ² · Optimal growth rate and ruin-risk guardrails
+                  </p>
+                </div>
+
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                  <div className="bg-zinc-950 border border-zinc-800/80 rounded-lg p-2.5">
+                    <div className="text-[11px] text-zinc-400">Risk-Free Rate</div>
+                    <div className="text-sm font-mono tabular-nums font-semibold text-white mt-0.5">{kelly.riskFreeRatePct.toFixed(2)}%</div>
+                  </div>
+                  <div className="bg-zinc-950 border border-zinc-800/80 rounded-lg p-2.5">
+                    <div className="text-[11px] text-zinc-400">Raw Kelly Lev.</div>
+                    <div className={cn('text-sm font-mono tabular-nums font-semibold mt-0.5', kelly.ruinWarning ? 'text-amber-400' : 'text-emerald-400')}>
+                      {kelly.totalRawKellyLeverage.toFixed(2)}×
+                    </div>
+                  </div>
+                  <div className="bg-zinc-950 border border-zinc-800/80 rounded-lg p-2.5">
+                    <div className="text-[11px] text-zinc-400">Half-Kelly Lev.</div>
+                    <div className="text-sm font-mono tabular-nums font-semibold text-cyan-400 mt-0.5">{kelly.totalHalfKellyLeverage.toFixed(2)}×</div>
+                  </div>
+                  <div className="bg-zinc-950 border border-zinc-800/80 rounded-lg p-2.5">
+                    <div className="text-[11px] text-zinc-400">Exp. Growth g</div>
+                    <div className="text-sm font-mono tabular-nums font-semibold text-emerald-400 mt-0.5">{kelly.basketExpectedGrowthPct.toFixed(2)}%</div>
+                  </div>
+                </div>
+
+                {kelly.ruinWarning && (
+                  <div className="border border-amber-500/40 bg-amber-500/10 rounded-lg p-3 text-xs text-amber-300">
+                    {kelly.warningText}
+                  </div>
+                )}
+
+                <div className="overflow-x-auto">
+                  <table className="w-full text-xs">
+                    <thead>
+                      <tr className="border-b border-zinc-800 text-zinc-400 text-left">
+                        <th className="py-2 pr-3 font-medium">Ticker</th>
+                        <th className="py-2 px-2 font-medium text-right">Ann Ret</th>
+                        <th className="py-2 px-2 font-medium text-right">Ann Vol</th>
+                        <th className="py-2 px-2 font-medium text-right">Sharpe</th>
+                        <th className="py-2 px-2 font-medium text-right">Full Kelly f*</th>
+                        <th className="py-2 px-2 font-medium text-right">Half Kelly</th>
+                        <th className="py-2 px-2 font-medium text-right">Norm Wt</th>
+                        <th className="py-2 pl-2 font-medium text-right">Exp Growth g</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-zinc-800/70 font-mono tabular-nums">
+                      {kelly.assets.map((asset) => (
+                        <tr key={asset.ticker} className="h-9">
+                          <td className="pr-3 font-semibold text-white whitespace-nowrap">{asset.ticker}</td>
+                          <td className={cn('px-2 text-right whitespace-nowrap', asset.annualReturnPct >= 0 ? 'text-emerald-400' : 'text-rose-400')}>
+                            {asset.annualReturnPct >= 0 ? '+' : ''}{asset.annualReturnPct.toFixed(2)}%
+                          </td>
+                          <td className="px-2 text-right text-zinc-300 whitespace-nowrap">{asset.annualVolPct.toFixed(2)}%</td>
+                          <td className="px-2 text-right text-zinc-200 whitespace-nowrap">{asset.sharpeRatio.toFixed(2)}</td>
+                          <td className={cn('px-2 text-right whitespace-nowrap', asset.fullKellyLeverage > 0 ? 'text-amber-300' : 'text-zinc-500')}>
+                            {asset.fullKellyLeverage.toFixed(2)}×
+                          </td>
+                          <td className="px-2 text-right text-cyan-400 whitespace-nowrap">{asset.halfKellyLeverage.toFixed(2)}×</td>
+                          <td className="px-2 text-right text-emerald-400 whitespace-nowrap">{asset.normalizedWeightPct.toFixed(1)}%</td>
+                          <td className="pl-2 text-right text-zinc-200 whitespace-nowrap">{asset.expectedGrowthPct.toFixed(2)}%</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            );
+          })()}
         </div>
       )}
 
@@ -1174,7 +1516,7 @@ export const QuantAnalysisWorkspace: React.FC<QuantAnalysisWorkspaceProps> = ({
           ) : derivSubTab === 'tvm' ? (
             <TimeVolMomentumOptionsEngine
               ticker={stockData.ticker || selectedTicker}
-              currentPrice={stockData.currentPrice || diagData?.spotPrice || 140}
+              currentPrice={stockData.currentPrice || diagData?.spotPrice || 0}
               historicalPrices={(stockData.history || []).map((h) => h.price || h.close || 0).filter((p) => p > 0)}
               riskFreeRateDefault={rfRate}
             />
@@ -1184,6 +1526,11 @@ export const QuantAnalysisWorkspace: React.FC<QuantAnalysisWorkspaceProps> = ({
             <FairValueAnalysis data={stockData} />
           )}
         </div>
+      )}
+
+      {/* MODULE 6: ML DIRECTION FORECASTING */}
+      {activeModule === 'forecast' && (
+        <AlgoForecastPanel stockData={stockData} loading={stockLoading} ticker={selectedTicker} />
       )}
     </div>
   );

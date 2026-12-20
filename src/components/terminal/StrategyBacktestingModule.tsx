@@ -45,6 +45,10 @@ import {
   BarData
 } from '../../utils/backtestEngine';
 import { quantTraderBrain } from '../../services/QuantTraderBrain';
+import {
+  runEventDrivenBacktest,
+  runStrategyParameterGridSearch,
+} from '../../utils/algoTradingEngine';
 
 interface StrategyBacktestingModuleProps {
   selectedTicker: string;
@@ -69,11 +73,23 @@ export const StrategyBacktestingModule: React.FC<StrategyBacktestingModuleProps>
     };
   });
 
-  const [activeTab, setActiveTab] = useState<'metrics' | 'trades' | 'monthly' | 'rules'>('metrics');
+  const [activeTab, setActiveTab] = useState<
+    'metrics' | 'trades' | 'monthly' | 'rules' | 'optimization' | 'events'
+  >('metrics');
   const [enableTickSimulation, setEnableTickSimulation] = useState<boolean>(true);
   const [isRunning, setIsRunning] = useState<boolean>(false);
   const [backtestResult, setBacktestResult] = useState<BacktestResult | null>(null);
   const [deployFeedback, setDeployFeedback] = useState<string | null>(null);
+
+  const eventResult = useMemo(
+    () => runEventDrivenBacktest(chartBars, config, selectedTicker),
+    [chartBars, config, selectedTicker]
+  );
+
+  const gridResult = useMemo(
+    () => runStrategyParameterGridSearch(chartBars, config),
+    [chartBars, config]
+  );
 
   // When ticker changes, update config ticker
   useEffect(() => {
@@ -735,10 +751,10 @@ export const StrategyBacktestingModule: React.FC<StrategyBacktestingModuleProps>
 
       {/* 6. Tabs: Trade Log & Monthly Attribution */}
       <div className="space-y-3">
-        <div className="flex items-center gap-2 border-b border-zinc-800 pb-2">
+        <div className="flex flex-wrap items-center gap-2 border-b border-zinc-800 pb-2">
           <button
             onClick={() => setActiveTab('metrics')}
-            className={`px-3 py-1.5 rounded-lg text-xs font-mono font-bold transition-all ${
+            className={`px-3 py-1.5 rounded-lg text-xs font-mono font-bold transition-all whitespace-nowrap shrink-0 ${
               activeTab === 'metrics' ? 'bg-zinc-800 text-white' : 'text-zinc-400 hover:text-zinc-200'
             }`}
           >
@@ -746,7 +762,7 @@ export const StrategyBacktestingModule: React.FC<StrategyBacktestingModuleProps>
           </button>
           <button
             onClick={() => setActiveTab('trades')}
-            className={`px-3 py-1.5 rounded-lg text-xs font-mono font-bold transition-all ${
+            className={`px-3 py-1.5 rounded-lg text-xs font-mono font-bold transition-all whitespace-nowrap shrink-0 ${
               activeTab === 'trades' ? 'bg-zinc-800 text-white' : 'text-zinc-400 hover:text-zinc-200'
             }`}
           >
@@ -754,11 +770,27 @@ export const StrategyBacktestingModule: React.FC<StrategyBacktestingModuleProps>
           </button>
           <button
             onClick={() => setActiveTab('monthly')}
-            className={`px-3 py-1.5 rounded-lg text-xs font-mono font-bold transition-all ${
+            className={`px-3 py-1.5 rounded-lg text-xs font-mono font-bold transition-all whitespace-nowrap shrink-0 ${
               activeTab === 'monthly' ? 'bg-zinc-800 text-white' : 'text-zinc-400 hover:text-zinc-200'
             }`}
           >
             Monthly Returns Matrix
+          </button>
+          <button
+            onClick={() => setActiveTab('optimization')}
+            className={`px-3 py-1.5 rounded-lg text-xs font-mono font-bold transition-all whitespace-nowrap shrink-0 ${
+              activeTab === 'optimization' ? 'bg-emerald-600 text-white' : 'text-zinc-400 hover:text-zinc-200'
+            }`}
+          >
+            Parameter Surface (4×4)
+          </button>
+          <button
+            onClick={() => setActiveTab('events')}
+            className={`px-3 py-1.5 rounded-lg text-xs font-mono font-bold transition-all whitespace-nowrap shrink-0 ${
+              activeTab === 'events' ? 'bg-emerald-600 text-white' : 'text-zinc-400 hover:text-zinc-200'
+            }`}
+          >
+            Event-Driven &amp; Audit
           </button>
         </div>
 
@@ -895,6 +927,267 @@ export const StrategyBacktestingModule: React.FC<StrategyBacktestingModuleProps>
               </div>
             ))}
           </div>
+        )}
+
+        {/* Tab 4: 4x4 EMA Parameter Surface & Plateau Sensitivity Audit */}
+        {activeTab === 'optimization' && (
+          !gridResult.supported || 'reason' in gridResult ? (
+            <div className="p-5 rounded-xl bg-zinc-950 border border-zinc-800 text-xs text-zinc-400 flex items-center gap-2.5">
+              <ShieldAlert className="w-4 h-4 text-amber-400 shrink-0" />
+              <span>{'reason' in gridResult ? gridResult.reason : 'Insufficient bars for parameter grid optimization.'}</span>
+            </div>
+          ) : (
+            <div className="space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h4 className="text-xs font-semibold text-white">
+                    4×4 EMA Parameter Sensitivity Grid (Ch. 3.2.1 &amp; Ch. 16.3)
+                  </h4>
+                  <p className="text-[11px] text-zinc-400">
+                    Click any valid Fast/Slow EMA cell to apply parameters directly to the active strategy config.
+                  </p>
+                </div>
+                <div className="flex items-center gap-3 text-xs font-mono tabular-nums">
+                  <span className="text-zinc-400">
+                    Active EMA: {config.indicatorParams.emaFastPeriod}/{config.indicatorParams.emaSlowPeriod}
+                  </span>
+                  <span aria-hidden="true">·</span>
+                  <span className={gridResult.isPlateauRobust ? 'text-emerald-400 font-semibold' : 'text-amber-400 font-semibold'}>
+                    {gridResult.isPlateauRobust ? 'Plateau Robust' : 'Sharp Spike Risk'}
+                  </span>
+                </div>
+              </div>
+
+              <div className="overflow-x-auto rounded-xl border border-zinc-800 bg-zinc-950/70">
+                <table className="w-full text-xs font-mono tabular-nums border-collapse">
+                  <thead>
+                    <tr className="border-b border-zinc-800 text-zinc-400">
+                      <th className="p-3 text-left font-sans font-medium">Fast \ Slow EMA</th>
+                      {gridResult.slowPeriods.map((slow) => (
+                        <th key={slow} className="p-3 text-center">Slow {slow}</th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-zinc-800/70">
+                    {gridResult.fastPeriods.map((fast) => (
+                      <tr key={fast}>
+                        <td className="p-3 font-semibold text-zinc-200">Fast {fast}</td>
+                        {gridResult.slowPeriods.map((slow) => {
+                          const cell = gridResult.cells.find(
+                            (c) => c.fast === fast && c.slow === slow
+                          );
+                          if (!cell || !cell.valid || cell.sharpe === null) {
+                            return (
+                              <td key={slow} className="p-2 text-center text-zinc-600">
+                                N/A
+                              </td>
+                            );
+                          }
+                          const isSelected =
+                            config.indicatorParams.emaFastPeriod === fast &&
+                            config.indicatorParams.emaSlowPeriod === slow;
+                          const isBest =
+                            gridResult.bestCell?.fast === fast &&
+                            gridResult.bestCell?.slow === slow;
+                          const tone =
+                            cell.sharpe >= 1.2
+                              ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
+                              : cell.sharpe >= 0.4
+                                ? 'bg-cyan-500/15 text-cyan-300 border-cyan-500/30'
+                                : cell.sharpe >= 0
+                                  ? 'bg-zinc-900 text-zinc-200 border-zinc-800'
+                                  : 'bg-rose-500/15 text-rose-300 border-rose-500/30';
+                          return (
+                            <td key={slow} className="p-1.5">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setConfig((prev) => ({
+                                    ...prev,
+                                    indicatorParams: {
+                                      ...prev.indicatorParams,
+                                      emaFastPeriod: cell.fast,
+                                      emaSlowPeriod: cell.slow,
+                                    },
+                                  }))
+                                }
+                                className={`w-full p-2.5 rounded-lg border text-center transition-colors ${tone} ${
+                                  isSelected ? 'ring-2 ring-emerald-400' : 'hover:border-zinc-500'
+                                }`}
+                              >
+                                <div className="font-bold">
+                                  S: {cell.sharpe.toFixed(2)} {isBest ? '★' : ''}
+                                </div>
+                                <div className="text-[10px] opacity-80 mt-0.5">
+                                  Ret {cell.totalReturnPct?.toFixed(1)}% · DD {cell.maxDrawdownPct?.toFixed(1)}%
+                                </div>
+                              </button>
+                            </td>
+                          );
+                        })}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+
+              <div className="p-3.5 rounded-xl bg-zinc-950 border border-zinc-800 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+                <div className="text-zinc-300">{gridResult.plateauAssessment}</div>
+                <div className="font-mono tabular-nums text-zinc-400 whitespace-nowrap shrink-0">
+                  Neighbor Avg Sharpe: <span className="text-white font-semibold">{gridResult.neighborAvgSharpe.toFixed(2)}</span>
+                </div>
+              </div>
+            </div>
+          )
+        )}
+
+        {/* Tab 5: Causal FIFO Event-Driven Loop, IB Drag, HWM & 70/30 Walk-Forward Audit */}
+        {activeTab === 'events' && (
+          !eventResult.supported || 'reason' in eventResult ? (
+            <div className="p-5 rounded-xl bg-zinc-950 border border-zinc-800 text-xs text-zinc-400 flex items-center gap-2.5">
+              <ShieldAlert className="w-4 h-4 text-amber-400 shrink-0" />
+              <span>{'reason' in eventResult ? eventResult.reason : 'Insufficient bars for event-driven backtest.'}</span>
+            </div>
+          ) : (
+            <div className="space-y-4">
+              {/* FIFO Heartbeat Pipeline Counts */}
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 font-mono tabular-nums">
+                {[
+                  ['Market Events', eventResult.counts.marketEvents, 'OHLCV Heartbeat Drip'],
+                  ['Signal Events', eventResult.counts.signalEvents, 'Causal Indicator Triggers'],
+                  ['Order Events', eventResult.counts.orderEvents, 'MKT Sizing Router'],
+                  ['Fill Events', eventResult.counts.fillEvents, 'SMART IB Execution'],
+                ].map(([label, count, sub]) => (
+                  <div key={String(label)} className="p-3.5 rounded-xl bg-zinc-950/70 border border-zinc-800">
+                    <div className="text-[11px] font-sans text-zinc-400">{label}</div>
+                    <div className="text-lg font-bold text-white mt-0.5">{Number(count).toLocaleString()}</div>
+                    <div className="text-[10px] font-sans text-zinc-500">{sub}</div>
+                  </div>
+                ))}
+              </div>
+
+              {/* IB Friction Drag, HWM Drawdown & VaR, Walk-Forward Audit */}
+              <div className="grid grid-cols-1 lg:grid-cols-3 gap-3 text-xs font-mono tabular-nums">
+                <div className="p-3.5 rounded-xl bg-zinc-950/70 border border-zinc-800 space-y-2">
+                  <span className="text-[11px] font-sans font-semibold text-zinc-300 block">
+                    IB API Commission &amp; Slippage Drag (Ch. 14)
+                  </span>
+                  <div className="flex justify-between py-1 border-b border-zinc-800/80">
+                    <span className="text-zinc-400 font-sans">IB Commissions:</span>
+                    <span className="text-amber-400 font-bold">${eventResult.totalCommission.toFixed(2)} ({eventResult.commissionDragPct.toFixed(3)}%)</span>
+                  </div>
+                  <div className="flex justify-between py-1 border-b border-zinc-800/80">
+                    <span className="text-zinc-400 font-sans">Estimated Slippage:</span>
+                    <span className="text-amber-400 font-bold">${eventResult.estimatedSlippageCost.toFixed(2)}</span>
+                  </div>
+                  <div className="flex justify-between py-1">
+                    <span className="text-zinc-400 font-sans">Net Friction Drag:</span>
+                    <span className="text-white font-bold">{eventResult.netVsGrossDragBps.toFixed(1)} bps</span>
+                  </div>
+                </div>
+
+                <div className="p-3.5 rounded-xl bg-zinc-950/70 border border-zinc-800 space-y-2">
+                  <span className="text-[11px] font-sans font-semibold text-zinc-300 block">
+                    HWM Drawdown &amp; Parametric VaR (Ch. 12–13)
+                  </span>
+                  <div className="flex justify-between py-1 border-b border-zinc-800/80">
+                    <span className="text-zinc-400 font-sans">HWM Max Drawdown:</span>
+                    <span className="text-rose-400 font-bold">-{eventResult.maxDrawdownPct.toFixed(2)}% ({eventResult.maxDrawdownDurationBars} bars)</span>
+                  </div>
+                  <div className="flex justify-between py-1 border-b border-zinc-800/80">
+                    <span className="text-zinc-400 font-sans">Daily 95% VaR:</span>
+                    <span className="text-rose-400 font-bold">-${eventResult.var95.toFixed(0)}</span>
+                  </div>
+                  <div className="flex justify-between py-1">
+                    <span className="text-zinc-400 font-sans">Daily 99% VaR:</span>
+                    <span className="text-rose-400 font-bold">-${eventResult.var99.toFixed(0)}</span>
+                  </div>
+                </div>
+
+                <div className="p-3.5 rounded-xl bg-zinc-950/70 border border-zinc-800 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] font-sans font-semibold text-zinc-300">
+                      70/30 Walk-Forward Audit (Ch. 16)
+                    </span>
+                    <span className={`text-[11px] font-bold ${
+                      eventResult.walkForward.overfitRisk === 'LOW'
+                        ? 'text-emerald-400'
+                        : eventResult.walkForward.overfitRisk === 'MODERATE'
+                          ? 'text-amber-400'
+                          : 'text-rose-400'
+                    }`}>
+                      {eventResult.walkForward.overfitRisk} OVERFIT RISK
+                    </span>
+                  </div>
+                  <div className="flex justify-between py-1 border-b border-zinc-800/80">
+                    <span className="text-zinc-400 font-sans">In-Sample (70%):</span>
+                    <span className="text-zinc-200 font-bold">
+                      S {eventResult.walkForward.inSampleSharpe.toFixed(2)} · {eventResult.walkForward.inSampleReturnPct >= 0 ? '+' : ''}{eventResult.walkForward.inSampleReturnPct.toFixed(2)}%
+                    </span>
+                  </div>
+                  <div className="flex justify-between py-1 border-b border-zinc-800/80">
+                    <span className="text-zinc-400 font-sans">Out-of-Sample (30%):</span>
+                    <span className="text-cyan-400 font-bold">
+                      S {eventResult.walkForward.outOfSampleSharpe.toFixed(2)} · {eventResult.walkForward.outOfSampleReturnPct >= 0 ? '+' : ''}{eventResult.walkForward.outOfSampleReturnPct.toFixed(2)}%
+                    </span>
+                  </div>
+                  <div className="text-[11px] font-sans text-zinc-400 pt-0.5">
+                    {eventResult.walkForward.summary}
+                  </div>
+                </div>
+              </div>
+
+              {/* Scrollable Causal Event Log Table */}
+              <div className="overflow-x-auto rounded-xl border border-zinc-800 bg-zinc-950/70 max-h-72 overflow-y-auto">
+                <table className="w-full border-collapse text-left text-xs font-mono tabular-nums">
+                  <thead className="sticky top-0 bg-zinc-900 border-b border-zinc-800 text-[11px] text-zinc-400">
+                    <tr>
+                      <th className="py-2.5 px-3">Seq</th>
+                      <th className="py-2.5 px-3">Date</th>
+                      <th className="py-2.5 px-3">Event Type</th>
+                      <th className="py-2.5 px-3">Direction</th>
+                      <th className="py-2.5 px-3 text-right">Qty</th>
+                      <th className="py-2.5 px-3 text-right">Fill / Spot</th>
+                      <th className="py-2.5 px-3 text-right">IB Fee</th>
+                      <th className="py-2.5 px-3">Detail</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-zinc-800/60">
+                    {eventResult.eventLog.length === 0 ? (
+                      <tr>
+                        <td colSpan={8} className="py-6 text-center text-zinc-500 font-sans">
+                          No SIGNAL, ORDER, or FILL events triggered on this series. Adjust EMA or RSI parameters above.
+                        </td>
+                      </tr>
+                    ) : (
+                      eventResult.eventLog.map((ev) => (
+                        <tr key={ev.seq} className="hover:bg-zinc-900/60">
+                          <td className="py-2 px-3 text-zinc-500">#{ev.seq}</td>
+                          <td className="py-2 px-3 text-zinc-300 whitespace-nowrap">{ev.date}</td>
+                          <td className="py-2 px-3 font-semibold text-white">{ev.type}</td>
+                          <td className={`py-2 px-3 font-semibold ${
+                            ev.direction === 'LONG' || ev.direction === 'BUY'
+                              ? 'text-emerald-400'
+                              : ev.direction === 'EXIT' || ev.direction === 'SELL'
+                                ? 'text-rose-400'
+                                : 'text-zinc-400'
+                          }`}>
+                            {ev.direction || '--'}
+                          </td>
+                          <td className="py-2 px-3 text-right text-zinc-300">{ev.quantity ?? '--'}</td>
+                          <td className="py-2 px-3 text-right text-white">${ev.price.toFixed(2)}</td>
+                          <td className="py-2 px-3 text-right text-amber-400">
+                            {ev.commission !== undefined ? `$${ev.commission.toFixed(2)}` : '--'}
+                          </td>
+                          <td className="py-2 px-3 text-zinc-400 font-sans">{ev.detail}</td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )
         )}
       </div>
     </div>

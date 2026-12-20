@@ -39,7 +39,7 @@ export const fetchForecast = async (
 
     try {
       const [historyResult, quoteResult, fundamentalsResult, bondResult] = await Promise.all([
-        defaultApiClient.fetchWithRetry<any[]>(`/api/stock/history/${ticker}`).catch(e => {
+        defaultApiClient.fetchWithRetry<any>(`/api/stock/history/${ticker}`).catch(e => {
           console.warn(`Real history fetch notice for ${ticker}:`, e);
           return null;
         }),
@@ -51,16 +51,27 @@ export const fetchForecast = async (
         defaultApiClient.fetchWithRetry<any>(`/api/stock/quote/^TNX`).catch(() => null)
       ]);
 
-      if (historyResult && Array.isArray(historyResult) && historyResult.length >= 5) {
-        history = historyResult.map((h: any) => ({
-          date: new Date(h.date).toISOString().split('T')[0],
-          price: Number(h.close),
-          open: Number(h.open ?? h.close),
-          high: Number(h.high ?? h.close),
-          low: Number(h.low ?? h.close),
-          close: Number(h.close),
-          volume: Number(h.volume || 0)
-        }));
+      const rawHistory = Array.isArray(historyResult)
+        ? historyResult
+        : (Array.isArray(historyResult?.history) ? historyResult.history : []);
+      const validHistory = rawHistory.filter((h: any) => {
+        const px = Number(h?.adjClose ?? h?.close);
+        const dt = h?.date ? new Date(h.date) : null;
+        return Number.isFinite(px) && px > 0 && dt !== null && !Number.isNaN(dt.getTime());
+      });
+      if (validHistory.length >= 5) {
+        history = validHistory.map((h: any) => {
+          const px = Number(h.adjClose ?? h.close);
+          return {
+            date: new Date(h.date).toISOString().split('T')[0],
+            price: px,
+            open: Number.isFinite(Number(h.open)) && Number(h.open) > 0 ? Number(h.open) : px,
+            high: Number.isFinite(Number(h.high)) && Number(h.high) > 0 ? Number(h.high) : px,
+            low: Number.isFinite(Number(h.low)) && Number(h.low) > 0 ? Number(h.low) : px,
+            close: px,
+            volume: Number.isFinite(Number(h.volume)) && Number(h.volume) >= 0 ? Number(h.volume) : 0
+          };
+        });
       }
 
       liveQuote = quoteResult;
