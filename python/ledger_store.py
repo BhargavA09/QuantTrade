@@ -158,6 +158,85 @@ class QuantLedgerStore:
                     )
                     """
                 )
+                cur.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS bot_config (
+                        key TEXT PRIMARY KEY,
+                        value_json TEXT NOT NULL,
+                        updated_at TEXT NOT NULL
+                    )
+                    """
+                )
+                cur.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS bot_positions (
+                        symbol TEXT PRIMARY KEY,
+                        id TEXT NOT NULL,
+                        side TEXT NOT NULL,
+                        quantity INTEGER NOT NULL,
+                        entry_price REAL NOT NULL,
+                        current_price REAL NOT NULL,
+                        entry_time TEXT NOT NULL,
+                        strategy_id TEXT NOT NULL,
+                        stop_loss REAL,
+                        take_profit REAL,
+                        commission_paid REAL NOT NULL DEFAULT 0.0,
+                        mode TEXT NOT NULL DEFAULT 'PAPER',
+                        updated_at TEXT NOT NULL
+                    )
+                    """
+                )
+                cur.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS bot_orders (
+                        id TEXT PRIMARY KEY,
+                        timestamp TEXT NOT NULL,
+                        symbol TEXT NOT NULL,
+                        summary TEXT NOT NULL,
+                        payload_json TEXT NOT NULL
+                    )
+                    """
+                )
+                cur.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS bot_fills (
+                        id TEXT PRIMARY KEY,
+                        timestamp TEXT NOT NULL,
+                        symbol TEXT NOT NULL,
+                        summary TEXT NOT NULL,
+                        payload_json TEXT NOT NULL
+                    )
+                    """
+                )
+                cur.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS bot_events (
+                        id TEXT PRIMARY KEY,
+                        type TEXT NOT NULL,
+                        timestamp TEXT NOT NULL,
+                        symbol TEXT NOT NULL,
+                        summary TEXT NOT NULL,
+                        payload_json TEXT NOT NULL
+                    )
+                    """
+                )
+                cur.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS bot_equity_curve (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        timestamp TEXT NOT NULL,
+                        equity REAL NOT NULL,
+                        cash REAL NOT NULL,
+                        drawdown_pct REAL NOT NULL DEFAULT 0.0
+                    )
+                    """
+                )
+                cur.execute(
+                    "CREATE INDEX IF NOT EXISTS idx_bot_events_ts ON bot_events (timestamp DESC)"
+                )
+                cur.execute(
+                    "CREATE INDEX IF NOT EXISTS idx_bot_events_type ON bot_events (type)"
+                )
                 conn.commit()
             finally:
                 conn.close()
@@ -568,6 +647,432 @@ class QuantLedgerStore:
                 "profitFactor": profit_factor,
             },
         }
+
+    # ── Event-Driven Bot Trader Persistence ─────────────────────────────────
+
+    def _now_iso(self) -> str:
+        from datetime import datetime, timezone
+        return datetime.now(timezone.utc).isoformat()
+
+    def get_bot_config(self) -> Optional[Dict[str, Any]]:
+        import json as _json
+        with self._lock:
+            conn = self._connect()
+            try:
+                cur = conn.cursor()
+                cur.execute(
+                    "SELECT value_json FROM bot_config WHERE key = ?",
+                    ("default",),
+                )
+                row = cur.fetchone()
+                if not row:
+                    return None
+                data = _json.loads(row[0])
+                return data if isinstance(data, dict) else None
+            except Exception:
+                return None
+            finally:
+                conn.close()
+
+    def save_bot_config(self, config: Dict[str, Any]) -> None:
+        import json as _json
+        now_ts = self._now_iso()
+        serialized = _json.dumps(config or {})
+        with self._lock:
+            conn = self._connect()
+            try:
+                cur = conn.cursor()
+                cur.execute(
+                    """
+                    INSERT INTO bot_config (key, value_json, updated_at)
+                    VALUES (?, ?, ?)
+                    ON CONFLICT(key) DO UPDATE SET
+                        value_json = excluded.value_json,
+                        updated_at = excluded.updated_at
+                    """,
+                    ("default", serialized, now_ts),
+                )
+                conn.commit()
+            finally:
+                conn.close()
+
+    def list_bot_positions(self) -> List[Dict[str, Any]]:
+        with self._lock:
+            conn = self._connect()
+            try:
+                cur = conn.cursor()
+                cur.execute(
+                    """
+                    SELECT id, symbol, side, quantity, entry_price, current_price,
+                           entry_time, strategy_id, stop_loss, take_profit,
+                           commission_paid, mode
+                    FROM bot_positions
+                    ORDER BY symbol ASC
+                    """
+                )
+                rows = cur.fetchall()
+                out: List[Dict[str, Any]] = []
+                for r in rows:
+                    out.append({
+                        "id": str(r[0]),
+                        "symbol": str(r[1]),
+                        "side": str(r[2]),
+                        "quantity": int(r[3]),
+                        "entryPrice": float(r[4]),
+                        "currentPrice": float(r[5]),
+                        "entryTime": str(r[6]),
+                        "strategyId": str(r[7]),
+                        "stopLoss": float(r[8]) if r[8] is not None else None,
+                        "takeProfit": float(r[9]) if r[9] is not None else None,
+                        "commissionPaid": float(r[10]),
+                        "mode": str(r[11]),
+                    })
+                return out
+            finally:
+                conn.close()
+
+    def upsert_bot_position(self, pos: Dict[str, Any]) -> None:
+        symbol = _validate_ticker(pos.get("symbol", ""))
+        if not symbol:
+            return
+        now_ts = self._now_iso()
+        stop_loss = pos.get("stopLoss")
+        take_profit = pos.get("takeProfit")
+        with self._lock:
+            conn = self._connect()
+            try:
+                cur = conn.cursor()
+                cur.execute(
+                    """
+                    INSERT INTO bot_positions (
+                        symbol, id, side, quantity, entry_price, current_price,
+                        entry_time, strategy_id, stop_loss, take_profit,
+                        commission_paid, mode, updated_at
+                    )
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(symbol) DO UPDATE SET
+                        id = excluded.id,
+                        side = excluded.side,
+                        quantity = excluded.quantity,
+                        entry_price = excluded.entry_price,
+                        current_price = excluded.current_price,
+                        entry_time = excluded.entry_time,
+                        strategy_id = excluded.strategy_id,
+                        stop_loss = excluded.stop_loss,
+                        take_profit = excluded.take_profit,
+                        commission_paid = excluded.commission_paid,
+                        mode = excluded.mode,
+                        updated_at = excluded.updated_at
+                    """,
+                    (
+                        symbol,
+                        _safe_str(pos.get("id", f"pos-{symbol}"), 64),
+                        _safe_str(pos.get("side", "LONG"), 16).upper(),
+                        int(_safe_float(pos.get("quantity", 0), 0)),
+                        _safe_float(pos.get("entryPrice", 0.0), 0.0),
+                        _safe_float(pos.get("currentPrice", 0.0), 0.0),
+                        _safe_str(pos.get("entryTime", now_ts), 64),
+                        _safe_str(pos.get("strategyId", "composite_brain"), 64),
+                        _safe_float(stop_loss, 0.0) if stop_loss is not None else None,
+                        _safe_float(take_profit, 0.0) if take_profit is not None else None,
+                        _safe_float(pos.get("commissionPaid", 0.0), 0.0),
+                        _safe_str(pos.get("mode", "PAPER"), 16).upper(),
+                        now_ts,
+                    ),
+                )
+                conn.commit()
+            finally:
+                conn.close()
+
+    def delete_bot_position(self, symbol: str) -> None:
+        sym = _validate_ticker(symbol)
+        if not sym:
+            return
+        with self._lock:
+            conn = self._connect()
+            try:
+                cur = conn.cursor()
+                cur.execute("DELETE FROM bot_positions WHERE symbol = ?", (sym,))
+                conn.commit()
+            finally:
+                conn.close()
+
+    def record_bot_order(self, order_dict: Dict[str, Any]) -> None:
+        import json as _json
+        order_id = _safe_str(order_dict.get("id", ""), 80)
+        if not order_id:
+            return
+        with self._lock:
+            conn = self._connect()
+            try:
+                cur = conn.cursor()
+                cur.execute(
+                    """
+                    INSERT OR REPLACE INTO bot_orders (id, timestamp, symbol, summary, payload_json)
+                    VALUES (?, ?, ?, ?, ?)
+                    """,
+                    (
+                        order_id,
+                        _safe_str(order_dict.get("timestamp", self._now_iso()), 64),
+                        _safe_str(order_dict.get("symbol", ""), 20).upper(),
+                        _safe_str(order_dict.get("summary", ""), 400),
+                        _json.dumps(order_dict.get("payload", {})),
+                    ),
+                )
+                conn.commit()
+            finally:
+                conn.close()
+
+    def list_bot_orders(self, limit: int = 100) -> List[Dict[str, Any]]:
+        import json as _json
+        lim = max(1, min(int(limit or 100), 500))
+        with self._lock:
+            conn = self._connect()
+            try:
+                cur = conn.cursor()
+                cur.execute(
+                    """
+                    SELECT id, timestamp, symbol, summary, payload_json
+                    FROM bot_orders
+                    ORDER BY timestamp DESC, rowid DESC
+                    LIMIT ?
+                    """,
+                    (lim,),
+                )
+                rows = cur.fetchall()
+                out: List[Dict[str, Any]] = []
+                for r in rows:
+                    try:
+                        payload = _json.loads(r[4])
+                    except Exception:
+                        payload = {}
+                    out.append({
+                        "id": str(r[0]),
+                        "type": "ORDER",
+                        "timestamp": str(r[1]),
+                        "symbol": str(r[2]),
+                        "summary": str(r[3]),
+                        "payload": payload,
+                    })
+                return out
+            finally:
+                conn.close()
+
+    def record_bot_fill(self, fill_dict: Dict[str, Any]) -> None:
+        import json as _json
+        fill_id = _safe_str(fill_dict.get("id", ""), 80)
+        if not fill_id:
+            return
+        with self._lock:
+            conn = self._connect()
+            try:
+                cur = conn.cursor()
+                cur.execute(
+                    """
+                    INSERT OR REPLACE INTO bot_fills (id, timestamp, symbol, summary, payload_json)
+                    VALUES (?, ?, ?, ?, ?)
+                    """,
+                    (
+                        fill_id,
+                        _safe_str(fill_dict.get("timestamp", self._now_iso()), 64),
+                        _safe_str(fill_dict.get("symbol", ""), 20).upper(),
+                        _safe_str(fill_dict.get("summary", ""), 400),
+                        _json.dumps(fill_dict.get("payload", {})),
+                    ),
+                )
+                conn.commit()
+            finally:
+                conn.close()
+
+    def list_bot_fills(self, limit: int = 100) -> List[Dict[str, Any]]:
+        import json as _json
+        lim = max(1, min(int(limit or 100), 500))
+        with self._lock:
+            conn = self._connect()
+            try:
+                cur = conn.cursor()
+                cur.execute(
+                    """
+                    SELECT id, timestamp, symbol, summary, payload_json
+                    FROM bot_fills
+                    ORDER BY timestamp DESC, rowid DESC
+                    LIMIT ?
+                    """,
+                    (lim,),
+                )
+                rows = cur.fetchall()
+                out: List[Dict[str, Any]] = []
+                for r in rows:
+                    try:
+                        payload = _json.loads(r[4])
+                    except Exception:
+                        payload = {}
+                    out.append({
+                        "id": str(r[0]),
+                        "type": "FILL",
+                        "timestamp": str(r[1]),
+                        "symbol": str(r[2]),
+                        "summary": str(r[3]),
+                        "payload": payload,
+                    })
+                return out
+            finally:
+                conn.close()
+
+    def record_bot_event(self, event_dict: Dict[str, Any]) -> None:
+        import json as _json
+        ev_id = _safe_str(event_dict.get("id", ""), 80)
+        if not ev_id:
+            return
+        with self._lock:
+            conn = self._connect()
+            try:
+                cur = conn.cursor()
+                cur.execute(
+                    """
+                    INSERT OR REPLACE INTO bot_events (id, type, timestamp, symbol, summary, payload_json)
+                    VALUES (?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        ev_id,
+                        _safe_str(event_dict.get("type", "MARKET"), 24).upper(),
+                        _safe_str(event_dict.get("timestamp", self._now_iso()), 64),
+                        _safe_str(event_dict.get("symbol", ""), 20).upper(),
+                        _safe_str(event_dict.get("summary", ""), 400),
+                        _json.dumps(event_dict.get("payload", {})),
+                    ),
+                )
+                conn.commit()
+            finally:
+                conn.close()
+
+    def list_bot_events(self, limit: int = 100, event_type: Optional[str] = None) -> List[Dict[str, Any]]:
+        import json as _json
+        lim = max(1, min(int(limit or 100), 500))
+        ev_type = _safe_str(event_type or "", 24).upper()
+        with self._lock:
+            conn = self._connect()
+            try:
+                cur = conn.cursor()
+                if ev_type and ev_type != "ALL":
+                    cur.execute(
+                        """
+                        SELECT id, type, timestamp, symbol, summary, payload_json
+                        FROM bot_events
+                        WHERE type = ?
+                        ORDER BY timestamp DESC, rowid DESC
+                        LIMIT ?
+                        """,
+                        (ev_type, lim),
+                    )
+                else:
+                    cur.execute(
+                        """
+                        SELECT id, type, timestamp, symbol, summary, payload_json
+                        FROM bot_events
+                        ORDER BY timestamp DESC, rowid DESC
+                        LIMIT ?
+                        """,
+                        (lim,),
+                    )
+                rows = cur.fetchall()
+                out: List[Dict[str, Any]] = []
+                for r in rows:
+                    try:
+                        payload = _json.loads(r[5])
+                    except Exception:
+                        payload = {}
+                    out.append({
+                        "id": str(r[0]),
+                        "type": str(r[1]),
+                        "timestamp": str(r[2]),
+                        "symbol": str(r[3]),
+                        "summary": str(r[4]),
+                        "payload": payload,
+                    })
+                return out
+            finally:
+                conn.close()
+
+    def record_bot_equity_point(self, point: Dict[str, Any]) -> None:
+        with self._lock:
+            conn = self._connect()
+            try:
+                cur = conn.cursor()
+                cur.execute(
+                    """
+                    INSERT INTO bot_equity_curve (timestamp, equity, cash, drawdown_pct)
+                    VALUES (?, ?, ?, ?)
+                    """,
+                    (
+                        _safe_str(point.get("timestamp", self._now_iso()), 64),
+                        _safe_float(point.get("equity", 0.0), 0.0),
+                        _safe_float(point.get("cash", 0.0), 0.0),
+                        _safe_float(point.get("drawdownPct", 0.0), 0.0),
+                    ),
+                )
+                conn.commit()
+            finally:
+                conn.close()
+
+    def get_bot_equity_curve(self, limit: int = 500) -> List[Dict[str, Any]]:
+        lim = max(1, min(int(limit or 500), 2000))
+        with self._lock:
+            conn = self._connect()
+            try:
+                cur = conn.cursor()
+                cur.execute(
+                    """
+                    SELECT timestamp, equity, cash, drawdown_pct
+                    FROM (
+                        SELECT id, timestamp, equity, cash, drawdown_pct
+                        FROM bot_equity_curve
+                        ORDER BY id DESC
+                        LIMIT ?
+                    )
+                    ORDER BY id ASC
+                    """,
+                    (lim,),
+                )
+                rows = cur.fetchall()
+                return [
+                    {
+                        "timestamp": str(r[0]),
+                        "equity": float(r[1]),
+                        "cash": float(r[2]),
+                        "drawdownPct": float(r[3]),
+                    }
+                    for r in rows
+                ]
+            finally:
+                conn.close()
+
+    def reset_bot_paper_account(self, config: Dict[str, Any]) -> None:
+        import json as _json
+        now_ts = self._now_iso()
+        serialized = _json.dumps(config or {})
+        with self._lock:
+            conn = self._connect()
+            try:
+                cur = conn.cursor()
+                cur.execute("DELETE FROM bot_positions")
+                cur.execute("DELETE FROM bot_orders")
+                cur.execute("DELETE FROM bot_fills")
+                cur.execute("DELETE FROM bot_events")
+                cur.execute("DELETE FROM bot_equity_curve")
+                cur.execute(
+                    """
+                    INSERT INTO bot_config (key, value_json, updated_at)
+                    VALUES (?, ?, ?)
+                    ON CONFLICT(key) DO UPDATE SET
+                        value_json = excluded.value_json,
+                        updated_at = excluded.updated_at
+                    """,
+                    ("default", serialized, now_ts),
+                )
+                conn.commit()
+            finally:
+                conn.close()
 
 
 ledger_store = QuantLedgerStore()

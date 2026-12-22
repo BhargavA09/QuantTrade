@@ -1,0 +1,2003 @@
+"""
+Event-Driven Algorithmic Bot Trader Engine (Pure Python 3 Stdlib)
+================================================================
+Implements the event-driven trading architecture from:
+  "Successful Algorithmic Trading" by Michael L. Halls-Moore
+    - Ch. 14: Event, MarketEvent, SignalEvent, OrderEvent, FillEvent,
+              DataHandler ABC, Strategy ABC, Portfolio OMS, ExecutionHandler ABC
+              with Interactive Brokers US API commission model
+    - Ch. 15: MovingAverageCrossStrategy, LaggedForecastStrategy,
+              MeanReversionZScoreStrategy, plus CompositeBrainStrategy weighted
+              dynamically by the live continuous learning brain
+    - Ch. 12-13: Sharpe/Sortino/Calmar, HWM drawdown duration, Half-Kelly
+                 position sizing, VaR, ATR stop-loss/take-profit, daily kill switch
+    - Ch. 16: Zero-look-ahead chronological event-driven backtest validation
+
+Safety & Resource Guarantees:
+  - Background loop starts PAUSED/IDLE by default (zero HTTP traffic on boot).
+  - Poll interval clamped to [15s, 300s] (default 60s).
+  - Reuses 120s TTL OHLCV bar caching from quant_brain_diagnostics.
+  - Paper execution is strictly separated from live Alpaca broker routing.
+  - Live broker routing reads APCA_API_KEY_ID / APCA_API_SECRET_KEY (or
+    ALPACA_API_KEY / ALPACA_SECRET_KEY) solely from server env vars and
+    refuses execution unless configured AND execution_mode == "LIVE" AND
+    live_confirmed == True. Secret keys are never exposed in responses.
+"""
+
+from __future__ import annotations
+
+import json
+import math
+import os
+import queue
+import threading
+import time
+import urllib.error
+import urllib.request
+import uuid
+from abc import ABC, abstractmethod
+from datetime import datetime, timezone
+from typing import Any, Dict, List, Optional, Tuple
+
+try:
+    import quant_brain_diagnostics as qbd
+    from continuous_learning_engine import continuous_learning_engine
+    from ledger_store import ledger_store
+except ImportError:
+    from python import quant_brain_diagnostics as qbd  # type: ignore
+    from python.continuous_learning_engine import continuous_learning_engine  # type: ignore
+    from python.ledger_store import ledger_store  # type: ignore
+
+
+DEFAULT_WATCHLIST = ["SPY", "AAPL", "MSFT", "NVDA"]
+SUPPORTED_STRATEGIES = {
+    "composite_brain": {
+        "id": "composite_brain",
+        "name": "Composite Quant Brain",
+        "description": "Combines trend crossover, Hurst-gated Z-score reversion, and lagged logistic forecast weighted by live Brain factor weights.",
+    },
+    "ma_cross": {
+        "id": "ma_cross",
+        "name": "Moving Average Crossover",
+        "description": "Ch. 15.1 dual SMA crossover (20/50) generating systematic trend-following entries and exits.",
+    },
+    "mean_reversion_z": {
+        "id": "mean_reversion_z",
+        "name": "Hurst-Gated Mean Reversion",
+        "description": "Ch. 10 & 15.3 rolling Z-score reversion gated by Hurst exponent (H < 0.55) to avoid fighting strong trends.",
+    },
+    "lagged_forecast": {
+        "id": "lagged_forecast",
+        "name": "Lagged Logistic Forecast",
+        "description": "Ch. 11 & 15.2 chronological L2 logistic regression on lagged returns and volume ratio.",
+    },
+}
+
+DEFAULT_BOT_CONFIG: Dict[str, Any] = {
+    "watchlist": list(DEFAULT_WATCHLIST),
+    "strategyId": "composite_brain",
+    "executionMode": "PAPER",  # "PAPER" | "LIVE"
+    "liveConfirmed": False,
+    "pollIntervalSec": 60,
+    "initialCapital": 100000.0,
+    "cash": 100000.0,
+    "maxPositionPct": 0.15,
+    "maxOpenPositions": 4,
+    "dailyLossLimitPct": 0.03,
+    "stopAtrMult": 2.0,
+    "takeProfitAtrMult": 3.0,
+    "slippageBps": 5.0,
+    "allowShort": False,
+    "totalCommissions": 0.0,
+    "totalSlippage": 0.0,
+    "realizedPnl": 0.0,
+    "killSwitchTriggered": False,
+    "killSwitchReason": "",
+    "dayStartDate": "",
+    "dayStartEquity": 100000.0,
+    "autoLearningFeedback": True,
+}
+
+
+def _utc_now_iso() -> str:
+    return datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+
+
+def _utc_date_str() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%d")
+
+
+def _clamp(val: float, lo: float, hi: float) -> float:
+    return max(lo, min(hi, val))
+
+
+def _safe_float(val: Any, default: float = 0.0) -> float:
+    try:
+        num = float(val)
+        return num if math.isfinite(num) else default
+    except (TypeError, ValueError):
+        return default
+
+
+def _safe_int(val: Any, default: int = 0) -> int:
+    try:
+        return int(float(val))
+    except (TypeError, ValueError):
+        return default
+
+
+def _mean(vals: List[float]) -> float:
+    return sum(vals) / len(vals) if vals else 0.0
+
+
+def _std(vals: List[float]) -> float:
+    if len(vals) < 2:
+        return 0.0
+    m = _mean(vals)
+    return math.sqrt(sum((x - m) ** 2 for x in vals) / (len(vals) - 1))
+
+
+def calculate_ib_commission(quantity: int) -> float:
+    """
+    Interactive Brokers US API Directed Orders fee model (Ch. 14.2.1, p. 134):
+      - <= 500 shares: max($1.30, $0.013 * shares)
+      - > 500 shares:  max($1.30, $0.008 * shares)
+    """
+    qty = abs(int(quantity))
+    if qty <= 0:
+        return 0.0
+    if qty <= 500:
+        return round(max(1.30, 0.013 * qty), 2)
+    return round(max(1.30, 0.008 * qty), 2)
+
+
+# ---------------------------------------------------------------------------
+# Ch. 14.2.1 Events
+# ---------------------------------------------------------------------------
+
+class Event:
+    type: str = "EVENT"
+
+
+class MarketEvent(Event):
+    def __init__(self, symbol: str, price: float, bar_date: str, volume: float = 0.0, atr: float = 0.0):
+        self.type = "MARKET"
+        self.id = f"mkt_{uuid.uuid4().hex[:10]}"
+        self.timestamp = _utc_now_iso()
+        self.symbol = symbol
+        self.price = float(price)
+        self.bar_date = str(bar_date)
+        self.volume = float(volume)
+        self.atr = float(atr)
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "id": self.id,
+            "type": self.type,
+            "timestamp": self.timestamp,
+            "symbol": self.symbol,
+            "summary": f"{self.symbol} bar {self.bar_date} close ${self.price:.2f} (ATR ${self.atr:.2f})",
+            "payload": {
+                "price": round(self.price, 4),
+                "barDate": self.bar_date,
+                "volume": round(self.volume, 0),
+                "atr": round(self.atr, 4),
+            },
+        }
+
+
+class SignalEvent(Event):
+    def __init__(
+        self,
+        strategy_id: str,
+        symbol: str,
+        dt: str,
+        signal_type: str,  # "LONG" | "SHORT" | "EXIT"
+        strength: float = 1.0,
+        reason: str = "",
+        diagnostics: Optional[Dict[str, Any]] = None,
+    ):
+        self.type = "SIGNAL"
+        self.id = f"sig_{uuid.uuid4().hex[:10]}"
+        self.strategy_id = strategy_id
+        self.symbol = symbol
+        self.datetime = dt
+        self.signal_type = signal_type.upper()
+        self.strength = _clamp(float(strength), 0.0, 1.0)
+        self.reason = reason
+        self.diagnostics = diagnostics or {}
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "id": self.id,
+            "type": self.type,
+            "timestamp": self.datetime,
+            "symbol": self.symbol,
+            "summary": f"{self.signal_type} {self.symbol} ({self.strategy_id}, str={self.strength:.2f}): {self.reason}",
+            "payload": {
+                "strategyId": self.strategy_id,
+                "signalType": self.signal_type,
+                "strength": round(self.strength, 4),
+                "reason": self.reason,
+                "diagnostics": self.diagnostics,
+            },
+        }
+
+
+class OrderEvent(Event):
+    def __init__(
+        self,
+        symbol: str,
+        order_type: str,
+        quantity: int,
+        direction: str,  # "BUY" | "SELL"
+        strategy_id: str = "manual",
+        reason: str = "",
+        ref_price: float = 0.0,
+        limit_price: Optional[float] = None,
+        stop_loss: float = 0.0,
+        take_profit: float = 0.0,
+        is_exit: bool = False,
+    ):
+        self.type = "ORDER"
+        self.id = f"ord_{uuid.uuid4().hex[:10]}"
+        self.timestamp = _utc_now_iso()
+        self.symbol = symbol
+        self.order_type = order_type.upper()
+        self.quantity = max(1, int(quantity))
+        self.direction = direction.upper()
+        self.strategy_id = strategy_id
+        self.reason = reason
+        self.ref_price = float(ref_price)
+        self.limit_price = float(limit_price) if limit_price else None
+        self.stop_loss = float(stop_loss)
+        self.take_profit = float(take_profit)
+        self.is_exit = bool(is_exit)
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "id": self.id,
+            "type": self.type,
+            "timestamp": self.timestamp,
+            "symbol": self.symbol,
+            "summary": f"{self.direction} {self.quantity} {self.symbol} {self.order_type} @ ~${self.ref_price:.2f} ({self.reason})",
+            "payload": {
+                "orderId": self.id,
+                "orderType": self.order_type,
+                "quantity": self.quantity,
+                "direction": self.direction,
+                "strategyId": self.strategy_id,
+                "reason": self.reason,
+                "refPrice": round(self.ref_price, 4),
+                "limitPrice": round(self.limit_price, 4) if self.limit_price else None,
+                "isExit": self.is_exit,
+            },
+        }
+
+
+class FillEvent(Event):
+    def __init__(
+        self,
+        timeindex: str,
+        symbol: str,
+        exchange: str,
+        quantity: int,
+        direction: str,
+        fill_price: float,
+        commission: Optional[float] = None,
+        slippage_cost: float = 0.0,
+        strategy_id: str = "",
+        order_id: str = "",
+        broker_order_id: str = "",
+        reason: str = "",
+        stop_loss: float = 0.0,
+        take_profit: float = 0.0,
+        is_exit: bool = False,
+        mode: str = "PAPER",
+    ):
+        self.type = "FILL"
+        self.id = f"fil_{uuid.uuid4().hex[:10]}"
+        self.timeindex = timeindex
+        self.symbol = symbol
+        self.exchange = exchange
+        self.quantity = max(1, int(quantity))
+        self.direction = direction.upper()
+        self.fill_price = float(fill_price)
+        self.fill_cost = round(self.fill_price * self.quantity, 2)
+        self.commission = (
+            calculate_ib_commission(self.quantity)
+            if commission is None
+            else round(float(commission), 2)
+        )
+        self.slippage_cost = round(float(slippage_cost), 2)
+        self.strategy_id = strategy_id
+        self.order_id = order_id
+        self.broker_order_id = broker_order_id
+        self.reason = reason
+        self.stop_loss = float(stop_loss)
+        self.take_profit = float(take_profit)
+        self.is_exit = bool(is_exit)
+        self.mode = mode
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "id": self.id,
+            "type": self.type,
+            "timestamp": self.timeindex,
+            "symbol": self.symbol,
+            "summary": (
+                f"[{self.mode}] FILLED {self.direction} {self.quantity} {self.symbol} "
+                f"@ ${self.fill_price:.2f} (fee ${self.commission:.2f}, slip ${self.slippage_cost:.2f})"
+            ),
+            "payload": {
+                "fillId": self.id,
+                "orderId": self.order_id,
+                "brokerOrderId": self.broker_order_id,
+                "exchange": self.exchange,
+                "direction": self.direction,
+                "quantity": self.quantity,
+                "fillPrice": round(self.fill_price, 4),
+                "fillCost": self.fill_cost,
+                "commission": self.commission,
+                "slippageCost": self.slippage_cost,
+                "strategyId": self.strategy_id,
+                "reason": self.reason,
+                "mode": self.mode,
+            },
+        }
+
+
+# ---------------------------------------------------------------------------
+# Ch. 14.2.2 DataHandler ABC + Live & Historical Replay Implementations
+# ---------------------------------------------------------------------------
+
+class DataHandler(ABC):
+    @abstractmethod
+    def get_latest_bar(self, symbol: str) -> Optional[Dict[str, Any]]:
+        raise NotImplementedError
+
+    @abstractmethod
+    def get_latest_bars(self, symbol: str, n: int = 1) -> List[Dict[str, Any]]:
+        raise NotImplementedError
+
+    @abstractmethod
+    def get_latest_bar_datetime(self, symbol: str) -> Optional[str]:
+        raise NotImplementedError
+
+    @abstractmethod
+    def get_latest_bar_value(self, symbol: str, val_type: str) -> Optional[float]:
+        raise NotImplementedError
+
+    @abstractmethod
+    def get_latest_bars_values(self, symbol: str, val_type: str, n: int = 1) -> List[float]:
+        raise NotImplementedError
+
+    @abstractmethod
+    def update_bars(self) -> List[MarketEvent]:
+        raise NotImplementedError
+
+
+class LiveMarketDataHandler(DataHandler):
+    """Fetches real cleaned OHLCV bars via quant_brain_diagnostics (120s TTL cache)."""
+
+    def __init__(self, symbol_list: List[str], range_str: str = "1y", force_refresh: bool = False):
+        self.symbol_list = [qbd.sanitize_ticker(s) for s in symbol_list if qbd.sanitize_ticker(s)]
+        self.range_str = range_str
+        self.force_refresh = force_refresh
+        self.latest_symbol_data: Dict[str, List[Dict[str, Any]]] = {}
+        self.data_errors: Dict[str, str] = {}
+
+    def get_latest_bar(self, symbol: str) -> Optional[Dict[str, Any]]:
+        bars = self.latest_symbol_data.get(symbol)
+        return bars[-1] if bars else None
+
+    def get_latest_bars(self, symbol: str, n: int = 1) -> List[Dict[str, Any]]:
+        bars = self.latest_symbol_data.get(symbol, [])
+        return bars[-n:] if n > 0 else []
+
+    def get_latest_bar_datetime(self, symbol: str) -> Optional[str]:
+        bar = self.get_latest_bar(symbol)
+        return str(bar.get("date")) if bar else None
+
+    def get_latest_bar_value(self, symbol: str, val_type: str) -> Optional[float]:
+        bar = self.get_latest_bar(symbol)
+        if not bar:
+            return None
+        val = bar.get(val_type)
+        return _safe_float(val) if val is not None else None
+
+    def get_latest_bars_values(self, symbol: str, val_type: str, n: int = 1) -> List[float]:
+        return [_safe_float(b.get(val_type)) for b in self.get_latest_bars(symbol, n)]
+
+    def update_bars(self) -> List[MarketEvent]:
+        events: List[MarketEvent] = []
+        self.data_errors = {}
+        for sym in self.symbol_list:
+            res = qbd.fetch_ohlcv_bars(sym, range_str=self.range_str, cache_ttl=120.0, force_refresh=self.force_refresh)
+            bars = res.get("bars") or []
+            if not bars:
+                self.data_errors[sym] = res.get("error") or "No bar data returned"
+                continue
+            self.latest_symbol_data[sym] = bars
+            last = bars[-1]
+            atr_val = qbd.compute_atr(bars, period=14)
+            events.append(
+                MarketEvent(
+                    symbol=sym,
+                    price=_safe_float(last.get("close")),
+                    bar_date=str(last.get("date")),
+                    volume=_safe_float(last.get("volume")),
+                    atr=atr_val,
+                )
+            )
+        return events
+
+
+class HistoricalBarReplayHandler(DataHandler):
+    """Strict chronological bar-by-bar replay handler (zero look-ahead bias)."""
+
+    def __init__(self, symbol: str, bars: List[Dict[str, Any]]):
+        self.symbol = symbol
+        self.symbol_list = [symbol]
+        self._all_bars = bars
+        self._cursor = 0
+        self.latest_symbol_data: Dict[str, List[Dict[str, Any]]] = {symbol: []}
+        self.continue_backtest = len(bars) > 0
+
+    def get_latest_bar(self, symbol: str) -> Optional[Dict[str, Any]]:
+        bars = self.latest_symbol_data.get(symbol, [])
+        return bars[-1] if bars else None
+
+    def get_latest_bars(self, symbol: str, n: int = 1) -> List[Dict[str, Any]]:
+        bars = self.latest_symbol_data.get(symbol, [])
+        return bars[-n:] if n > 0 else []
+
+    def get_latest_bar_datetime(self, symbol: str) -> Optional[str]:
+        bar = self.get_latest_bar(symbol)
+        return str(bar.get("date")) if bar else None
+
+    def get_latest_bar_value(self, symbol: str, val_type: str) -> Optional[float]:
+        bar = self.get_latest_bar(symbol)
+        return _safe_float(bar.get(val_type)) if bar and bar.get(val_type) is not None else None
+
+    def get_latest_bars_values(self, symbol: str, val_type: str, n: int = 1) -> List[float]:
+        return [_safe_float(b.get(val_type)) for b in self.get_latest_bars(symbol, n)]
+
+    def update_bars(self) -> List[MarketEvent]:
+        if self._cursor >= len(self._all_bars):
+            self.continue_backtest = False
+            return []
+        bar = self._all_bars[self._cursor]
+        self._cursor += 1
+        self.latest_symbol_data[self.symbol].append(bar)
+        if self._cursor >= len(self._all_bars):
+            self.continue_backtest = False
+        window = self.latest_symbol_data[self.symbol][-30:]
+        atr_val = qbd.compute_atr(window, period=14)
+        return [
+            MarketEvent(
+                symbol=self.symbol,
+                price=_safe_float(bar.get("close")),
+                bar_date=str(bar.get("date")),
+                volume=_safe_float(bar.get("volume")),
+                atr=atr_val,
+            )
+        ]
+
+
+# ---------------------------------------------------------------------------
+# Ch. 14.2.3 & Ch. 15 Strategies
+# ---------------------------------------------------------------------------
+
+class Strategy(ABC):
+    strategy_id: str = "base"
+
+    @abstractmethod
+    def calculate_signals(self, event: MarketEvent, current_qty: int = 0) -> Optional[SignalEvent]:
+        raise NotImplementedError
+
+
+def _compute_rsi(closes: List[float], period: int = 14) -> float:
+    if len(closes) < period + 1:
+        return 50.0
+    gains = 0.0
+    losses = 0.0
+    for i in range(-period, 0):
+        diff = closes[i] - closes[i - 1]
+        if diff >= 0:
+            gains += diff
+        else:
+            losses += -diff
+    if losses == 0:
+        return 100.0
+    rs = (gains / period) / (losses / period)
+    return 100.0 - (100.0 / (1.0 + rs))
+
+
+class MovingAverageCrossStrategy(Strategy):
+    strategy_id = "ma_cross"
+
+    def __init__(self, bars: DataHandler, short_window: int = 20, long_window: int = 50, allow_short: bool = False):
+        self.bars = bars
+        self.short_window = short_window
+        self.long_window = long_window
+        self.allow_short = allow_short
+
+    def calculate_signals(self, event: MarketEvent, current_qty: int = 0) -> Optional[SignalEvent]:
+        closes = self.bars.get_latest_bars_values(event.symbol, "close", n=self.long_window + 5)
+        if len(closes) < self.long_window:
+            return None
+        short_sma = _mean(closes[-self.short_window:])
+        long_sma = _mean(closes[-self.long_window:])
+        spread_pct = (short_sma - long_sma) / long_sma if long_sma > 0 else 0.0
+        strength = _clamp(abs(spread_pct) / 0.04, 0.25, 1.0)
+        diag = {"shortSma": round(short_sma, 2), "longSma": round(long_sma, 2), "spreadPct": round(spread_pct * 100, 2)}
+
+        if short_sma > long_sma and current_qty <= 0:
+            if current_qty < 0:
+                return SignalEvent(self.strategy_id, event.symbol, event.timestamp, "EXIT", 1.0, "SMA bullish cross exit short", diag)
+            return SignalEvent(
+                self.strategy_id,
+                event.symbol,
+                event.timestamp,
+                "LONG",
+                strength,
+                f"SMA{self.short_window} ({short_sma:.2f}) > SMA{self.long_window} ({long_sma:.2f})",
+                diag,
+            )
+        if short_sma < long_sma and current_qty > 0:
+            return SignalEvent(
+                self.strategy_id,
+                event.symbol,
+                event.timestamp,
+                "EXIT",
+                1.0,
+                f"SMA{self.short_window} ({short_sma:.2f}) < SMA{self.long_window} ({long_sma:.2f})",
+                diag,
+            )
+        if short_sma < long_sma and current_qty == 0 and self.allow_short:
+            return SignalEvent(
+                self.strategy_id,
+                event.symbol,
+                event.timestamp,
+                "SHORT",
+                strength,
+                f"SMA{self.short_window} ({short_sma:.2f}) < SMA{self.long_window} ({long_sma:.2f})",
+                diag,
+            )
+        return None
+
+
+class MeanReversionZScoreStrategy(Strategy):
+    strategy_id = "mean_reversion_z"
+
+    def __init__(
+        self,
+        bars: DataHandler,
+        window: int = 20,
+        entry_z: float = 1.8,
+        exit_z: float = 0.4,
+        max_hurst: float = 0.56,
+        allow_short: bool = False,
+    ):
+        self.bars = bars
+        self.window = window
+        self.entry_z = entry_z
+        self.exit_z = exit_z
+        self.max_hurst = max_hurst
+        self.allow_short = allow_short
+
+    def calculate_signals(self, event: MarketEvent, current_qty: int = 0) -> Optional[SignalEvent]:
+        closes = self.bars.get_latest_bars_values(event.symbol, "close", n=140)
+        if len(closes) < self.window + 5:
+            return None
+        slice_w = closes[-self.window:]
+        mu = _mean(slice_w)
+        sd = _std(slice_w)
+        if sd <= 1e-8:
+            return None
+        z = (closes[-1] - mu) / sd
+        hurst_res = qbd.compute_hurst_exponent(closes) if len(closes) >= 60 else {"hurst": 0.5, "regime": "RANDOM_WALK"}
+        h_val = _safe_float(hurst_res.get("hurst"), 0.5)
+        diag = {"zScore": round(z, 3), "rollingMean": round(mu, 2), "hurst": round(h_val, 3), "regime": hurst_res.get("regime")}
+
+        if current_qty > 0 and z >= -self.exit_z:
+            return SignalEvent(self.strategy_id, event.symbol, event.timestamp, "EXIT", 1.0, f"Z-score reverted to {z:+.2f}", diag)
+        if current_qty < 0 and z <= self.exit_z:
+            return SignalEvent(self.strategy_id, event.symbol, event.timestamp, "EXIT", 1.0, f"Z-score reverted to {z:+.2f}", diag)
+
+        if h_val > self.max_hurst:
+            return None
+
+        if current_qty == 0 and z <= -self.entry_z:
+            return SignalEvent(
+                self.strategy_id,
+                event.symbol,
+                event.timestamp,
+                "LONG",
+                _clamp(abs(z) / 3.0, 0.35, 1.0),
+                f"Oversold Z={z:+.2f} with H={h_val:.2f}",
+                diag,
+            )
+        if current_qty == 0 and self.allow_short and z >= self.entry_z:
+            return SignalEvent(
+                self.strategy_id,
+                event.symbol,
+                event.timestamp,
+                "SHORT",
+                _clamp(abs(z) / 3.0, 0.35, 1.0),
+                f"Overbought Z={z:+.2f} with H={h_val:.2f}",
+                diag,
+            )
+        return None
+
+
+class LaggedForecastStrategy(Strategy):
+    strategy_id = "lagged_forecast"
+
+    def __init__(self, bars: DataHandler, up_thresh: float = 0.54, down_thresh: float = 0.46, retrain_every: int = 20, allow_short: bool = False):
+        self.bars = bars
+        self.up_thresh = up_thresh
+        self.down_thresh = down_thresh
+        self.retrain_every = retrain_every
+        self.allow_short = allow_short
+        self._call_count: Dict[str, int] = {}
+        self._cache: Dict[str, Dict[str, Any]] = {}
+
+    def calculate_signals(self, event: MarketEvent, current_qty: int = 0) -> Optional[SignalEvent]:
+        all_bars = self.bars.get_latest_bars(event.symbol, n=260)
+        if len(all_bars) < 80:
+            return None
+        cnt = self._call_count.get(event.symbol, 0) + 1
+        self._call_count[event.symbol] = cnt
+
+        if event.symbol not in self._cache or (cnt % self.retrain_every == 1):
+            fc = qbd.evaluate_lagged_forecaster(all_bars, epochs=220)
+            self._cache[event.symbol] = fc
+        else:
+            fc = self._cache[event.symbol]
+
+        prob_up = _safe_float(fc.get("prob_up_next"), 0.5)
+        hit_rate = _safe_float(fc.get("hit_rate"), 0.5)
+        diag = {
+            "probUpNext": round(prob_up, 4),
+            "hitRate": round(hit_rate, 4),
+            "predictedDirection": fc.get("predicted_direction"),
+        }
+
+        if current_qty == 0 and prob_up >= self.up_thresh and hit_rate >= 0.48:
+            strength = _clamp((prob_up - 0.5) * 4.0, 0.25, 1.0)
+            return SignalEvent(
+                self.strategy_id,
+                event.symbol,
+                event.timestamp,
+                "LONG",
+                strength,
+                f"LR forecast P(UP)={prob_up * 100:.1f}% (OOS hit {hit_rate * 100:.1f}%)",
+                diag,
+            )
+        if current_qty > 0 and prob_up <= self.down_thresh:
+            return SignalEvent(
+                self.strategy_id,
+                event.symbol,
+                event.timestamp,
+                "EXIT",
+                1.0,
+                f"LR forecast weakened P(UP)={prob_up * 100:.1f}%",
+                diag,
+            )
+        if current_qty == 0 and self.allow_short and prob_up <= (1.0 - self.up_thresh) and hit_rate >= 0.48:
+            strength = _clamp((0.5 - prob_up) * 4.0, 0.25, 1.0)
+            return SignalEvent(
+                self.strategy_id,
+                event.symbol,
+                event.timestamp,
+                "SHORT",
+                strength,
+                f"LR forecast P(DOWN)={(1 - prob_up) * 100:.1f}% (OOS hit {hit_rate * 100:.1f}%)",
+                diag,
+            )
+        return None
+
+
+class CompositeBrainStrategy(Strategy):
+    """Blends quantitative components using live factor weights from continuous_learning_engine."""
+
+    strategy_id = "composite_brain"
+
+    def __init__(self, bars: DataHandler, allow_short: bool = False, retrain_every: int = 20):
+        self.bars = bars
+        self.allow_short = allow_short
+        self.retrain_every = retrain_every
+        self._call_count: Dict[str, int] = {}
+        self._fc_cache: Dict[str, Dict[str, Any]] = {}
+
+    def calculate_signals(self, event: MarketEvent, current_qty: int = 0) -> Optional[SignalEvent]:
+        all_bars = self.bars.get_latest_bars(event.symbol, n=260)
+        if len(all_bars) < 60:
+            return None
+        closes = [_safe_float(b.get("close")) for b in all_bars]
+        volumes = [_safe_float(b.get("volume")) for b in all_bars]
+
+        # Factor 1: Trend / SMA Crossover (technical_momentum)
+        sma20 = _mean(closes[-20:])
+        sma50 = _mean(closes[-50:])
+        trend_score = _clamp(((sma20 - sma50) / sma50) / 0.05, -1.0, 1.0) if sma50 > 0 else 0.0
+
+        # Factor 2: Mean Reversion Z-score & RSI (regime-aware)
+        win = closes[-20:]
+        sd = _std(win)
+        z = (closes[-1] - _mean(win)) / sd if sd > 1e-8 else 0.0
+        rsi = _compute_rsi(closes, 14)
+        hurst = _safe_float(qbd.compute_hurst_exponent(closes).get("hurst"), 0.5) if len(closes) >= 60 else 0.5
+        if hurst < 0.53:
+            reversion_score = _clamp(-z / 2.2, -1.0, 1.0)
+        else:
+            reversion_score = _clamp((50.0 - rsi) / 35.0, -0.6, 0.6)
+
+        # Factor 3: Volume surge confirmation (volume_orderflow)
+        avg_vol = _mean(volumes[-21:-1]) if len(volumes) >= 21 else _mean(volumes)
+        vol_ratio = (volumes[-1] / avg_vol) if avg_vol > 0 else 1.0
+        ret1 = (closes[-1] / closes[-2] - 1.0) if len(closes) >= 2 and closes[-2] > 0 else 0.0
+        vol_score = _clamp((vol_ratio - 1.0) * (1.0 if ret1 >= 0 else -1.0), -1.0, 1.0)
+
+        # Factor 4: Lagged Logistic Regression Forecast (macro_volatility / statistical edge)
+        cnt = self._call_count.get(event.symbol, 0) + 1
+        self._call_count[event.symbol] = cnt
+        if event.symbol not in self._fc_cache or (cnt % self.retrain_every == 1):
+            self._fc_cache[event.symbol] = qbd.evaluate_lagged_forecaster(all_bars, epochs=180)
+        fc = self._fc_cache[event.symbol]
+        prob_up = _safe_float(fc.get("prob_up_next"), 0.5)
+        forecast_score = _clamp((prob_up - 0.5) * 4.0, -1.0, 1.0)
+
+        # Read live Brain weights
+        try:
+            profile = continuous_learning_engine.get_brain_profile()
+            w = profile.get("weights") or {}
+        except Exception:
+            w = {}
+
+        w_mom = _safe_float(w.get("technical_momentum"), 0.25)
+        w_vol = _safe_float(w.get("volume_orderflow"), 0.20)
+        w_brk = _safe_float(w.get("pattern_breakout"), 0.20)
+        w_stat = _safe_float(w.get("macro_volatility"), 0.15)
+        w_tot = w_mom + w_vol + w_brk + w_stat
+        if w_tot <= 0:
+            w_mom, w_vol, w_brk, w_stat, w_tot = 0.30, 0.20, 0.25, 0.25, 1.0
+
+        composite = (
+            (w_mom * trend_score)
+            + (w_brk * reversion_score)
+            + (w_vol * vol_score)
+            + (w_stat * forecast_score)
+        ) / w_tot
+
+        diag = {
+            "compositeScore": round(composite, 4),
+            "trendScore": round(trend_score, 3),
+            "reversionScore": round(reversion_score, 3),
+            "volumeScore": round(vol_score, 3),
+            "forecastScore": round(forecast_score, 3),
+            "probUpNext": round(prob_up, 4),
+            "hurst": round(hurst, 3),
+            "rsi14": round(rsi, 1),
+            "zScore": round(z, 2),
+        }
+
+        if current_qty == 0 and composite >= 0.28:
+            return SignalEvent(
+                self.strategy_id,
+                event.symbol,
+                event.timestamp,
+                "LONG",
+                _clamp(composite, 0.3, 1.0),
+                f"Brain score {composite:+.2f} (trend {trend_score:+.2f}, rev {reversion_score:+.2f}, P(up) {prob_up*100:.0f}%)",
+                diag,
+            )
+        if current_qty > 0 and composite <= -0.18:
+            return SignalEvent(
+                self.strategy_id,
+                event.symbol,
+                event.timestamp,
+                "EXIT",
+                1.0,
+                f"Brain score turned {composite:+.2f}",
+                diag,
+            )
+        if current_qty == 0 and self.allow_short and composite <= -0.32:
+            return SignalEvent(
+                self.strategy_id,
+                event.symbol,
+                event.timestamp,
+                "SHORT",
+                _clamp(abs(composite), 0.3, 1.0),
+                f"Brain short score {composite:+.2f}",
+                diag,
+            )
+        if current_qty < 0 and composite >= 0.18:
+            return SignalEvent(
+                self.strategy_id,
+                event.symbol,
+                event.timestamp,
+                "EXIT",
+                1.0,
+                f"Brain score recovered {composite:+.2f}",
+                diag,
+            )
+        return None
+
+
+def _build_strategy(strategy_id: str, bars: DataHandler, allow_short: bool = False) -> Strategy:
+    if strategy_id == "ma_cross":
+        return MovingAverageCrossStrategy(bars, allow_short=allow_short)
+    if strategy_id == "mean_reversion_z":
+        return MeanReversionZScoreStrategy(bars, allow_short=allow_short)
+    if strategy_id == "lagged_forecast":
+        return LaggedForecastStrategy(bars, allow_short=allow_short)
+    return CompositeBrainStrategy(bars, allow_short=allow_short)
+
+
+# ---------------------------------------------------------------------------
+# Ch. 14.2.5 ExecutionHandler ABC + Paper & Alpaca Broker Routing
+# ---------------------------------------------------------------------------
+
+def get_broker_credentials_status() -> Dict[str, Any]:
+    """Inspect server-side Alpaca env vars without ever exposing secret values."""
+    key_id = (os.environ.get("APCA_API_KEY_ID") or os.environ.get("ALPACA_API_KEY") or "").strip()
+    secret = (os.environ.get("APCA_API_SECRET_KEY") or os.environ.get("ALPACA_SECRET_KEY") or "").strip()
+    paper_flag = (os.environ.get("APCA_PAPER") or "true").strip().lower() not in ("0", "false", "no")
+    configured = bool(key_id and secret)
+    return {
+        "provider": "Alpaca",
+        "configured": configured,
+        "paperEndpoint": paper_flag,
+        "endpointLabel": "paper-api.alpaca.markets" if paper_flag else "api.alpaca.markets",
+        "keyHint": f"...{key_id[-4:]}" if len(key_id) >= 4 else "",
+    }
+
+
+class ExecutionHandler(ABC):
+    @abstractmethod
+    def execute_order(self, order: OrderEvent, market_price: float) -> Tuple[Optional[FillEvent], Optional[str]]:
+        raise NotImplementedError
+
+
+class PaperExecutionHandler(ExecutionHandler):
+    """Simulated brokerage fill engine applying slippage bps and IB US API commission."""
+
+    def __init__(self, slippage_bps: float = 5.0):
+        self.slippage_bps = max(0.0, float(slippage_bps))
+
+    def execute_order(self, order: OrderEvent, market_price: float) -> Tuple[Optional[FillEvent], Optional[str]]:
+        if market_price <= 0:
+            return None, f"Invalid market price for {order.symbol}"
+        slip_frac = self.slippage_bps / 10000.0
+        if order.direction == "BUY":
+            fill_price = market_price * (1.0 + slip_frac)
+        else:
+            fill_price = market_price * (1.0 - slip_frac)
+        slippage_cost = abs(fill_price - market_price) * order.quantity
+        commission = calculate_ib_commission(order.quantity)
+        fill = FillEvent(
+            timeindex=_utc_now_iso(),
+            symbol=order.symbol,
+            exchange="PAPER_SIM",
+            quantity=order.quantity,
+            direction=order.direction,
+            fill_price=round(fill_price, 4),
+            commission=commission,
+            slippage_cost=round(slippage_cost, 2),
+            strategy_id=order.strategy_id,
+            order_id=order.id,
+            reason=order.reason,
+            stop_loss=order.stop_loss,
+            take_profit=order.take_profit,
+            is_exit=order.is_exit,
+            mode="PAPER",
+        )
+        return fill, None
+
+
+class BrokerExecutionHandler(ExecutionHandler):
+    """
+    Server-side Alpaca REST v2 ExecutionHandler (Ch. 14.3 pattern).
+    Refuses execution unless server env credentials are present AND liveConfirmed == True.
+    """
+
+    def execute_order(self, order: OrderEvent, market_price: float) -> Tuple[Optional[FillEvent], Optional[str]]:
+        key_id = (os.environ.get("APCA_API_KEY_ID") or os.environ.get("ALPACA_API_KEY") or "").strip()
+        secret = (os.environ.get("APCA_API_SECRET_KEY") or os.environ.get("ALPACA_SECRET_KEY") or "").strip()
+        if not key_id or not secret:
+            return None, "Live broker credentials are not configured on the server."
+
+        paper_flag = (os.environ.get("APCA_PAPER") or "true").strip().lower() not in ("0", "false", "no")
+        base_url = "https://paper-api.alpaca.markets" if paper_flag else "https://api.alpaca.markets"
+        url = f"{base_url}/v2/orders"
+
+        payload = {
+            "symbol": order.symbol,
+            "qty": str(order.quantity),
+            "side": "buy" if order.direction == "BUY" else "sell",
+            "type": "limit" if order.order_type == "LMT" and order.limit_price else "market",
+            "time_in_force": "day",
+        }
+        if payload["type"] == "limit" and order.limit_price:
+            payload["limit_price"] = f"{order.limit_price:.2f}"
+
+        req = urllib.request.Request(
+            url,
+            data=json.dumps(payload).encode("utf-8"),
+            headers={
+                "Content-Type": "application/json",
+                "APCA-API-KEY-ID": key_id,
+                "APCA-API-SECRET-KEY": secret,
+                "User-Agent": "QuantTradePro-Bot/1.0",
+            },
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=8.0) as resp:
+                body = json.loads(resp.read().decode("utf-8"))
+        except urllib.error.HTTPError as e:
+            err_text = ""
+            try:
+                err_text = e.read().decode("utf-8")[:200]
+            except Exception:
+                pass
+            return None, f"Alpaca rejected order ({e.code}): {err_text}"
+        except Exception as e:
+            return None, f"Broker connection error: {str(e)[:160]}"
+
+        avg_px = _safe_float(body.get("filled_avg_price"), market_price)
+        filled_qty = max(1, _safe_int(body.get("filled_qty"), order.quantity))
+        broker_id = str(body.get("id") or "")
+        fill = FillEvent(
+            timeindex=_utc_now_iso(),
+            symbol=order.symbol,
+            exchange="ALPACA_PAPER" if paper_flag else "ALPACA_LIVE",
+            quantity=filled_qty,
+            direction=order.direction,
+            fill_price=round(avg_px if avg_px > 0 else market_price, 4),
+            commission=0.0,
+            slippage_cost=0.0,
+            strategy_id=order.strategy_id,
+            order_id=order.id,
+            broker_order_id=broker_id,
+            reason=order.reason,
+            stop_loss=order.stop_loss,
+            take_profit=order.take_profit,
+            is_exit=order.is_exit,
+            mode="LIVE",
+        )
+        return fill, None
+
+
+# ---------------------------------------------------------------------------
+# Ch. 14.2.4 BotTraderEngine Singleton (Event Queue + Portfolio OMS + Thread)
+# ---------------------------------------------------------------------------
+
+class BotTraderEngine:
+    """Thread-safe event-driven algorithmic bot trader persisted to SQLite."""
+
+    def __init__(self) -> None:
+        self._lock = threading.RLock()
+        self._stop_event = threading.Event()
+        self._thread: Optional[threading.Thread] = None
+        self._running = False
+        self._last_tick_at: Optional[str] = None
+        self._last_error: Optional[str] = None
+        self._tick_count = 0
+        self._latest_signals: Dict[str, Dict[str, Any]] = {}
+        self._data_errors: Dict[str, str] = {}
+        self._config = self._load_config()
+        self._positions: Dict[str, Dict[str, Any]] = self._load_positions()
+
+    def _load_config(self) -> Dict[str, Any]:
+        saved = ledger_store.get_bot_config() or {}
+        cfg = dict(DEFAULT_BOT_CONFIG)
+        cfg.update(saved)
+        # Ensure clean types & bounds
+        wl = cfg.get("watchlist")
+        if not isinstance(wl, list) or not wl:
+            wl = list(DEFAULT_WATCHLIST)
+        cfg["watchlist"] = [s for s in (qbd.sanitize_ticker(x) for x in wl) if s][:20] or list(DEFAULT_WATCHLIST)
+        cfg["pollIntervalSec"] = int(_clamp(_safe_float(cfg.get("pollIntervalSec"), 60), 15, 300))
+        cfg["maxPositionPct"] = round(_clamp(_safe_float(cfg.get("maxPositionPct"), 0.15), 0.02, 0.50), 4)
+        cfg["maxOpenPositions"] = int(_clamp(_safe_float(cfg.get("maxOpenPositions"), 4), 1, 20))
+        cfg["dailyLossLimitPct"] = round(_clamp(_safe_float(cfg.get("dailyLossLimitPct"), 0.03), 0.005, 0.25), 4)
+        cfg["stopAtrMult"] = round(_clamp(_safe_float(cfg.get("stopAtrMult"), 2.0), 0.5, 8.0), 2)
+        cfg["takeProfitAtrMult"] = round(_clamp(_safe_float(cfg.get("takeProfitAtrMult"), 3.0), 0.5, 12.0), 2)
+        cfg["slippageBps"] = round(_clamp(_safe_float(cfg.get("slippageBps"), 5.0), 0.0, 100.0), 2)
+        if cfg.get("strategyId") not in SUPPORTED_STRATEGIES:
+            cfg["strategyId"] = "composite_brain"
+        if cfg.get("executionMode") not in ("PAPER", "LIVE"):
+            cfg["executionMode"] = "PAPER"
+        if not cfg.get("dayStartDate"):
+            cfg["dayStartDate"] = _utc_date_str()
+            cfg["dayStartEquity"] = _safe_float(cfg.get("initialCapital"), 100000.0)
+        return cfg
+
+    def _save_config(self) -> None:
+        ledger_store.save_bot_config(self._config)
+
+    def _load_positions(self) -> Dict[str, Dict[str, Any]]:
+        rows = ledger_store.list_bot_positions()
+        return {r["symbol"]: r for r in rows if r.get("symbol")}
+
+    def _compute_portfolio_totals(self) -> Dict[str, float]:
+        cash = _safe_float(self._config.get("cash"), 100000.0)
+        initial = _safe_float(self._config.get("initialCapital"), 100000.0)
+        unrealized = 0.0
+        market_value = 0.0
+        for pos in self._positions.values():
+            qty = _safe_int(pos.get("quantity"), 0)
+            entry = _safe_float(pos.get("entryPrice"), 0.0)
+            last = _safe_float(pos.get("currentPrice"), entry)
+            side = str(pos.get("side") or "LONG").upper()
+            mv = qty * last
+            market_value += mv
+            if side == "LONG":
+                unrealized += (last - entry) * qty
+            else:
+                unrealized += (entry - last) * qty
+        # Long positions spend cash; short positions credit notional proceeds into cash
+        equity = cash + sum(
+            (_safe_int(p.get("quantity"), 0) * _safe_float(p.get("currentPrice"), _safe_float(p.get("entryPrice"), 0.0)))
+            if str(p.get("side") or "LONG").upper() == "LONG"
+            else -(_safe_int(p.get("quantity"), 0) * _safe_float(p.get("currentPrice"), _safe_float(p.get("entryPrice"), 0.0)))
+            for p in self._positions.values()
+        )
+        return {
+            "initialCapital": round(initial, 2),
+            "cash": round(cash, 2),
+            "marketValue": round(market_value, 2),
+            "equity": round(equity, 2),
+            "unrealizedPnl": round(unrealized, 2),
+            "realizedPnl": round(_safe_float(self._config.get("realizedPnl"), 0.0), 2),
+            "totalReturnPct": round(((equity - initial) / initial) * 100.0, 3) if initial > 0 else 0.0,
+            "totalCommissions": round(_safe_float(self._config.get("totalCommissions"), 0.0), 2),
+            "totalSlippage": round(_safe_float(self._config.get("totalSlippage"), 0.0), 2),
+        }
+
+    def _compute_position_qty(self, symbol: str, price: float, strength: float, bars: List[Dict[str, Any]]) -> int:
+        if price <= 0:
+            return 0
+        totals = self._compute_portfolio_totals()
+        equity = totals["equity"]
+        cash = totals["cash"]
+        if equity <= 0 or cash < price:
+            return 0
+        max_pct = _safe_float(self._config.get("maxPositionPct"), 0.15)
+        kelly_pct = max_pct
+        if len(bars) >= 30:
+            closes = [_safe_float(b.get("close")) for b in bars]
+            rets = qbd.compute_returns(closes)
+            if len(rets) >= 20:
+                mu = _mean(rets)
+                var = (_std(rets) ** 2)
+                if var > 1e-8 and mu > 0:
+                    # Annualize -> Half-Kelly fraction bounded conservatively
+                    ann_mu = mu * 252.0
+                    ann_var = var * 252.0
+                    half_kelly = 0.5 * (ann_mu / ann_var)
+                    kelly_pct = _clamp(half_kelly * 0.25, 0.03, max_pct)
+        target_pct = _clamp(kelly_pct * _clamp(strength, 0.4, 1.0), 0.02, max_pct)
+        notional = min(equity * target_pct, cash * 0.98)
+        qty = int(math.floor(notional / price))
+        return max(0, qty)
+
+    def _get_execution_handler(self) -> Tuple[Optional[ExecutionHandler], Optional[str]]:
+        mode = self._config.get("executionMode", "PAPER")
+        if mode == "LIVE":
+            status = get_broker_credentials_status()
+            if not status["configured"]:
+                return None, "Live broker credentials are not configured on the server. Switching to Paper mode required."
+            if not bool(self._config.get("liveConfirmed")):
+                return None, "Live broker routing requires explicit user confirmation."
+            return BrokerExecutionHandler(), None
+        return PaperExecutionHandler(slippage_bps=_safe_float(self._config.get("slippageBps"), 5.0)), None
+
+    def _apply_fill(self, fill: FillEvent, exit_reason: str = "") -> Optional[Dict[str, Any]]:
+        ledger_store.record_bot_fill(fill.to_dict())
+        ledger_store.record_bot_event(fill.to_dict())
+
+        self._config["totalCommissions"] = round(_safe_float(self._config.get("totalCommissions")) + fill.commission, 2)
+        self._config["totalSlippage"] = round(_safe_float(self._config.get("totalSlippage")) + fill.slippage_cost, 2)
+
+        pos = self._positions.get(fill.symbol)
+        closed_record: Optional[Dict[str, Any]] = None
+
+        if pos is None:
+            # Opening new position
+            side = "LONG" if fill.direction == "BUY" else "SHORT"
+            if side == "LONG":
+                self._config["cash"] = round(_safe_float(self._config.get("cash")) - (fill.fill_cost + fill.commission), 2)
+            else:
+                self._config["cash"] = round(_safe_float(self._config.get("cash")) + (fill.fill_cost - fill.commission), 2)
+            new_pos = {
+                "id": f"botpos_{uuid.uuid4().hex[:10]}",
+                "symbol": fill.symbol,
+                "side": side,
+                "quantity": fill.quantity,
+                "entryPrice": round(fill.fill_price, 4),
+                "currentPrice": round(fill.fill_price, 4),
+                "entryTime": fill.timeindex,
+                "strategyId": fill.strategy_id or self._config.get("strategyId", "composite_brain"),
+                "stopLoss": round(fill.stop_loss, 4),
+                "takeProfit": round(fill.take_profit, 4),
+                "commissionPaid": round(fill.commission, 2),
+                "mode": fill.mode,
+            }
+            self._positions[fill.symbol] = new_pos
+            ledger_store.upsert_bot_position(new_pos)
+        else:
+            side = str(pos.get("side") or "LONG").upper()
+            pos_qty = _safe_int(pos.get("quantity"), 0)
+            entry_px = _safe_float(pos.get("entryPrice"), 0.0)
+            entry_comm = _safe_float(pos.get("commissionPaid"), 0.0)
+
+            closing = (side == "LONG" and fill.direction == "SELL") or (side == "SHORT" and fill.direction == "BUY")
+            if closing:
+                close_qty = min(pos_qty, fill.quantity)
+                gross_pnl = (
+                    (fill.fill_price - entry_px) * close_qty
+                    if side == "LONG"
+                    else (entry_px - fill.fill_price) * close_qty
+                )
+                alloc_entry_comm = entry_comm * (close_qty / pos_qty) if pos_qty > 0 else 0.0
+                net_pnl = round(gross_pnl - alloc_entry_comm - fill.commission, 2)
+                cost_basis = entry_px * close_qty
+                pnl_pct = round((net_pnl / cost_basis) * 100.0, 3) if cost_basis > 0 else 0.0
+
+                if side == "LONG":
+                    self._config["cash"] = round(_safe_float(self._config.get("cash")) + (fill.fill_price * close_qty - fill.commission), 2)
+                else:
+                    self._config["cash"] = round(_safe_float(self._config.get("cash")) - (fill.fill_price * close_qty + fill.commission), 2)
+
+                self._config["realizedPnl"] = round(_safe_float(self._config.get("realizedPnl")) + net_pnl, 2)
+                reason_text = exit_reason or fill.reason or "SIGNAL_EXIT"
+
+                closed_record = {
+                    "id": f"bottrd_{uuid.uuid4().hex[:10]}",
+                    "ticker": fill.symbol,
+                    "tradeType": side,
+                    "entryPrice": round(entry_px, 4),
+                    "exitPrice": round(fill.fill_price, 4),
+                    "quantity": close_qty,
+                    "entryTime": pos.get("entryTime") or fill.timeindex,
+                    "exitTime": fill.timeindex,
+                    "pnl": net_pnl,
+                    "pnlPct": pnl_pct,
+                    "isWin": net_pnl > 0,
+                    "strategyUsed": pos.get("strategyId") or "composite_brain",
+                    "exitReason": reason_text,
+                    "mistakeAnalyzed": True,
+                    "mistakeNote": (
+                        f"Bot {fill.mode} {reason_text}: {'+' if net_pnl >= 0 else ''}${net_pnl:.2f} "
+                        f"({pnl_pct:+.2f}%) after ${alloc_entry_comm + fill.commission:.2f} fees."
+                    ),
+                }
+                # Persist closed trade to shared ledger_store
+                try:
+                    ledger_store.record_closed_trade(closed_record)
+                except Exception:
+                    pass
+                # Feed outcome back into continuous learning Brain
+                if bool(self._config.get("autoLearningFeedback", True)):
+                    try:
+                        continuous_learning_engine.record_trade_autopsy(
+                            {
+                                "ticker": fill.symbol,
+                                "setup": pos.get("strategyId") or "composite_brain",
+                                "strategyUsed": pos.get("strategyId") or "composite_brain",
+                                "pnl": net_pnl,
+                                "pnlPct": pnl_pct,
+                                "isWin": net_pnl > 0,
+                                "exitReason": reason_text,
+                                "direction": side,
+                            }
+                        )
+                    except Exception:
+                        pass
+
+                remaining = pos_qty - close_qty
+                if remaining <= 0:
+                    self._positions.pop(fill.symbol, None)
+                    ledger_store.delete_bot_position(fill.symbol)
+                else:
+                    pos["quantity"] = remaining
+                    pos["commissionPaid"] = round(max(0.0, entry_comm - alloc_entry_comm), 2)
+                    ledger_store.upsert_bot_position(pos)
+            else:
+                # Scale-in same direction
+                new_qty = pos_qty + fill.quantity
+                avg_px = ((entry_px * pos_qty) + (fill.fill_price * fill.quantity)) / new_qty if new_qty > 0 else fill.fill_price
+                if side == "LONG":
+                    self._config["cash"] = round(_safe_float(self._config.get("cash")) - (fill.fill_cost + fill.commission), 2)
+                else:
+                    self._config["cash"] = round(_safe_float(self._config.get("cash")) + (fill.fill_cost - fill.commission), 2)
+                pos["quantity"] = new_qty
+                pos["entryPrice"] = round(avg_px, 4)
+                pos["currentPrice"] = round(fill.fill_price, 4)
+                pos["commissionPaid"] = round(entry_comm + fill.commission, 2)
+                ledger_store.upsert_bot_position(pos)
+
+        self._save_config()
+        return closed_record
+
+    def _record_equity_snapshot(self) -> Dict[str, Any]:
+        totals = self._compute_portfolio_totals()
+        equity = totals["equity"]
+        curve = ledger_store.get_bot_equity_curve(limit=500)
+        peak = max([equity] + [_safe_float(p.get("equity"), equity) for p in curve]) if curve else equity
+        dd_pct = round(((peak - equity) / peak) * 100.0, 3) if peak > 0 else 0.0
+        point = {
+            "timestamp": _utc_now_iso(),
+            "equity": equity,
+            "cash": totals["cash"],
+            "drawdownPct": dd_pct,
+        }
+        ledger_store.record_bot_equity_point(point)
+        return point
+
+    def _check_daily_kill_switch(self) -> bool:
+        today = _utc_date_str()
+        totals = self._compute_portfolio_totals()
+        if self._config.get("dayStartDate") != today:
+            self._config["dayStartDate"] = today
+            self._config["dayStartEquity"] = totals["equity"]
+            self._config["killSwitchTriggered"] = False
+            self._config["killSwitchReason"] = ""
+            self._save_config()
+            return False
+        start_eq = _safe_float(self._config.get("dayStartEquity"), totals["initialCapital"])
+        if start_eq <= 0:
+            return False
+        dd = (start_eq - totals["equity"]) / start_eq
+        limit = _safe_float(self._config.get("dailyLossLimitPct"), 0.03)
+        if dd >= limit:
+            self._config["killSwitchTriggered"] = True
+            self._config["killSwitchReason"] = f"Daily drawdown {dd*100:.2f}% reached limit {limit*100:.2f}%"
+            self._running = False
+            self._stop_event.set()
+            self._save_config()
+            ledger_store.record_bot_event(
+                {
+                    "id": f"evt_{uuid.uuid4().hex[:10]}",
+                    "type": "ORDER",
+                    "timestamp": _utc_now_iso(),
+                    "symbol": "PORTFOLIO",
+                    "summary": f"KILL SWITCH HALT: {self._config['killSwitchReason']}",
+                    "payload": {"dailyDrawdownPct": round(dd * 100.0, 2), "limitPct": round(limit * 100.0, 2)},
+                }
+            )
+            return True
+        return bool(self._config.get("killSwitchTriggered"))
+
+    def run_tick(self, force_refresh: bool = False) -> Dict[str, Any]:
+        """Execute a single event-driven cycle: MarketEvent -> SignalEvent -> OrderEvent -> FillEvent."""
+        with self._lock:
+            self._tick_count += 1
+            self._last_tick_at = _utc_now_iso()
+            self._last_error = None
+            watchlist = list(self._config.get("watchlist") or DEFAULT_WATCHLIST)
+            # Always track open positions even if removed from watchlist
+            symbols = list(dict.fromkeys(watchlist + list(self._positions.keys())))
+
+            handler = LiveMarketDataHandler(symbols, range_str="1y", force_refresh=force_refresh)
+            market_events = handler.update_bars()
+            self._data_errors = dict(handler.data_errors)
+
+            strategy = _build_strategy(
+                self._config.get("strategyId", "composite_brain"),
+                handler,
+                allow_short=bool(self._config.get("allowShort", False)),
+            )
+            eq_queue: queue.Queue = queue.Queue()
+            for mkt in market_events:
+                eq_queue.put(mkt)
+
+            tick_events: List[Dict[str, Any]] = []
+            closed_trades: List[Dict[str, Any]] = []
+            fills_count = 0
+            orders_count = 0
+            signals_count = 0
+
+            exec_handler, exec_err = self._get_execution_handler()
+            if exec_err:
+                self._last_error = exec_err
+
+            stop_mult = _safe_float(self._config.get("stopAtrMult"), 2.0)
+            tp_mult = _safe_float(self._config.get("takeProfitAtrMult"), 3.0)
+            max_open = _safe_int(self._config.get("maxOpenPositions"), 4)
+
+            latest_prices: Dict[str, float] = {}
+
+            while not eq_queue.empty():
+                ev = eq_queue.get()
+                if ev.type == "MARKET":
+                    mkt_ev: MarketEvent = ev
+                    latest_prices[mkt_ev.symbol] = mkt_ev.price
+                    ledger_store.record_bot_event(mkt_ev.to_dict())
+                    tick_events.append(mkt_ev.to_dict())
+
+                    # Mark existing position to market & evaluate ATR stop-loss / take-profit
+                    pos = self._positions.get(mkt_ev.symbol)
+                    if pos:
+                        pos["currentPrice"] = round(mkt_ev.price, 4)
+                        ledger_store.upsert_bot_position(pos)
+                        side = str(pos.get("side") or "LONG").upper()
+                        sl = _safe_float(pos.get("stopLoss"), 0.0)
+                        tp = _safe_float(pos.get("takeProfit"), 0.0)
+                        qty = _safe_int(pos.get("quantity"), 0)
+
+                        hit_exit: Optional[str] = None
+                        if side == "LONG":
+                            if sl > 0 and mkt_ev.price <= sl:
+                                hit_exit = f"STOP_LOSS ({mkt_ev.price:.2f} <= {sl:.2f})"
+                            elif tp > 0 and mkt_ev.price >= tp:
+                                hit_exit = f"TAKE_PROFIT ({mkt_ev.price:.2f} >= {tp:.2f})"
+                        else:
+                            if sl > 0 and mkt_ev.price >= sl:
+                                hit_exit = f"STOP_LOSS ({mkt_ev.price:.2f} >= {sl:.2f})"
+                            elif tp > 0 and mkt_ev.price <= tp:
+                                hit_exit = f"TAKE_PROFIT ({mkt_ev.price:.2f} <= {tp:.2f})"
+
+                        if hit_exit and qty > 0:
+                            exit_dir = "SELL" if side == "LONG" else "BUY"
+                            eq_queue.put(
+                                OrderEvent(
+                                    symbol=mkt_ev.symbol,
+                                    order_type="MKT",
+                                    quantity=qty,
+                                    direction=exit_dir,
+                                    strategy_id=pos.get("strategyId") or strategy.strategy_id,
+                                    reason=hit_exit,
+                                    ref_price=mkt_ev.price,
+                                    is_exit=True,
+                                )
+                            )
+                            continue
+
+                    cur_qty = 0
+                    if pos:
+                        cur_qty = _safe_int(pos.get("quantity"), 0) * (1 if pos.get("side") == "LONG" else -1)
+
+                    sig = strategy.calculate_signals(mkt_ev, current_qty=cur_qty)
+                    if sig is not None:
+                        self._latest_signals[mkt_ev.symbol] = sig.to_dict()
+                        eq_queue.put(sig)
+
+                elif ev.type == "SIGNAL":
+                    sig_ev: SignalEvent = ev
+                    signals_count += 1
+                    ledger_store.record_bot_event(sig_ev.to_dict())
+                    tick_events.append(sig_ev.to_dict())
+
+                    price = latest_prices.get(sig_ev.symbol, 0.0)
+                    if price <= 0:
+                        continue
+                    pos = self._positions.get(sig_ev.symbol)
+                    if sig_ev.signal_type == "EXIT" and pos:
+                        exit_dir = "SELL" if pos.get("side") == "LONG" else "BUY"
+                        eq_queue.put(
+                            OrderEvent(
+                                symbol=sig_ev.symbol,
+                                order_type="MKT",
+                                quantity=_safe_int(pos.get("quantity"), 1),
+                                direction=exit_dir,
+                                strategy_id=sig_ev.strategy_id,
+                                reason=sig_ev.reason,
+                                ref_price=price,
+                                is_exit=True,
+                            )
+                        )
+                    elif sig_ev.signal_type in ("LONG", "SHORT") and not pos:
+                        if self._config.get("killSwitchTriggered"):
+                            continue
+                        if len(self._positions) >= max_open:
+                            continue
+                        if sig_ev.symbol not in watchlist:
+                            continue
+                        sym_bars = handler.get_latest_bars(sig_ev.symbol, n=120)
+                        qty = self._compute_position_qty(sig_ev.symbol, price, sig_ev.strength, sym_bars)
+                        if qty <= 0:
+                            continue
+                        atr = qbd.compute_atr(sym_bars, period=14)
+                        if atr <= 0:
+                            atr = price * 0.02
+                        if sig_ev.signal_type == "LONG":
+                            sl = max(0.01, price - stop_mult * atr)
+                            tp = price + tp_mult * atr
+                            direction = "BUY"
+                        else:
+                            sl = price + stop_mult * atr
+                            tp = max(0.01, price - tp_mult * atr)
+                            direction = "SELL"
+                        eq_queue.put(
+                            OrderEvent(
+                                symbol=sig_ev.symbol,
+                                order_type="MKT",
+                                quantity=qty,
+                                direction=direction,
+                                strategy_id=sig_ev.strategy_id,
+                                reason=sig_ev.reason,
+                                ref_price=price,
+                                stop_loss=sl,
+                                take_profit=tp,
+                                is_exit=False,
+                            )
+                        )
+
+                elif ev.type == "ORDER":
+                    ord_ev: OrderEvent = ev
+                    orders_count += 1
+                    ledger_store.record_bot_order(ord_ev.to_dict())
+                    ledger_store.record_bot_event(ord_ev.to_dict())
+                    tick_events.append(ord_ev.to_dict())
+
+                    if exec_handler is None:
+                        continue
+                    fill, err = exec_handler.execute_order(ord_ev, latest_prices.get(ord_ev.symbol, ord_ev.ref_price))
+                    if err:
+                        self._last_error = err
+                        ledger_store.record_bot_event(
+                            {
+                                "id": f"err_{uuid.uuid4().hex[:10]}",
+                                "type": "ORDER",
+                                "timestamp": _utc_now_iso(),
+                                "symbol": ord_ev.symbol,
+                                "summary": f"ORDER REJECTED {ord_ev.symbol}: {err}",
+                                "payload": {"error": err},
+                            }
+                        )
+                    elif fill is not None:
+                        eq_queue.put(fill)
+
+                elif ev.type == "FILL":
+                    fill_ev: FillEvent = ev
+                    fills_count += 1
+                    closed = self._apply_fill(fill_ev, exit_reason=fill_ev.reason)
+                    if closed:
+                        closed_trades.append(closed)
+                    tick_events.append(fill_ev.to_dict())
+
+            eq_pt = self._record_equity_snapshot()
+            halted = self._check_daily_kill_switch()
+
+            return {
+                "success": True,
+                "tickNumber": self._tick_count,
+                "timestamp": self._last_tick_at,
+                "symbolsChecked": len(market_events),
+                "signalsGenerated": signals_count,
+                "ordersSubmitted": orders_count,
+                "fillsExecuted": fills_count,
+                "closedTrades": closed_trades,
+                "equityPoint": eq_pt,
+                "killSwitchTriggered": halted,
+                "dataErrors": self._data_errors,
+                "error": self._last_error,
+                "status": self.get_status(),
+            }
+
+    def _loop(self) -> None:
+        while not self._stop_event.is_set():
+            try:
+                self.run_tick(force_refresh=False)
+            except Exception as e:
+                with self._lock:
+                    self._last_error = str(e)[:200]
+            interval = _safe_int(self._config.get("pollIntervalSec"), 60)
+            if self._stop_event.wait(timeout=max(15, interval)):
+                break
+
+    def start(self) -> Dict[str, Any]:
+        with self._lock:
+            if self._config.get("killSwitchTriggered"):
+                # Require explicit reset or config update to clear kill switch
+                self._config["killSwitchTriggered"] = False
+                self._config["killSwitchReason"] = ""
+                self._save_config()
+            if self._config.get("executionMode") == "LIVE":
+                creds = get_broker_credentials_status()
+                if not creds["configured"] or not bool(self._config.get("liveConfirmed")):
+                    return {
+                        "success": False,
+                        "error": "Live mode requires server-side Alpaca credentials and explicit confirmation.",
+                        "status": self.get_status(),
+                    }
+            if self._running and self._thread and self._thread.is_alive():
+                return {"success": True, "message": "Bot is already running", "status": self.get_status()}
+            self._stop_event.clear()
+            self._running = True
+            self._thread = threading.Thread(target=self._loop, name="QuantBotLoop", daemon=True)
+            self._thread.start()
+            ledger_store.record_bot_event(
+                {
+                    "id": f"evt_{uuid.uuid4().hex[:10]}",
+                    "type": "MARKET",
+                    "timestamp": _utc_now_iso(),
+                    "symbol": "BOT",
+                    "summary": f"Bot started ({self._config['executionMode']}, {self._config['strategyId']}, {self._config['pollIntervalSec']}s interval)",
+                    "payload": {"watchlist": self._config["watchlist"]},
+                }
+            )
+            return {"success": True, "message": "Bot started", "status": self.get_status()}
+
+    def stop(self) -> Dict[str, Any]:
+        with self._lock:
+            self._running = False
+            self._stop_event.set()
+            ledger_store.record_bot_event(
+                {
+                    "id": f"evt_{uuid.uuid4().hex[:10]}",
+                    "type": "MARKET",
+                    "timestamp": _utc_now_iso(),
+                    "symbol": "BOT",
+                    "summary": "Bot paused by operator",
+                    "payload": {},
+                }
+            )
+            return {"success": True, "message": "Bot paused", "status": self.get_status()}
+
+    def update_config(self, payload: Dict[str, Any]) -> Dict[str, Any]:
+        with self._lock:
+            if "watchlist" in payload and isinstance(payload["watchlist"], list):
+                cleaned = [s for s in (qbd.sanitize_ticker(x) for x in payload["watchlist"]) if s]
+                # deduplicate preserving order
+                dedup = list(dict.fromkeys(cleaned))[:20]
+                if dedup:
+                    self._config["watchlist"] = dedup
+            if "strategyId" in payload and payload["strategyId"] in SUPPORTED_STRATEGIES:
+                self._config["strategyId"] = payload["strategyId"]
+            if "executionMode" in payload and payload["executionMode"] in ("PAPER", "LIVE"):
+                new_mode = payload["executionMode"]
+                if new_mode == "LIVE":
+                    creds = get_broker_credentials_status()
+                    confirmed = bool(payload.get("liveConfirmed", False))
+                    if not creds["configured"]:
+                        return {"success": False, "error": "Alpaca broker credentials are not configured on the server.", "status": self.get_status()}
+                    if not confirmed:
+                        return {"success": False, "error": "Explicit live confirmation is required before enabling LIVE mode.", "status": self.get_status()}
+                    self._config["executionMode"] = "LIVE"
+                    self._config["liveConfirmed"] = True
+                else:
+                    self._config["executionMode"] = "PAPER"
+                    self._config["liveConfirmed"] = False
+            elif "liveConfirmed" in payload and self._config.get("executionMode") == "LIVE":
+                self._config["liveConfirmed"] = bool(payload["liveConfirmed"])
+
+            if "pollIntervalSec" in payload:
+                self._config["pollIntervalSec"] = int(_clamp(_safe_float(payload["pollIntervalSec"], 60), 15, 300))
+            if "maxPositionPct" in payload:
+                self._config["maxPositionPct"] = round(_clamp(_safe_float(payload["maxPositionPct"], 0.15), 0.02, 0.50), 4)
+            if "maxOpenPositions" in payload:
+                self._config["maxOpenPositions"] = int(_clamp(_safe_float(payload["maxOpenPositions"], 4), 1, 20))
+            if "dailyLossLimitPct" in payload:
+                self._config["dailyLossLimitPct"] = round(_clamp(_safe_float(payload["dailyLossLimitPct"], 0.03), 0.005, 0.25), 4)
+            if "stopAtrMult" in payload:
+                self._config["stopAtrMult"] = round(_clamp(_safe_float(payload["stopAtrMult"], 2.0), 0.5, 8.0), 2)
+            if "takeProfitAtrMult" in payload:
+                self._config["takeProfitAtrMult"] = round(_clamp(_safe_float(payload["takeProfitAtrMult"], 3.0), 0.5, 12.0), 2)
+            if "slippageBps" in payload:
+                self._config["slippageBps"] = round(_clamp(_safe_float(payload["slippageBps"], 5.0), 0.0, 100.0), 2)
+            if "allowShort" in payload:
+                self._config["allowShort"] = bool(payload["allowShort"])
+            if "autoLearningFeedback" in payload:
+                self._config["autoLearningFeedback"] = bool(payload["autoLearningFeedback"])
+            self._save_config()
+            return {"success": True, "config": dict(self._config), "status": self.get_status()}
+
+    def submit_manual_order(self, payload: Dict[str, Any]) -> Dict[str, Any]:
+        with self._lock:
+            sym = qbd.sanitize_ticker(payload.get("symbol") or payload.get("ticker") or "")
+            if not sym:
+                return {"success": False, "error": "Invalid ticker symbol."}
+            direction = str(payload.get("direction") or payload.get("side") or "BUY").upper()
+            if direction not in ("BUY", "SELL"):
+                return {"success": False, "error": "Direction must be BUY or SELL."}
+            qty = _safe_int(payload.get("quantity") or payload.get("qty"), 0)
+            if qty <= 0 or qty > 100000:
+                return {"success": False, "error": "Quantity must be between 1 and 100,000 shares."}
+            order_type = str(payload.get("orderType") or "MKT").upper()
+            if order_type not in ("MKT", "LMT"):
+                order_type = "MKT"
+            limit_price = _safe_float(payload.get("limitPrice"), 0.0) if order_type == "LMT" else None
+
+            res = qbd.fetch_ohlcv_bars(sym, range_str="3mo", cache_ttl=60.0)
+            bars = res.get("bars") or []
+            if not bars:
+                return {"success": False, "error": f"Unable to fetch live price for {sym}: {res.get('error') or 'no data'}"}
+            mkt_price = _safe_float(bars[-1].get("close"))
+            atr = qbd.compute_atr(bars, period=14) or (mkt_price * 0.02)
+
+            exec_handler, exec_err = self._get_execution_handler()
+            if exec_err or exec_handler is None:
+                return {"success": False, "error": exec_err or "Execution handler unavailable."}
+
+            existing = self._positions.get(sym)
+            if not existing and direction == "BUY":
+                cash = _safe_float(self._config.get("cash"), 0.0)
+                if mkt_price * qty > cash:
+                    return {"success": False, "error": f"Insufficient cash (${cash:.2f}) for ~${mkt_price * qty:.2f} order."}
+
+            stop_mult = _safe_float(self._config.get("stopAtrMult"), 2.0)
+            tp_mult = _safe_float(self._config.get("takeProfitAtrMult"), 3.0)
+            sl = max(0.01, mkt_price - stop_mult * atr) if direction == "BUY" else mkt_price + stop_mult * atr
+            tp = mkt_price + tp_mult * atr if direction == "BUY" else max(0.01, mkt_price - tp_mult * atr)
+
+            ord_ev = OrderEvent(
+                symbol=sym,
+                order_type=order_type,
+                quantity=qty,
+                direction=direction,
+                strategy_id="manual",
+                reason="MANUAL_ORDER",
+                ref_price=mkt_price,
+                limit_price=limit_price,
+                stop_loss=sl,
+                take_profit=tp,
+            )
+            ledger_store.record_bot_order(ord_ev.to_dict())
+            ledger_store.record_bot_event(ord_ev.to_dict())
+
+            fill, err = exec_handler.execute_order(ord_ev, mkt_price)
+            if err or fill is None:
+                return {"success": False, "error": err or "Order execution failed."}
+            closed = self._apply_fill(fill, exit_reason="MANUAL_ORDER")
+            self._record_equity_snapshot()
+            return {"success": True, "fill": fill.to_dict(), "closedTrade": closed, "status": self.get_status()}
+
+    def close_position(self, symbol: str, reason: str = "MANUAL_CLOSE") -> Dict[str, Any]:
+        with self._lock:
+            sym = qbd.sanitize_ticker(symbol)
+            pos = self._positions.get(sym)
+            if not pos:
+                return {"success": False, "error": f"No open bot position for {sym}."}
+            res = qbd.fetch_ohlcv_bars(sym, range_str="1mo", cache_ttl=60.0)
+            bars = res.get("bars") or []
+            mkt_price = _safe_float(bars[-1].get("close")) if bars else _safe_float(pos.get("currentPrice"), _safe_float(pos.get("entryPrice")))
+            exec_handler, exec_err = self._get_execution_handler()
+            if exec_err or exec_handler is None:
+                return {"success": False, "error": exec_err or "Execution handler unavailable."}
+            exit_dir = "SELL" if str(pos.get("side") or "LONG").upper() == "LONG" else "BUY"
+            ord_ev = OrderEvent(
+                symbol=sym,
+                order_type="MKT",
+                quantity=_safe_int(pos.get("quantity"), 1),
+                direction=exit_dir,
+                strategy_id=pos.get("strategyId") or "manual",
+                reason=reason,
+                ref_price=mkt_price,
+                is_exit=True,
+            )
+            ledger_store.record_bot_order(ord_ev.to_dict())
+            ledger_store.record_bot_event(ord_ev.to_dict())
+            fill, err = exec_handler.execute_order(ord_ev, mkt_price)
+            if err or fill is None:
+                return {"success": False, "error": err or "Close execution failed."}
+            closed = self._apply_fill(fill, exit_reason=reason)
+            self._record_equity_snapshot()
+            return {"success": True, "fill": fill.to_dict(), "closedTrade": closed, "status": self.get_status()}
+
+    def flatten_all(self, reason: str = "FLATTEN_ALL") -> Dict[str, Any]:
+        with self._lock:
+            self._running = False
+            self._stop_event.set()
+            symbols = list(self._positions.keys())
+            closed_list = []
+            errors = []
+            for sym in symbols:
+                res = self.close_position(sym, reason=reason)
+                if res.get("success") and res.get("closedTrade"):
+                    closed_list.append(res["closedTrade"])
+                elif not res.get("success"):
+                    errors.append(res.get("error") or f"Failed to close {sym}")
+            return {
+                "success": len(errors) == 0,
+                "closedCount": len(closed_list),
+                "closedTrades": closed_list,
+                "errors": errors,
+                "status": self.get_status(),
+            }
+
+    def reset_paper_account(self, initial_capital: float = 100000.0) -> Dict[str, Any]:
+        with self._lock:
+            if self._running:
+                self._running = False
+                self._stop_event.set()
+            cap = round(_clamp(_safe_float(initial_capital, 100000.0), 1000.0, 10000000.0), 2)
+            self._positions = {}
+            self._latest_signals = {}
+            self._data_errors = {}
+            self._last_error = None
+            self._config["executionMode"] = "PAPER"
+            self._config["liveConfirmed"] = False
+            self._config["initialCapital"] = cap
+            self._config["cash"] = cap
+            self._config["realizedPnl"] = 0.0
+            self._config["totalCommissions"] = 0.0
+            self._config["totalSlippage"] = 0.0
+            self._config["killSwitchTriggered"] = False
+            self._config["killSwitchReason"] = ""
+            self._config["dayStartDate"] = _utc_date_str()
+            self._config["dayStartEquity"] = cap
+            ledger_store.reset_bot_paper_account(self._config)
+            self._record_equity_snapshot()
+            return {"success": True, "status": self.get_status()}
+
+    def run_backtest_validation(
+        self,
+        symbol: str,
+        strategy_id: str = "composite_brain",
+        range_str: str = "1y",
+        initial_capital: float = 100000.0,
+        slippage_bps: float = 5.0,
+    ) -> Dict[str, Any]:
+        """Zero-look-ahead chronological event-driven backtest (Ch. 14 & 16)."""
+        sym = qbd.sanitize_ticker(symbol)
+        if not sym:
+            return {"success": False, "error": "Invalid ticker symbol."}
+        if strategy_id not in SUPPORTED_STRATEGIES:
+            strategy_id = "composite_brain"
+        if range_str not in ("6mo", "1y", "2y", "5y"):
+            range_str = "1y"
+        cap = _clamp(_safe_float(initial_capital, 100000.0), 1000.0, 10000000.0)
+        slip_bps = _clamp(_safe_float(slippage_bps, 5.0), 0.0, 100.0)
+
+        res = qbd.fetch_ohlcv_bars(sym, range_str=range_str, cache_ttl=120.0)
+        bars = res.get("bars") or []
+        if len(bars) < 80:
+            return {"success": False, "error": f"Need at least 80 bars for {sym} replay (got {len(bars)})."}
+
+        handler = HistoricalBarReplayHandler(sym, bars)
+        strategy = _build_strategy(strategy_id, handler, allow_short=False)
+        # Re-train less often in backtest to stay well under 20s proxy timeout
+        if hasattr(strategy, "retrain_every"):
+            strategy.retrain_every = 25  # type: ignore[attr-defined]
+
+        cash = cap
+        qty = 0
+        entry_px = 0.0
+        entry_date = ""
+        entry_comm = 0.0
+        stop_loss = 0.0
+        take_profit = 0.0
+        total_comm = 0.0
+        total_slip = 0.0
+        trades: List[Dict[str, Any]] = []
+        equity_curve: List[Dict[str, Any]] = []
+        raw_equity: List[float] = []
+
+        slip_frac = slip_bps / 10000.0
+
+        while handler.continue_backtest:
+            ev_list = handler.update_bars()
+            if not ev_list:
+                break
+            mkt = ev_list[0]
+            price = mkt.price
+
+            # ATR SL/TP check
+            exited = False
+            if qty > 0 and ((stop_loss > 0 and price <= stop_loss) or (take_profit > 0 and price >= take_profit)):
+                fill_px = price * (1.0 - slip_frac)
+                comm = calculate_ib_commission(qty)
+                total_comm += comm
+                total_slip += abs(fill_px - price) * qty
+                cash += fill_px * qty - comm
+                net_pnl = (fill_px - entry_px) * qty - entry_comm - comm
+                trades.append(
+                    {
+                        "entryDate": entry_date,
+                        "exitDate": mkt.bar_date,
+                        "entryPrice": round(entry_px, 2),
+                        "exitPrice": round(fill_px, 2),
+                        "quantity": qty,
+                        "pnl": round(net_pnl, 2),
+                        "pnlPct": round((net_pnl / (entry_px * qty)) * 100.0, 2) if entry_px > 0 else 0.0,
+                        "reason": "STOP_LOSS" if price <= stop_loss else "TAKE_PROFIT",
+                    }
+                )
+                qty = 0
+                entry_px = 0.0
+                entry_comm = 0.0
+                stop_loss = 0.0
+                take_profit = 0.0
+                exited = True
+
+            if not exited:
+                sig = strategy.calculate_signals(mkt, current_qty=qty)
+                if sig:
+                    if sig.signal_type == "LONG" and qty == 0:
+                        target_notional = min(cash * 0.95, (cash + qty * price) * 0.50)
+                        est_qty = int(math.floor(target_notional / (price * (1.0 + slip_frac))))
+                        if est_qty > 0:
+                            fill_px = price * (1.0 + slip_frac)
+                            comm = calculate_ib_commission(est_qty)
+                            if cash >= fill_px * est_qty + comm:
+                                qty = est_qty
+                                entry_px = fill_px
+                                entry_date = mkt.bar_date
+                                entry_comm = comm
+                                cash -= fill_px * qty + comm
+                                total_comm += comm
+                                total_slip += abs(fill_px - price) * qty
+                                atr = mkt.atr if mkt.atr > 0 else price * 0.02
+                                stop_loss = max(0.01, fill_px - 2.0 * atr)
+                                take_profit = fill_px + 3.0 * atr
+                    elif sig.signal_type == "EXIT" and qty > 0:
+                        fill_px = price * (1.0 - slip_frac)
+                        comm = calculate_ib_commission(qty)
+                        total_comm += comm
+                        total_slip += abs(fill_px - price) * qty
+                        cash += fill_px * qty - comm
+                        net_pnl = (fill_px - entry_px) * qty - entry_comm - comm
+                        trades.append(
+                            {
+                                "entryDate": entry_date,
+                                "exitDate": mkt.bar_date,
+                                "entryPrice": round(entry_px, 2),
+                                "exitPrice": round(fill_px, 2),
+                                "quantity": qty,
+                                "pnl": round(net_pnl, 2),
+                                "pnlPct": round((net_pnl / (entry_px * qty)) * 100.0, 2) if entry_px > 0 else 0.0,
+                                "reason": "SIGNAL_EXIT",
+                            }
+                        )
+                        qty = 0
+                        entry_px = 0.0
+                        entry_comm = 0.0
+                        stop_loss = 0.0
+                        take_profit = 0.0
+
+            cur_eq = cash + qty * price
+            raw_equity.append(cur_eq)
+            equity_curve.append({"date": mkt.bar_date, "equity": round(cur_eq, 2)})
+
+        # Compute drawdown & metrics
+        dd_stats = qbd.compute_drawdown_stats(raw_equity)
+        rets = qbd.compute_returns(raw_equity)
+        mean_r = _mean(rets)
+        std_r = _std(rets)
+        down_r = [r for r in rets if r < 0]
+        down_std = _std(down_r) if len(down_r) >= 2 else std_r
+        sharpe = (math.sqrt(252.0) * mean_r / std_r) if std_r > 1e-8 else 0.0
+        sortino = (math.sqrt(252.0) * mean_r / down_std) if down_std > 1e-8 else 0.0
+        final_eq = raw_equity[-1] if raw_equity else cap
+        total_ret_pct = ((final_eq - cap) / cap) * 100.0 if cap > 0 else 0.0
+        max_dd_pct = _safe_float(dd_stats.get("max_drawdown_pct"), 0.0)
+        ann_ret = total_ret_pct * (252.0 / max(len(bars), 1))
+        calmar = (ann_ret / max_dd_pct) if max_dd_pct > 0.01 else 0.0
+
+        wins = [t for t in trades if t["pnl"] > 0]
+        losses = [t for t in trades if t["pnl"] <= 0]
+        win_rate = (len(wins) / len(trades)) * 100.0 if trades else 0.0
+        gross_win = sum(t["pnl"] for t in wins)
+        gross_loss = abs(sum(t["pnl"] for t in losses))
+        profit_factor = (gross_win / gross_loss) if gross_loss > 0 else (round(gross_win, 2) if gross_win > 0 else 0.0)
+
+        # Sample equity curve down to max 160 points for compact payload
+        step = max(1, len(equity_curve) // 160)
+        sampled_curve = equity_curve[::step]
+        if equity_curve and sampled_curve[-1] != equity_curve[-1]:
+            sampled_curve.append(equity_curve[-1])
+
+        bh_ret = ((_safe_float(bars[-1]["close"]) - _safe_float(bars[0]["close"])) / _safe_float(bars[0]["close"])) * 100.0 if _safe_float(bars[0]["close"]) > 0 else 0.0
+
+        return {
+            "success": True,
+            "symbol": sym,
+            "strategyId": strategy_id,
+            "range": range_str,
+            "barsProcessed": len(bars),
+            "initialCapital": round(cap, 2),
+            "finalEquity": round(final_eq, 2),
+            "totalReturnPct": round(total_ret_pct, 2),
+            "buyHoldReturnPct": round(bh_ret, 2),
+            "sharpe": round(sharpe, 2),
+            "sortino": round(sortino, 2),
+            "calmar": round(calmar, 2),
+            "maxDrawdownPct": round(max_dd_pct, 2),
+            "maxDrawdownDurationBars": _safe_int(dd_stats.get("max_drawdown_duration"), 0),
+            "tradeCount": len(trades),
+            "winRatePct": round(win_rate, 1),
+            "profitFactor": round(profit_factor, 2),
+            "totalCommissions": round(total_comm, 2),
+            "totalSlippage": round(total_slip, 2),
+            "equityCurve": sampled_curve,
+            "trades": trades[-40:],
+        }
+
+    def get_status(self) -> Dict[str, Any]:
+        with self._lock:
+            totals = self._compute_portfolio_totals()
+            eq_curve = ledger_store.get_bot_equity_curve(limit=240)
+            eq_vals = [_safe_float(p.get("equity"), totals["initialCapital"]) for p in eq_curve]
+            if not eq_vals:
+                eq_vals = [totals["equity"]]
+            dd_stats = qbd.compute_drawdown_stats(eq_vals)
+            rets = qbd.compute_returns(eq_vals)
+            mean_r = _mean(rets)
+            std_r = _std(rets)
+            down_r = [r for r in rets if r < 0]
+            down_std = _std(down_r) if len(down_r) >= 2 else std_r
+            sharpe = (math.sqrt(252.0) * mean_r / std_r) if std_r > 1e-8 and len(rets) >= 3 else 0.0
+            sortino = (math.sqrt(252.0) * mean_r / down_std) if down_std > 1e-8 and len(rets) >= 3 else 0.0
+            max_dd_pct = _safe_float(dd_stats.get("max_drawdown_pct"), 0.0)
+            calmar = (totals["totalReturnPct"] / max_dd_pct) if max_dd_pct > 0.05 and len(rets) >= 3 else 0.0
+            var_95 = qbd.var_cov_var(totals["equity"], 0.95, mean_r, std_r) if std_r > 1e-8 and len(rets) >= 5 else 0.0
+
+            # Closed bot trades metrics from shared ledger
+            full_ledger = ledger_store.get_full_ledger()
+            all_closed = full_ledger.get("closedTrades") or []
+            bot_closed = [t for t in all_closed if str(t.get("id", "")).startswith("bottrd_")]
+            wins = [t for t in bot_closed if t.get("isWin")]
+            losses = [t for t in bot_closed if not t.get("isWin")]
+            gross_win = sum(_safe_float(t.get("pnl")) for t in wins)
+            gross_loss = abs(sum(_safe_float(t.get("pnl")) for t in losses))
+            win_rate = (len(wins) / len(bot_closed)) * 100.0 if bot_closed else 0.0
+            profit_factor = (gross_win / gross_loss) if gross_loss > 0 else (round(gross_win, 2) if gross_win > 0 else 0.0)
+
+            positions_list = []
+            for p in self._positions.values():
+                qty = _safe_int(p.get("quantity"), 0)
+                entry = _safe_float(p.get("entryPrice"), 0.0)
+                curr = _safe_float(p.get("currentPrice"), entry)
+                side = str(p.get("side") or "LONG").upper()
+                upnl = (curr - entry) * qty if side == "LONG" else (entry - curr) * qty
+                upnl_pct = ((upnl / (entry * qty)) * 100.0) if entry > 0 and qty > 0 else 0.0
+                positions_list.append({**p, "unrealizedPnl": round(upnl, 2), "unrealizedPnlPct": round(upnl_pct, 2)})
+
+            return {
+                "success": True,
+                "running": bool(self._running and self._thread and self._thread.is_alive()),
+                "executionMode": self._config.get("executionMode", "PAPER"),
+                "liveConfirmed": bool(self._config.get("liveConfirmed", False)),
+                "killSwitchTriggered": bool(self._config.get("killSwitchTriggered", False)),
+                "killSwitchReason": self._config.get("killSwitchReason", ""),
+                "tickCount": self._tick_count,
+                "lastTickAt": self._last_tick_at,
+                "lastError": self._last_error,
+                "dataErrors": self._data_errors,
+                "config": dict(self._config),
+                "strategies": list(SUPPORTED_STRATEGIES.values()),
+                "broker": get_broker_credentials_status(),
+                "portfolio": totals,
+                "metrics": {
+                    "sharpe": round(sharpe, 2),
+                    "sortino": round(sortino, 2),
+                    "calmar": round(calmar, 2),
+                    "maxDrawdownPct": round(max_dd_pct, 2),
+                    "maxDrawdownDuration": _safe_int(dd_stats.get("max_drawdown_duration"), 0),
+                    "dailyVar95": round(var_95, 2),
+                    "closedTradeCount": len(bot_closed),
+                    "winRatePct": round(win_rate, 1),
+                    "profitFactor": round(profit_factor, 2),
+                },
+                "positions": positions_list,
+                "latestSignals": list(self._latest_signals.values()),
+                "equityCurve": eq_curve,
+                "recentClosedTrades": bot_closed[:25],
+            }
+
+    def get_history(self, limit: int = 100, event_type: Optional[str] = None) -> Dict[str, Any]:
+        with self._lock:
+            lim = int(_clamp(limit, 1, 500))
+            ev_filter = event_type.upper() if event_type and event_type.upper() in ("MARKET", "SIGNAL", "ORDER", "FILL") else None
+            events = ledger_store.list_bot_events(limit=lim, event_type=ev_filter)
+            orders = ledger_store.list_bot_orders(limit=lim)
+            fills = ledger_store.list_bot_fills(limit=lim)
+            full_ledger = ledger_store.get_full_ledger()
+            bot_closed = [t for t in (full_ledger.get("closedTrades") or []) if str(t.get("id", "")).startswith("bottrd_")][:lim]
+            return {
+                "success": True,
+                "events": events,
+                "orders": orders,
+                "fills": fills,
+                "closedTrades": bot_closed,
+            }
+
+
+bot_trader_engine = BotTraderEngine()

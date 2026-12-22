@@ -13,7 +13,6 @@ import os
 import sys
 import json
 import math
-import random
 import time
 from datetime import datetime, timezone, timedelta
 from typing import List, Dict, Any, Optional
@@ -84,7 +83,7 @@ class ContinuousLearningEngine:
             try:
                 with open(STATE_FILE, "r") as f:
                     data = json.load(f)
-                    if "epochs" in data and "weights" in data:
+                    if "epochs" in data and ("current_weights" in data or "factor_weights" in data or "weights" in data):
                         return data
             except Exception as e:
                 print(f"[ContinuousLearning] Failed to load state file: {e}")
@@ -414,6 +413,155 @@ class ContinuousLearningEngine:
         self.state["auto_learning_enabled"] = enabled
         self._save_state()
         return {"success": True, "auto_learning_enabled": enabled}
+
+    def _map_setup_to_factor(self, setup_text: str) -> str:
+        s = (setup_text or "").lower()
+        if any(k in s for k in ("mean", "reversion", "zscore", "z-score", "pairs", "cadf", "bb", "bollinger")):
+            return "mean_reversion"
+        if any(k in s for k in ("pattern", "breakout", "smc", "bos", "choch", "fvg", "sweep", "structure")):
+            return "pattern_breakout"
+        if any(k in s for k in ("news", "catalyst", "earnings", "sentiment", "headline")):
+            return "news_catalyst"
+        if any(k in s for k in ("vol", "atr", "var", "risk", "drawdown", "kill")):
+            return "volatility_penalty"
+        if any(k in s for k in ("flow", "volume", "vwap", "order", "forecast", "lag")):
+            return "order_flow"
+        return "momentum"
+
+    def _normalize_weights(self, weights: Dict[str, float]) -> Dict[str, float]:
+        clamped = {k: max(0.03, min(0.55, float(v))) for k, v in weights.items()}
+        total = sum(clamped.values()) or 1.0
+        normalized = {k: round(v / total, 4) for k, v in clamped.items()}
+        drift = round(1.0 - sum(normalized.values()), 4)
+        if abs(drift) > 0 and "momentum" in normalized:
+            normalized["momentum"] = round(max(0.03, normalized["momentum"] + drift), 4)
+        return normalized
+
+    def record_trade_autopsy(self, trade: Dict[str, Any]) -> Dict[str, Any]:
+        """Update factor weights and autopsy log from a real closed trade outcome."""
+        ticker = str(trade.get("ticker") or trade.get("symbol") or "UNKNOWN").upper()[:12]
+        setup = str(trade.get("strategy") or trade.get("setup") or trade.get("strategyUsed") or "composite_brain")
+        direction = str(trade.get("direction") or "LONG").upper()
+        try:
+            pnl = float(trade.get("pnl", 0.0) or 0.0)
+        except (TypeError, ValueError):
+            pnl = 0.0
+        try:
+            pnl_pct = float(trade.get("pnl_pct", trade.get("pnlPct", 0.0)) or 0.0)
+        except (TypeError, ValueError):
+            pnl_pct = 0.0
+        try:
+            r_mult = float(trade.get("r_multiple", trade.get("rMultiple", 0.0)) or 0.0)
+        except (TypeError, ValueError):
+            r_mult = 0.0
+        exit_reason = str(trade.get("exit_reason") or trade.get("exitReason") or "SIGNAL_EXIT")
+        is_win = pnl > 0
+
+        primary_factor = self._map_setup_to_factor(setup)
+        weights = dict(self.state.get("current_weights") or self.state.get("factor_weights") or DEFAULT_FACTOR_WEIGHTS)
+        for k, v in DEFAULT_FACTOR_WEIGHTS.items():
+            weights.setdefault(k, v)
+
+        # Bounded gradient-style weight adjustment proportional to capped R-multiple
+        bounded_r = max(0.25, min(2.0, abs(r_mult) if r_mult != 0 else 0.75))
+        step = 0.012 * bounded_r
+        before_w = float(weights.get(primary_factor, 0.1))
+        if is_win:
+            weights[primary_factor] = before_w + step
+            weights["volatility_penalty"] = float(weights.get("volatility_penalty", 0.08)) - step * 0.15
+        else:
+            weights[primary_factor] = before_w - step
+            weights["volatility_penalty"] = float(weights.get("volatility_penalty", 0.08)) + step * 0.35
+
+        weights = self._normalize_weights(weights)
+        self.state["current_weights"] = weights
+        after_w = float(weights.get(primary_factor, before_w))
+
+        # Update factor performance ledger
+        fperf = self.state.setdefault("factor_performance", {})
+        entry_perf = fperf.get(primary_factor) or {
+            "trades": 0,
+            "wins": 0,
+            "losses": 0,
+            "total_pnl": 0.0,
+            "win_rate": 0.0,
+        }
+        entry_perf["trades"] = int(entry_perf.get("trades", 0)) + 1
+        entry_perf["wins"] = int(entry_perf.get("wins", 0)) + (1 if is_win else 0)
+        entry_perf["losses"] = int(entry_perf.get("losses", 0)) + (0 if is_win else 1)
+        entry_perf["total_pnl"] = round(float(entry_perf.get("total_pnl", 0.0)) + pnl, 2)
+        entry_perf["win_rate"] = round((entry_perf["wins"] / max(1, entry_perf["trades"])) * 100.0, 2)
+        fperf[primary_factor] = entry_perf
+
+        # Update aggregate accuracy tracking
+        autopsies = self.state.setdefault("trade_autopsies", [])
+        delta_w = round(after_w - before_w, 4)
+        lesson = str(
+            trade.get("lesson")
+            or trade.get("mistake_note")
+            or (
+                f"{primary_factor} reinforced (+{delta_w:.4f}) after {exit_reason} win on {ticker}."
+                if is_win
+                else f"{primary_factor} damped ({delta_w:.4f}); volatility penalty raised after {exit_reason} loss on {ticker}."
+            )
+        )
+        autopsy_record = {
+            "id": f"aut-{int(time.time() * 1000)}-{len(autopsies)}",
+            "timestamp": str(trade.get("timestamp") or datetime.now(timezone.utc).isoformat()),
+            "ticker": ticker,
+            "direction": direction,
+            "strategy": setup,
+            "factor": primary_factor,
+            "is_win": is_win,
+            "pnl": round(pnl, 2),
+            "pnl_pct": round(pnl_pct, 2),
+            "r_multiple": round(r_mult, 2),
+            "exit_reason": exit_reason,
+            "weight_before": round(before_w, 4),
+            "weight_after": round(after_w, 4),
+            "weight_delta": delta_w,
+            "lesson": lesson,
+        }
+        autopsies.insert(0, autopsy_record)
+        self.state["trade_autopsies"] = autopsies[:50]
+
+        total_trades = sum(int(v.get("trades", 0)) for v in fperf.values())
+        total_wins = sum(int(v.get("wins", 0)) for v in fperf.values())
+        if total_trades > 0:
+            self.state["last_trade_win_rate"] = round((total_wins / total_trades) * 100.0, 2)
+        self.state["last_learning_time"] = datetime.now(timezone.utc).isoformat()
+        self.state["total_epochs_trained"] = int(self.state.get("total_epochs_trained", 0)) + 1
+        self._save_state()
+
+        return {
+            "success": True,
+            "autopsy": autopsy_record,
+            "weights": weights,
+            "factor_performance": fperf,
+        }
+
+    def get_brain_profile(self) -> Dict[str, Any]:
+        """Expose normalized factor weights, empirical factor stats, and recent autopsies."""
+        raw_weights = dict(self.state.get("current_weights") or self.state.get("factor_weights") or DEFAULT_FACTOR_WEIGHTS)
+        for k, v in DEFAULT_FACTOR_WEIGHTS.items():
+            raw_weights.setdefault(k, v)
+        weights = self._normalize_weights(raw_weights)
+        # Provide bridge keys so strategies & UI can reference smc_structure alongside pattern_breakout
+        weights_with_bridge = dict(weights)
+        weights_with_bridge["smc_structure"] = weights.get("pattern_breakout", 0.20)
+        return {
+            "weights": weights_with_bridge,
+            "core_weights": weights,
+            "factor_performance": self.state.get("factor_performance", {}),
+            "trade_autopsies": self.state.get("trade_autopsies", [])[:50],
+            "cumulative_accuracy": self.state.get("cumulative_accuracy", 0.0),
+            "current_loss": self.state.get("current_loss", 0.0),
+            "total_epochs_trained": int(self.state.get("total_epochs_trained", 0)),
+            "auto_learning_enabled": bool(self.state.get("auto_learning_enabled", False)),
+            "engine_status": self.state.get("engine_status", "ACTIVE"),
+            "last_learning_time": self.state.get("last_learning_time"),
+            "last_trade_win_rate": self.state.get("last_trade_win_rate"),
+        }
 
 
 # Global singleton

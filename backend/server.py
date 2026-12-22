@@ -23,16 +23,21 @@ import json
 import math
 import random
 import re
+import errno
 import subprocess
 import threading
 import time
+import traceback
 from datetime import datetime, timezone, timedelta
 from http.server import HTTPServer, BaseHTTPRequestHandler
 from socketserver import ThreadingMixIn
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, wait
 import urllib.request
 import urllib.parse
 import urllib.error
+
+_STDERR_LOCK = threading.Lock()
+_DISCONNECT_ERRNOS = (errno.EPIPE, errno.ECONNRESET, errno.ECONNABORTED, errno.ETIMEDOUT)
 
 # Ensure root & python directories are in sys.path
 BASE_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
@@ -57,6 +62,8 @@ try:
     import nasdaq_options_engine
     import institutional_analyst_suite
     from ledger_store import ledger_store
+    import quant_brain_diagnostics
+    from bot_trader_engine import bot_trader_engine
 except ImportError:
     # If run directly from backend folder
     sys.path.insert(0, os.path.join(BASE_DIR, "python"))
@@ -75,6 +82,8 @@ except ImportError:
     import nasdaq_options_engine
     import institutional_analyst_suite
     from ledger_store import ledger_store
+    import quant_brain_diagnostics
+    from bot_trader_engine import bot_trader_engine
 
 # Fallback Market Reference Prices (used strictly as offline emergency prior if ALL live feeds fail)
 BASELINE_MARKET_PRICES = {
@@ -1158,7 +1167,8 @@ def fetch_real_sec_form4_insiders(ticker: str) -> list:
         cik_int = int(cik_str)
         import xml.etree.ElementTree as ET
 
-        for idx in f4_indices:
+        def _fetch_form4(idx):
+            parsed_rows = []
             acc_num = recent.get("accessionNumber", [])[idx]
             clean_acc = acc_num.replace("-", "")
             doc_name = recent.get("primaryDocument", [])[idx]
@@ -1171,7 +1181,7 @@ def fetch_real_sec_form4_insiders(ticker: str) -> list:
 
             try:
                 x_req = urllib.request.Request(xml_url, headers=sec_base_headers)
-                with urllib.request.urlopen(x_req, timeout=3.0) as xr:
+                with urllib.request.urlopen(x_req, timeout=2.5) as xr:
                     raw_xml = xr.read()
                     if raw_xml[:2] == b'\x1f\x8b':
                         import gzip
@@ -1227,8 +1237,7 @@ def fetch_real_sec_form4_insiders(ticker: str) -> list:
                             type_label = "Open Market Sale (Code S)"
 
                         if shares > 0:
-                            txs.append({
-                                "id": f"SEC-{clean}-{len(txs)+1}",
+                            parsed_rows.append({
                                 "insiderName": owner_name,
                                 "title": title,
                                 "transactionDate": t_date,
@@ -1242,7 +1251,20 @@ def fetch_real_sec_form4_insiders(ticker: str) -> list:
                                 "secLink": html_url
                             })
             except Exception:
-                continue
+                return []
+            return parsed_rows
+
+        ex = ThreadPoolExecutor(max_workers=5)
+        try:
+            futures = [ex.submit(_fetch_form4, idx) for idx in f4_indices]
+            done, _ = wait(futures, timeout=3.5)
+            for fut in done:
+                try:
+                    txs.extend(fut.result())
+                except Exception:
+                    continue
+        finally:
+            ex.shutdown(wait=False, cancel_futures=True)
 
     except Exception as e:
         # On connection failure or API block, return empty list - do not fabricate data
@@ -1250,6 +1272,8 @@ def fetch_real_sec_form4_insiders(ticker: str) -> list:
 
     # Sort verified transactions by transaction date descending
     txs.sort(key=lambda x: str(x.get("transactionDate", "")), reverse=True)
+    for i, tx in enumerate(txs):
+        tx["id"] = f"SEC-{clean}-{i + 1}"
 
     REAL_INSIDER_CACHE["data"][clean] = txs
     REAL_INSIDER_CACHE["timestamp"][clean] = now
@@ -1441,6 +1465,19 @@ def generate_stock_projection_intelligence(ticker: str) -> dict:
 
 class ThreadedHTTPServer(ThreadingMixIn, HTTPServer):
     daemon_threads = True
+    request_queue_size = 64
+
+    def handle_error(self, request, client_address):
+        _, exc, _ = sys.exc_info()
+        if isinstance(exc, (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, TimeoutError)):
+            return
+        if isinstance(exc, OSError) and exc.errno in _DISCONNECT_ERRNOS:
+            return
+        header = f"Exception occurred during processing of request from {client_address}\n"
+        tb = traceback.format_exc()
+        with _STDERR_LOCK:
+            sys.stderr.write(header + tb)
+            sys.stderr.flush()
 
 
 class QuantLabFullPythonHandler(BaseHTTPRequestHandler):
@@ -1448,21 +1485,33 @@ class QuantLabFullPythonHandler(BaseHTTPRequestHandler):
 
     def _send_json(self, data, status: int = 200):
         body = json.dumps(data, default=str).encode("utf-8")
-        self.send_response(status)
-        self.send_header("Content-Type", "application/json")
-        self.send_header("Access-Control-Allow-Origin", "*")
-        self.send_header("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
-        self.send_header("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Requested-With")
-        self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
+        try:
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Access-Control-Allow-Origin", "*")
+            self.send_header("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
+            self.send_header("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Requested-With")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+            pass
+        except OSError as e:
+            if e.errno not in _DISCONNECT_ERRNOS:
+                raise
 
     def do_OPTIONS(self):
-        self.send_response(200)
-        self.send_header("Access-Control-Allow-Origin", "*")
-        self.send_header("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
-        self.send_header("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Requested-With")
-        self.end_headers()
+        try:
+            self.send_response(200)
+            self.send_header("Access-Control-Allow-Origin", "*")
+            self.send_header("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
+            self.send_header("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Requested-With")
+            self.end_headers()
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+            pass
+        except OSError as e:
+            if e.errno not in _DISCONNECT_ERRNOS:
+                raise
 
     def do_DELETE(self):
         parsed = urllib.parse.urlparse(self.path)
@@ -1501,13 +1550,14 @@ class QuantLabFullPythonHandler(BaseHTTPRequestHandler):
         # -----------------------------------------------------------------
         # Finviz Live Stream (Server-Sent Events)
         if path in ["/api/finviz/stream", "/finviz/stream"]:
-            self.send_response(200)
-            self.send_header("Content-Type", "text/event-stream")
-            self.send_header("Cache-Control", "no-cache")
-            self.send_header("Connection", "keep-alive")
-            self.send_header("Access-Control-Allow-Origin", "*")
-            self.end_headers()
             try:
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream")
+                self.send_header("Cache-Control", "no-cache")
+                self.send_header("Connection", "keep-alive")
+                self.send_header("Access-Control-Allow-Origin", "*")
+                self.end_headers()
+
                 # Send initial full market snapshot
                 init_msg = json.dumps({
                     "type": "SNAPSHOT",
@@ -1524,8 +1574,11 @@ class QuantLabFullPythonHandler(BaseHTTPRequestHandler):
                     msg = json.dumps(tick)
                     self.wfile.write(f"data: {msg}\n\n".encode("utf-8"))
                     self.wfile.flush()
-            except (BrokenPipeError, ConnectionResetError, Exception):
+            except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
                 pass
+            except OSError as e:
+                if e.errno not in _DISCONNECT_ERRNOS:
+                    raise
             return
 
         # Finviz Overview & Live Signals
@@ -1868,65 +1921,68 @@ class QuantLabFullPythonHandler(BaseHTTPRequestHandler):
             if not ticker_list:
                 ticker_list = ["NVDA", "AAPL", "MSFT", "TSLA", "PLUG", "SNDL", "PSEC", "SHOP.TO", "SPY", "QQQ"]
 
-            self.send_response(200)
-            self.send_header("Content-Type", "text/event-stream")
-            self.send_header("Cache-Control", "no-cache, no-transform")
-            self.send_header("Connection", "keep-alive")
-            self.send_header("Access-Control-Allow-Origin", "*")
-            self.end_headers()
+            try:
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream")
+                self.send_header("Cache-Control", "no-cache, no-transform")
+                self.send_header("Connection", "keep-alive")
+                self.send_header("Access-Control-Allow-Origin", "*")
+                self.end_headers()
 
-            handshake = json.dumps({
-                "type": "STREAM_CONNECTED",
-                "tickers": ticker_list,
-                "serverTime": datetime.now(timezone.utc).isoformat(),
-                "apiSources": ["Yahoo Finance v8", "CNBC Live Quote REST", "Nasdaq Official Tape", "Coinbase Spot"]
-            })
-            self.wfile.write(f"data: {handshake}\n\n".encode("utf-8"))
-            self.wfile.flush()
-
-            def _emit_batch(syms_batch):
-                live_map = fetch_batch_live_quotes(syms_batch)
-                for sym in syms_batch:
-                    quote = live_map.get(sym)
-                    if not quote:
-                        continue
-                    p = float(quote.get("currentPrice") or quote.get("price") or 0.0)
-                    if p <= 0:
-                        continue
-                    decimals = 4 if p < 1.0 else (3 if p < 5.0 else 2)
-                    p_clean = round(p, decimals)
-                    prev = float(quote.get("prev_close") or quote.get("previousClose") or p_clean)
-                    chg = float(quote.get("change")) if quote.get("change") is not None else round(p_clean - prev, decimals)
-                    pct = float(quote.get("changePercent")) if quote.get("changePercent") is not None else (round(((p_clean - prev) / prev) * 100, 2) if prev > 0 else 0.0)
-                    curr = "CAD" if sym.endswith(".TO") else ("GBP" if sym.endswith(".L") else ("EUR" if sym.endswith(".AS") or sym.endswith(".PA") or sym.endswith(".DE") else "USD"))
-                    exch = "TSX" if sym.endswith(".TO") else ("LSE" if sym.endswith(".L") else "US")
-                    tick = {
-                        "type": "PRICE_TICK",
-                        "ticker": sym,
-                        "name": quote.get("companyName") or sym,
-                        "price": p_clean,
-                        "previousClose": round(prev, decimals),
-                        "change": round(chg, decimals),
-                        "changePercent": round(pct, 2),
-                        "high": round(max(float(quote.get("high") or p_clean), p_clean), decimals),
-                        "low": round(min(float(quote.get("low") or p_clean), p_clean), decimals),
-                        "volume": int(quote.get("volume") or 15000000),
-                        "currency": curr,
-                        "exchange": exch,
-                        "latencyMs": int(quote.get("executionTimeMs") or 35),
-                        "timestamp": datetime.now(timezone.utc).isoformat()
-                    }
-                    self.wfile.write(f"data: {json.dumps(tick)}\n\n".encode("utf-8"))
+                handshake = json.dumps({
+                    "type": "STREAM_CONNECTED",
+                    "tickers": ticker_list,
+                    "serverTime": datetime.now(timezone.utc).isoformat(),
+                    "apiSources": ["Yahoo Finance v8", "CNBC Live Quote REST", "Nasdaq Official Tape", "Coinbase Spot"]
+                })
+                self.wfile.write(f"data: {handshake}\n\n".encode("utf-8"))
                 self.wfile.flush()
 
-            try:
+                def _emit_batch(syms_batch):
+                    live_map = fetch_batch_live_quotes(syms_batch)
+                    for sym in syms_batch:
+                        quote = live_map.get(sym)
+                        if not quote:
+                            continue
+                        p = float(quote.get("currentPrice") or quote.get("price") or 0.0)
+                        if p <= 0:
+                            continue
+                        decimals = 4 if p < 1.0 else (3 if p < 5.0 else 2)
+                        p_clean = round(p, decimals)
+                        prev = float(quote.get("prev_close") or quote.get("previousClose") or p_clean)
+                        chg = float(quote.get("change")) if quote.get("change") is not None else round(p_clean - prev, decimals)
+                        pct = float(quote.get("changePercent")) if quote.get("changePercent") is not None else (round(((p_clean - prev) / prev) * 100, 2) if prev > 0 else 0.0)
+                        curr = "CAD" if sym.endswith(".TO") else ("GBP" if sym.endswith(".L") else ("EUR" if sym.endswith(".AS") or sym.endswith(".PA") or sym.endswith(".DE") else "USD"))
+                        exch = "TSX" if sym.endswith(".TO") else ("LSE" if sym.endswith(".L") else "US")
+                        tick = {
+                            "type": "PRICE_TICK",
+                            "ticker": sym,
+                            "name": quote.get("companyName") or sym,
+                            "price": p_clean,
+                            "previousClose": round(prev, decimals),
+                            "change": round(chg, decimals),
+                            "changePercent": round(pct, 2),
+                            "high": round(max(float(quote.get("high") or p_clean), p_clean), decimals),
+                            "low": round(min(float(quote.get("low") or p_clean), p_clean), decimals),
+                            "volume": int(quote.get("volume") or 15000000),
+                            "currency": curr,
+                            "exchange": exch,
+                            "latencyMs": int(quote.get("executionTimeMs") or 35),
+                            "timestamp": datetime.now(timezone.utc).isoformat()
+                        }
+                        self.wfile.write(f"data: {json.dumps(tick)}\n\n".encode("utf-8"))
+                    self.wfile.flush()
+
                 # Immediately push exact live quotes for all subscribed tickers
                 _emit_batch(ticker_list[:25])
                 for _ in range(300):
                     time.sleep(3.0)
                     _emit_batch(ticker_list[:25])
-            except (BrokenPipeError, ConnectionResetError, Exception):
+            except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
                 pass
+            except OSError as e:
+                if e.errno not in _DISCONNECT_ERRNOS:
+                    raise
             return
 
         # 3. Batch Quotes (/api/stock/quotes, /api/market/quotes, /api/quotes)
@@ -2543,6 +2599,38 @@ class QuantLabFullPythonHandler(BaseHTTPRequestHandler):
         if path in ["/api/ai/continuous-learning", "/api/ai/continuous-learning/state"]:
             return self._send_json(continuous_learning_engine.get_state())
 
+        # 21. Quantitative Brain Profile & Diagnostics
+        if path in ["/api/brain/profile"]:
+            return self._send_json(continuous_learning_engine.get_brain_profile())
+
+        if path in ["/api/brain/diagnostics"]:
+            raw_ticker = query.get("ticker", ["SPY"])[0]
+            sym = quant_brain_diagnostics.sanitize_ticker(raw_ticker)
+            if not sym:
+                return self._send_json({"error": "Invalid ticker symbol"}, status=400)
+            range_str = query.get("range", ["1y"])[0]
+            try:
+                pv = float(query.get("portfolioValue", [100000.0])[0])
+            except Exception:
+                pv = 100000.0
+            try:
+                res = quant_brain_diagnostics.analyze_ticker(sym, portfolio_value=pv, range_str=range_str)
+                return self._send_json(res)
+            except Exception as e:
+                return self._send_json({"error": str(e)}, status=502)
+
+        # 22. Event-Driven Bot Trader Status & History
+        if path in ["/api/bot/status"]:
+            return self._send_json(bot_trader_engine.get_status())
+
+        if path in ["/api/bot/history"]:
+            try:
+                limit = int(query.get("limit", [100])[0])
+            except Exception:
+                limit = 100
+            ev_type = query.get("type", [None])[0]
+            return self._send_json(bot_trader_engine.get_history(limit=limit, event_type=ev_type))
+
         # Route Not Found
         return self._send_json({"error": f"Route not found: {path}"}, status=404)
 
@@ -2763,6 +2851,106 @@ class QuantLabFullPythonHandler(BaseHTTPRequestHandler):
                 return self._send_json(res)
             return self._send_json(continuous_learning_engine.get_state())
 
+        # 7b. Quantitative Brain Diagnostics & Trade Autopsy
+        if path == "/api/brain/pairs-test":
+            sym_a = quant_brain_diagnostics.sanitize_ticker(payload.get("symbolA", ""))
+            sym_b = quant_brain_diagnostics.sanitize_ticker(payload.get("symbolB", ""))
+            if not sym_a or not sym_b:
+                return self._send_json({"error": "Invalid symbolA or symbolB"}, status=400)
+            range_str = str(payload.get("range", "1y"))
+            try:
+                z_window = int(payload.get("zWindow", 30))
+            except Exception:
+                z_window = 30
+            try:
+                res = quant_brain_diagnostics.compute_pairs_cointegration(
+                    sym_a, sym_b, range_str=range_str, z_window=z_window
+                )
+                return self._send_json(res)
+            except Exception as e:
+                return self._send_json({"error": str(e)}, status=502)
+
+        if path == "/api/brain/autopsy":
+            try:
+                res = continuous_learning_engine.record_trade_autopsy(payload or {})
+                return self._send_json(res)
+            except Exception as e:
+                return self._send_json({"error": str(e)}, status=400)
+
+        # 7c. Event-Driven Bot Trader Control Endpoints
+        if path == "/api/bot/start":
+            return self._send_json(bot_trader_engine.start())
+        if path == "/api/bot/stop":
+            return self._send_json(bot_trader_engine.stop())
+        if path == "/api/bot/tick":
+            force_refresh = bool(payload.get("forceRefresh", False))
+            try:
+                return self._send_json(bot_trader_engine.run_tick(force_refresh=force_refresh))
+            except Exception as e:
+                return self._send_json({"error": str(e)}, status=500)
+        if path == "/api/bot/config":
+            try:
+                return self._send_json(bot_trader_engine.update_config(payload or {}))
+            except Exception as e:
+                return self._send_json({"error": str(e)}, status=400)
+        if path == "/api/bot/order":
+            try:
+                res = bot_trader_engine.submit_manual_order(payload or {})
+                status = 200 if res.get("ok", True) else 400
+                return self._send_json(res, status=status)
+            except Exception as e:
+                return self._send_json({"error": str(e)}, status=400)
+        if path == "/api/bot/close":
+            symbol = str(payload.get("symbol", ""))
+            reason = str(payload.get("reason", "MANUAL_CLOSE"))
+            try:
+                res = bot_trader_engine.close_position(symbol, reason=reason)
+                status = 200 if res.get("ok", True) else 400
+                return self._send_json(res, status=status)
+            except Exception as e:
+                return self._send_json({"error": str(e)}, status=400)
+        if path == "/api/bot/flatten":
+            reason = str(payload.get("reason", "FLATTEN_ALL"))
+            try:
+                return self._send_json(bot_trader_engine.flatten_all(reason=reason))
+            except Exception as e:
+                return self._send_json({"error": str(e)}, status=500)
+        if path == "/api/bot/reset":
+            try:
+                init_cap = float(payload.get("initialCapital", 100000.0))
+            except Exception:
+                init_cap = 100000.0
+            try:
+                return self._send_json(bot_trader_engine.reset_paper_account(initial_capital=init_cap))
+            except Exception as e:
+                return self._send_json({"error": str(e)}, status=400)
+        if path == "/api/bot/backtest":
+            sym = quant_brain_diagnostics.sanitize_ticker(payload.get("symbol", "SPY"))
+            if not sym:
+                return self._send_json({"error": "Invalid ticker symbol"}, status=400)
+            strategy_id = str(payload.get("strategyId", "composite_brain"))
+            range_str = str(payload.get("range", "1y"))
+            try:
+                init_cap = float(payload.get("initialCapital", 100000.0))
+            except Exception:
+                init_cap = 100000.0
+            try:
+                slip_bps = float(payload.get("slippageBps", 5.0))
+            except Exception:
+                slip_bps = 5.0
+            try:
+                return self._send_json(
+                    bot_trader_engine.run_backtest_validation(
+                        symbol=sym,
+                        strategy_id=strategy_id,
+                        range_str=range_str,
+                        initial_capital=init_cap,
+                        slippage_bps=slip_bps,
+                    )
+                )
+            except Exception as e:
+                return self._send_json({"error": str(e)}, status=502)
+
         # 8. Python Code Execution (Hardened Sandboxed Runner)
         if path in ["/api/python/run"]:
             script = payload.get("script", "main.py")
@@ -2844,8 +3032,10 @@ class QuantLabFullPythonHandler(BaseHTTPRequestHandler):
         return self._send_json({"error": f"POST route not found: {path}"}, status=404)
 
     def log_message(self, format, *args):
-        # Suppress noisy logs, keep cleanly formatted
-        sys.stderr.write(f"[{datetime.now().strftime('%H:%M:%S')}] Python Backend: {args[0]} {args[1]}\n")
+        msg = f"{args[0]} {args[1]}" if len(args) >= 2 else (format % args if args else str(format))
+        with _STDERR_LOCK:
+            sys.stderr.write(f"[{datetime.now().strftime('%H:%M:%S')}] Python Backend: {msg}\n")
+            sys.stderr.flush()
 
 
 def run_python_backend(port: int = 8000, host: str = "0.0.0.0"):
@@ -2854,7 +3044,7 @@ def run_python_backend(port: int = 8000, host: str = "0.0.0.0"):
     print("=" * 75)
     print(f"🚀 QUANTLAB INSTITUTIONAL PYTHON BACKEND LISTENING ON http://{host}:{port}")
     print(f"   Python Version: {sys.version.split()[0]} | Process PID: {os.getpid()}")
-    print("   Endpoints: /api/stock/*, /api/market/*, /api/ai/*, /api/portfolio/*, /api/python/*")
+    print("   Endpoints: /api/stock/*, /api/market/*, /api/ai/*, /api/brain/*, /api/bot/*, /api/portfolio/*, /api/python/*")
     print("=" * 75)
     try:
         server.serve_forever()

@@ -1,0 +1,1757 @@
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  AlertTriangle,
+  Bot,
+  Brain,
+  CheckCircle2,
+  FlaskConical,
+  History,
+  Layers,
+  Pause,
+  Play,
+  RefreshCw,
+  RotateCcw,
+  Send,
+  ShieldAlert,
+  SlidersHorizontal,
+  Square,
+  StepForward,
+  X,
+} from 'lucide-react';
+import {
+  Area,
+  CartesianGrid,
+  ComposedChart,
+  Line,
+  LineChart,
+  ReferenceLine,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from 'recharts';
+import {
+  BotBacktestResponse,
+  BotConfig,
+  BotHistoryResponse,
+  BotStatusResponse,
+  closeBotPosition,
+  flattenBotPositions,
+  getBotHistory,
+  getBotStatus,
+  resetBotPaperAccount,
+  runBotBacktest,
+  runBotTick,
+  startBot,
+  stopBot,
+  submitBotOrder,
+  updateBotConfig,
+} from '../../services/botTraderService';
+
+interface BotTraderViewProps {
+  selectedTicker?: string;
+  onSelectTicker?: (ticker: string) => void;
+  onNavigateToBrain?: () => void;
+}
+
+type BotSubTab = 'positions' | 'events' | 'trades' | 'backtest';
+type EventFilter = 'ALL' | 'MARKET' | 'SIGNAL' | 'ORDER' | 'FILL';
+
+const sanitizeTicker = (raw: string): string =>
+  raw
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9.\-^]/g, '')
+    .slice(0, 12);
+
+const parseWatchlist = (raw: string): string[] => {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const token of raw.split(/[\s,;]+/)) {
+    const sym = sanitizeTicker(token);
+    if (sym && !seen.has(sym)) {
+      seen.add(sym);
+      out.push(sym);
+      if (out.length >= 20) break;
+    }
+  }
+  return out;
+};
+
+const fmtNum = (val: number | undefined | null, digits = 2): string => {
+  if (val === undefined || val === null || !Number.isFinite(val)) return '—';
+  return val.toFixed(digits);
+};
+
+const fmtUsd = (val: number | undefined | null, digits = 2): string => {
+  if (val === undefined || val === null || !Number.isFinite(val)) return '—';
+  return `${val < 0 ? '-' : ''}$${Math.abs(val).toLocaleString(undefined, {
+    minimumFractionDigits: digits,
+    maximumFractionDigits: digits,
+  })}`;
+};
+
+const fmtSignedUsd = (val: number | undefined | null, digits = 2): string => {
+  if (val === undefined || val === null || !Number.isFinite(val)) return '—';
+  const sign = val > 0 ? '+' : val < 0 ? '-' : '';
+  return `${sign}$${Math.abs(val).toLocaleString(undefined, {
+    minimumFractionDigits: digits,
+    maximumFractionDigits: digits,
+  })}`;
+};
+
+const fmtPct = (val: number | undefined | null, digits = 2): string => {
+  if (val === undefined || val === null || !Number.isFinite(val)) return '—';
+  return `${val >= 0 ? '+' : ''}${val.toFixed(digits)}%`;
+};
+
+const fmtTime = (iso?: string | null): string => {
+  if (!iso) return '—';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  return d.toLocaleString(undefined, {
+    month: 'short',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+  });
+};
+
+export const BotTraderView: React.FC<BotTraderViewProps> = ({
+  selectedTicker,
+  onSelectTicker,
+  onNavigateToBrain,
+}) => {
+  const [status, setStatus] = useState<BotStatusResponse | null>(null);
+  const [history, setHistory] = useState<BotHistoryResponse | null>(null);
+  const [loading, setLoading] = useState<boolean>(true);
+  const [busyAction, setBusyAction] = useState<string | null>(null);
+  const [banner, setBanner] = useState<{ kind: 'error' | 'ok' | 'warn'; text: string } | null>(null);
+
+  const [subTab, setSubTab] = useState<BotSubTab>('positions');
+  const [eventFilter, setEventFilter] = useState<EventFilter>('ALL');
+  const [showConfig, setShowConfig] = useState<boolean>(false);
+
+  // Inline confirmation states (no window.alert/confirm)
+  const [confirmLive, setConfirmLive] = useState<boolean>(false);
+  const [confirmFlatten, setConfirmFlatten] = useState<boolean>(false);
+  const [confirmReset, setConfirmReset] = useState<boolean>(false);
+  const [resetCapitalInput, setResetCapitalInput] = useState<string>('100000');
+
+  // Config form state
+  const [cfgDirty, setCfgDirty] = useState<boolean>(false);
+  const [watchlistText, setWatchlistText] = useState<string>('');
+  const [strategyId, setStrategyId] = useState<string>('composite_brain');
+  const [pollIntervalSec, setPollIntervalSec] = useState<number>(60);
+  const [maxPositionPct, setMaxPositionPct] = useState<number>(10);
+  const [maxOpenPositions, setMaxOpenPositions] = useState<number>(5);
+  const [dailyLossLimitPct, setDailyLossLimitPct] = useState<number>(3);
+  const [stopAtrMult, setStopAtrMult] = useState<number>(2);
+  const [takeProfitAtrMult, setTakeProfitAtrMult] = useState<number>(3);
+  const [slippageBps, setSlippageBps] = useState<number>(5);
+  const [allowShort, setAllowShort] = useState<boolean>(false);
+  const [autoLearningFeedback, setAutoLearningFeedback] = useState<boolean>(true);
+
+  // Manual order ticket
+  const [orderSymbol, setOrderSymbol] = useState<string>(sanitizeTicker(selectedTicker || 'SPY') || 'SPY');
+  const [orderDir, setOrderDir] = useState<'BUY' | 'SELL'>('BUY');
+  const [orderQty, setOrderQty] = useState<string>('10');
+  const [orderType, setOrderType] = useState<'MKT' | 'LMT'>('MKT');
+  const [orderLimit, setOrderLimit] = useState<string>('');
+
+  // Backtest state
+  const [btSymbol, setBtSymbol] = useState<string>(sanitizeTicker(selectedTicker || 'SPY') || 'SPY');
+  const [btStrategyId, setBtStrategyId] = useState<string>('composite_brain');
+  const [btRange, setBtRange] = useState<'6mo' | '1y' | '2y'>('1y');
+  const [btCapital, setBtCapital] = useState<string>('100000');
+  const [btSlippageBps, setBtSlippageBps] = useState<string>('5');
+  const [btLoading, setBtLoading] = useState<boolean>(false);
+  const [btResult, setBtResult] = useState<BotBacktestResponse | null>(null);
+  const [btError, setBtError] = useState<string | null>(null);
+
+  const syncFormFromConfig = useCallback((cfg: BotConfig) => {
+    setWatchlistText((cfg.watchlist || []).join(', '));
+    setStrategyId(cfg.strategyId || 'composite_brain');
+    setPollIntervalSec(cfg.pollIntervalSec ?? 60);
+    setMaxPositionPct(cfg.maxPositionPct ?? 10);
+    setMaxOpenPositions(cfg.maxOpenPositions ?? 5);
+    setDailyLossLimitPct(cfg.dailyLossLimitPct ?? 3);
+    setStopAtrMult(cfg.stopAtrMult ?? 2);
+    setTakeProfitAtrMult(cfg.takeProfitAtrMult ?? 3);
+    setSlippageBps(cfg.slippageBps ?? 5);
+    setAllowShort(Boolean(cfg.allowShort));
+    setAutoLearningFeedback(cfg.autoLearningFeedback !== false);
+    setCfgDirty(false);
+  }, []);
+
+  const loadStatus = useCallback(
+    async (opts?: { silent?: boolean; forceSyncCfg?: boolean }) => {
+      if (!opts?.silent) setLoading(true);
+      try {
+        const res = await getBotStatus();
+        setStatus(res);
+        if (res.config && (opts?.forceSyncCfg || !cfgDirty)) {
+          syncFormFromConfig(res.config);
+        }
+      } catch (err) {
+        if (!opts?.silent) {
+          setBanner({
+            kind: 'error',
+            text: err instanceof Error ? err.message : 'Unable to reach Bot Trader backend.',
+          });
+        }
+      } finally {
+        if (!opts?.silent) setLoading(false);
+      }
+    },
+    [cfgDirty, syncFormFromConfig]
+  );
+
+  const loadHistory = useCallback(async (type: EventFilter) => {
+    try {
+      const res = await getBotHistory(100, type);
+      setHistory(res);
+    } catch (err) {
+      setBanner({
+        kind: 'error',
+        text: err instanceof Error ? err.message : 'Failed to load event history.',
+      });
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadStatus({ forceSyncCfg: true });
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Poll every 15s ONLY while bot is actively running
+  useEffect(() => {
+    if (!status?.running) return;
+    const id = window.setInterval(() => {
+      void loadStatus({ silent: true });
+    }, 15000);
+    return () => window.clearInterval(id);
+  }, [status?.running, loadStatus]);
+
+  useEffect(() => {
+    if (subTab === 'events' || subTab === 'trades') {
+      void loadHistory(subTab === 'events' ? eventFilter : 'ALL');
+    }
+  }, [subTab, eventFilter, loadHistory]);
+
+  useEffect(() => {
+    const clean = sanitizeTicker(selectedTicker || '');
+    if (clean) {
+      setOrderSymbol(clean);
+      setBtSymbol(clean);
+    }
+  }, [selectedTicker]);
+
+  const handleToggleRun = async () => {
+    if (!status) return;
+    setBusyAction(status.running ? 'stop' : 'start');
+    setBanner(null);
+    try {
+      const res = status.running ? await stopBot() : await startBot();
+      if (!res.success) {
+        setBanner({ kind: 'error', text: res.error || 'Failed to change bot run state.' });
+      } else {
+        if (res.status) setStatus(res.status);
+        else await loadStatus({ silent: true });
+        setBanner({
+          kind: 'ok',
+          text: status.running ? 'Bot Trader paused.' : 'Bot Trader started.',
+        });
+      }
+    } catch (err) {
+      setBanner({ kind: 'error', text: err instanceof Error ? err.message : 'Action failed.' });
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleRunTick = async () => {
+    setBusyAction('tick');
+    setBanner(null);
+    try {
+      const res = await runBotTick(true);
+      if (!res.success) {
+        setBanner({ kind: 'error', text: res.error || 'Cycle failed.' });
+      } else {
+        if (res.status) setStatus(res.status);
+        else await loadStatus({ silent: true });
+        setBanner({
+          kind: res.killSwitchTriggered ? 'warn' : 'ok',
+          text: `Cycle #${res.tickNumber ?? status?.tickCount ?? 0} complete: ${res.symbolsChecked ?? 0} symbols, ${res.signalsGenerated ?? 0} signals, ${res.fillsExecuted ?? 0} fills.`,
+        });
+        if (subTab === 'events' || subTab === 'trades') {
+          void loadHistory(subTab === 'events' ? eventFilter : 'ALL');
+        }
+      }
+    } catch (err) {
+      setBanner({ kind: 'error', text: err instanceof Error ? err.message : 'Cycle execution failed.' });
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleSwitchMode = async (mode: 'PAPER' | 'LIVE') => {
+    if (mode === 'LIVE') {
+      if (!status?.broker?.configured) {
+        setBanner({
+          kind: 'warn',
+          text: 'Live broker keys are not configured on the server environment.',
+        });
+        return;
+      }
+      setConfirmLive(true);
+      return;
+    }
+    setBusyAction('mode');
+    setConfirmLive(false);
+    setBanner(null);
+    try {
+      const res = await updateBotConfig({ executionMode: 'PAPER', liveConfirmed: false });
+      if (!res.success) {
+        setBanner({ kind: 'error', text: res.error || 'Failed to switch to Paper mode.' });
+      } else {
+        if (res.status) setStatus(res.status);
+        setBanner({ kind: 'ok', text: 'Execution mode set to PAPER simulation.' });
+      }
+    } catch (err) {
+      setBanner({ kind: 'error', text: err instanceof Error ? err.message : 'Mode switch failed.' });
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleConfirmLiveMode = async () => {
+    setBusyAction('mode');
+    setBanner(null);
+    try {
+      const res = await updateBotConfig({ executionMode: 'LIVE', liveConfirmed: true });
+      if (!res.success) {
+        setBanner({ kind: 'error', text: res.error || 'Failed to enable Live mode.' });
+      } else {
+        if (res.status) setStatus(res.status);
+        setConfirmLive(false);
+        setBanner({ kind: 'warn', text: 'LIVE broker routing armed using server-side credentials.' });
+      }
+    } catch (err) {
+      setBanner({ kind: 'error', text: err instanceof Error ? err.message : 'Failed to enable Live mode.' });
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleSaveConfig = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const watchlist = parseWatchlist(watchlistText);
+    if (watchlist.length === 0) {
+      setBanner({ kind: 'error', text: 'Watchlist must contain at least one valid ticker.' });
+      return;
+    }
+    const clampedPoll = Math.max(15, Math.min(300, Math.round(pollIntervalSec || 60)));
+    setBusyAction('config');
+    setBanner(null);
+    try {
+      const res = await updateBotConfig({
+        watchlist,
+        strategyId,
+        pollIntervalSec: clampedPoll,
+        maxPositionPct: Math.max(1, Math.min(50, Number(maxPositionPct) || 10)),
+        maxOpenPositions: Math.max(1, Math.min(20, Math.round(Number(maxOpenPositions) || 5))),
+        dailyLossLimitPct: Math.max(0.5, Math.min(25, Number(dailyLossLimitPct) || 3)),
+        stopAtrMult: Math.max(0.5, Math.min(10, Number(stopAtrMult) || 2)),
+        takeProfitAtrMult: Math.max(0.5, Math.min(15, Number(takeProfitAtrMult) || 3)),
+        slippageBps: Math.max(0, Math.min(100, Number(slippageBps) || 5)),
+        allowShort,
+        autoLearningFeedback,
+      });
+      if (!res.success) {
+        setBanner({ kind: 'error', text: res.error || 'Failed to save configuration.' });
+      } else {
+        if (res.status) {
+          setStatus(res.status);
+          syncFormFromConfig(res.status.config);
+        }
+        setBanner({ kind: 'ok', text: 'Bot strategy and risk configuration saved.' });
+      }
+    } catch (err) {
+      setBanner({ kind: 'error', text: err instanceof Error ? err.message : 'Save failed.' });
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleManualOrder = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const sym = sanitizeTicker(orderSymbol);
+    const qty = Math.floor(Number(orderQty));
+    if (!sym || !Number.isFinite(qty) || qty <= 0) {
+      setBanner({ kind: 'error', text: 'Enter a valid symbol and positive integer quantity.' });
+      return;
+    }
+    const lmtVal = orderType === 'LMT' ? Number(orderLimit) : undefined;
+    if (orderType === 'LMT' && (!lmtVal || !Number.isFinite(lmtVal) || lmtVal <= 0)) {
+      setBanner({ kind: 'error', text: 'Enter a valid limit price for LMT orders.' });
+      return;
+    }
+    setBusyAction('order');
+    setBanner(null);
+    try {
+      const res = await submitBotOrder({
+        symbol: sym,
+        direction: orderDir,
+        quantity: qty,
+        orderType,
+        limitPrice: lmtVal,
+        strategyId,
+      });
+      if (!res.success) {
+        setBanner({ kind: 'error', text: res.error || 'Order rejected.' });
+      } else {
+        if (res.status) setStatus(res.status);
+        else await loadStatus({ silent: true });
+        setBanner({ kind: 'ok', text: `${orderDir} ${qty} ${sym} (${orderType}) submitted.` });
+        if (subTab === 'events') void loadHistory(eventFilter);
+      }
+    } catch (err) {
+      setBanner({ kind: 'error', text: err instanceof Error ? err.message : 'Order failed.' });
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleClosePosition = async (symbol: string) => {
+    setBusyAction(`close:${symbol}`);
+    setBanner(null);
+    try {
+      const res = await closeBotPosition(symbol, 'MANUAL_CLOSE');
+      if (!res.success) {
+        setBanner({ kind: 'error', text: res.error || `Failed to close ${symbol}.` });
+      } else {
+        if (res.status) setStatus(res.status);
+        setBanner({ kind: 'ok', text: `Closed ${symbol} position.` });
+        void loadHistory('ALL');
+      }
+    } catch (err) {
+      setBanner({ kind: 'error', text: err instanceof Error ? err.message : 'Close failed.' });
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleFlattenAll = async () => {
+    setBusyAction('flatten');
+    setConfirmFlatten(false);
+    setBanner(null);
+    try {
+      const res = await flattenBotPositions('MANUAL_FLATTEN');
+      if (!res.success) {
+        setBanner({ kind: 'error', text: res.error || 'Flatten failed.' });
+      } else {
+        if (res.status) setStatus(res.status);
+        setBanner({ kind: 'ok', text: 'All open positions flattened.' });
+        void loadHistory('ALL');
+      }
+    } catch (err) {
+      setBanner({ kind: 'error', text: err instanceof Error ? err.message : 'Flatten failed.' });
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleResetPaper = async () => {
+    const cap = Number(resetCapitalInput);
+    const safeCap = Number.isFinite(cap) && cap >= 1000 ? cap : 100000;
+    setBusyAction('reset');
+    setConfirmReset(false);
+    setBanner(null);
+    try {
+      const res = await resetBotPaperAccount(safeCap);
+      if (!res.success) {
+        setBanner({ kind: 'error', text: res.error || 'Paper reset failed.' });
+      } else {
+        if (res.status) {
+          setStatus(res.status);
+          syncFormFromConfig(res.status.config);
+        }
+        setHistory(null);
+        setBanner({ kind: 'ok', text: `Paper account reset to ${fmtUsd(safeCap, 0)}.` });
+      }
+    } catch (err) {
+      setBanner({ kind: 'error', text: err instanceof Error ? err.message : 'Reset failed.' });
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleRunBacktest = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const sym = sanitizeTicker(btSymbol);
+    if (!sym) {
+      setBtError('Enter a valid ticker symbol.');
+      return;
+    }
+    const cap = Number(btCapital);
+    const slip = Number(btSlippageBps);
+    setBtLoading(true);
+    setBtError(null);
+    try {
+      const res = await runBotBacktest({
+        symbol: sym,
+        strategyId: btStrategyId,
+        range: btRange,
+        initialCapital: Number.isFinite(cap) && cap >= 1000 ? cap : 100000,
+        slippageBps: Number.isFinite(slip) && slip >= 0 ? slip : 5,
+      });
+      if (!res.success || res.error) {
+        setBtError(res.error || 'Backtest failed.');
+        setBtResult(null);
+      } else {
+        setBtResult(res);
+      }
+    } catch (err) {
+      setBtError(err instanceof Error ? err.message : 'Backtest request failed.');
+      setBtResult(null);
+    } finally {
+      setBtLoading(false);
+    }
+  };
+
+  const equityChartData = useMemo(() => {
+    const raw = status?.equityCurve || [];
+    return raw.map((p) => ({
+      timestamp: p.timestamp,
+      label: p.timestamp ? new Date(p.timestamp).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) : '',
+      equity: p.equity,
+      drawdownPct: p.drawdownPct ?? p.drawdown_pct ?? 0,
+    }));
+  }, [status?.equityCurve]);
+
+  const closedTrades = useMemo(() => {
+    if (history?.closedTrades && history.closedTrades.length > 0) return history.closedTrades;
+    return status?.recentClosedTrades || [];
+  }, [history?.closedTrades, status?.recentClosedTrades]);
+
+  const mode = status?.executionMode || status?.config?.executionMode || 'PAPER';
+  const isLive = mode === 'LIVE';
+  const brokerConfigured = Boolean(status?.broker?.configured);
+
+  if (loading && !status) {
+    return (
+      <div className="border border-zinc-800 bg-zinc-950/70 rounded-lg p-10 text-center text-xs font-mono text-zinc-400">
+        Connecting to event-driven Bot Trader engine…
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-4">
+      {/* Control Bar */}
+      <div className="border border-zinc-800 bg-zinc-950/70 rounded-lg p-4 space-y-3">
+        <div className="flex flex-col xl:flex-row xl:items-center xl:justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-3">
+            <div className="flex items-center gap-2">
+              <Bot className="w-5 h-5 text-emerald-400" />
+              <h1 className="text-base font-semibold text-zinc-100">Bot Trader</h1>
+            </div>
+
+            <span
+              className={`px-2 py-0.5 rounded border text-[11px] font-mono font-medium ${
+                status?.killSwitchTriggered
+                  ? 'border-rose-500/50 bg-rose-500/10 text-rose-300'
+                  : status?.running
+                    ? 'border-emerald-500/50 bg-emerald-500/10 text-emerald-300'
+                    : 'border-zinc-700 bg-zinc-900 text-zinc-300'
+              }`}
+            >
+              {status?.killSwitchTriggered
+                ? 'KILL-SWITCH HALTED'
+                : status?.running
+                  ? 'RUNNING'
+                  : 'PAUSED'}
+            </span>
+
+            <div className="inline-flex border border-zinc-700 rounded overflow-hidden text-[11px] font-mono">
+              <button
+                type="button"
+                disabled={busyAction === 'mode'}
+                onClick={() => void handleSwitchMode('PAPER')}
+                className={`px-2.5 py-1 ${!isLive ? 'bg-zinc-800 text-zinc-100 font-semibold' : 'text-zinc-400 hover:bg-zinc-900'}`}
+              >
+                PAPER
+              </button>
+              <button
+                type="button"
+                disabled={busyAction === 'mode' || !brokerConfigured}
+                onClick={() => void handleSwitchMode('LIVE')}
+                title={brokerConfigured ? 'Switch to server-configured broker' : 'No live broker credentials configured on server'}
+                className={`px-2.5 py-1 border-l border-zinc-700 ${
+                  isLive
+                    ? 'bg-amber-500/20 text-amber-300 font-semibold'
+                    : brokerConfigured
+                      ? 'text-zinc-400 hover:bg-zinc-900'
+                      : 'text-zinc-600 cursor-not-allowed'
+                }`}
+              >
+                LIVE
+              </button>
+            </div>
+
+            <span className="text-[11px] font-mono text-zinc-500 tabular-nums">
+              Broker: <span className="text-zinc-300">{status?.broker?.provider || 'Alpaca'}</span>
+              {brokerConfigured
+                ? ` (${status?.broker?.endpointLabel || 'configured'}${status?.broker?.keyHint ? ` · ${status.broker.keyHint}` : ''})`
+                : ' (unconfigured)'}
+            </span>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={busyAction !== null}
+              onClick={() => void handleToggleRun()}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded border text-xs font-medium disabled:opacity-50 ${
+                status?.running
+                  ? 'border-amber-500/40 bg-amber-500/10 text-amber-300 hover:bg-amber-500/20'
+                  : 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300 hover:bg-emerald-500/20'
+              }`}
+            >
+              {status?.running ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
+              <span>{status?.running ? 'Pause Bot' : 'Start Bot'}</span>
+            </button>
+
+            <button
+              type="button"
+              disabled={busyAction !== null}
+              onClick={() => void handleRunTick()}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded border border-zinc-700 bg-zinc-900 text-zinc-200 hover:bg-zinc-800 text-xs font-medium disabled:opacity-50"
+            >
+              <StepForward className="w-3.5 h-3.5" />
+              <span>{busyAction === 'tick' ? 'Running…' : 'Run One Cycle'}</span>
+            </button>
+
+            <button
+              type="button"
+              disabled={busyAction !== null}
+              onClick={() => {
+                setConfirmFlatten((v) => !v);
+                setConfirmReset(false);
+              }}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded border border-rose-500/40 bg-rose-500/10 text-rose-300 hover:bg-rose-500/20 text-xs font-medium disabled:opacity-50"
+            >
+              <Square className="w-3 h-3" />
+              <span>Flatten All</span>
+            </button>
+
+            <button
+              type="button"
+              disabled={busyAction !== null}
+              onClick={() => {
+                setConfirmReset((v) => !v);
+                setConfirmFlatten(false);
+              }}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded border border-zinc-700 text-zinc-300 hover:bg-zinc-900 text-xs font-medium disabled:opacity-50"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              <span>Reset Paper</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setShowConfig((v) => !v)}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded border text-xs font-medium ${
+                showConfig
+                  ? 'border-zinc-500 bg-zinc-800 text-zinc-100'
+                  : 'border-zinc-700 text-zinc-300 hover:bg-zinc-900'
+              }`}
+            >
+              <SlidersHorizontal className="w-3.5 h-3.5" />
+              <span>Config</span>
+            </button>
+
+            {onNavigateToBrain && (
+              <button
+                type="button"
+                onClick={onNavigateToBrain}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded border border-zinc-700 text-zinc-300 hover:bg-zinc-900 text-xs font-medium"
+              >
+                <Brain className="w-3.5 h-3.5 text-emerald-400" />
+                <span>Trader Brain</span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() => void loadStatus({ silent: false })}
+              title="Refresh status"
+              className="p-1.5 rounded border border-zinc-700 text-zinc-400 hover:text-zinc-200 hover:bg-zinc-900"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+            </button>
+          </div>
+        </div>
+
+        {/* Inline meta row */}
+        <div className="flex flex-wrap items-center gap-x-5 gap-y-1 text-[11px] font-mono text-zinc-500 tabular-nums pt-2 border-t border-zinc-800/80">
+          <span>Strategy: <strong className="text-zinc-300">{status?.config?.strategyId || '—'}</strong></span>
+          <span>Ticks: <strong className="text-zinc-300">{status?.tickCount ?? 0}</strong></span>
+          <span>Last Cycle: <strong className="text-zinc-300">{fmtTime(status?.lastTickAt)}</strong></span>
+          <span>Poll: <strong className="text-zinc-300">{status?.config?.pollIntervalSec ?? 60}s</strong></span>
+          <span>Watchlist: <strong className="text-zinc-300">{(status?.config?.watchlist || []).length} symbols</strong></span>
+        </div>
+
+        {/* Inline Confirmation Banners */}
+        {confirmLive && (
+          <div className="border border-amber-500/50 bg-amber-950/30 rounded px-3 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-200">
+            <div className="flex items-center gap-2">
+              <AlertTriangle className="w-4 h-4 shrink-0 text-amber-400" />
+              <span>
+                Enable <strong>LIVE</strong> broker routing on server-configured {status?.broker?.provider || 'broker'} ({status?.broker?.endpointLabel || 'configured'})? Real orders will be submitted.
+              </span>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => void handleConfirmLiveMode()}
+                disabled={busyAction === 'mode'}
+                className="px-2.5 py-1 rounded bg-amber-500/20 border border-amber-400/60 text-amber-200 hover:bg-amber-500/30 font-medium"
+              >
+                Confirm Live
+              </button>
+              <button
+                type="button"
+                onClick={() => setConfirmLive(false)}
+                className="px-2.5 py-1 rounded border border-zinc-700 text-zinc-300 hover:bg-zinc-900"
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
+        )}
+
+        {confirmFlatten && (
+          <div className="border border-rose-500/50 bg-rose-950/30 rounded px-3 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-rose-200">
+            <span>Close all {status?.positions?.length ?? 0} open positions at market?</span>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => void handleFlattenAll()}
+                disabled={busyAction === 'flatten'}
+                className="px-2.5 py-1 rounded bg-rose-500/20 border border-rose-400/60 text-rose-200 hover:bg-rose-500/30 font-medium"
+              >
+                Confirm Flatten
+              </button>
+              <button
+                type="button"
+                onClick={() => setConfirmFlatten(false)}
+                className="px-2.5 py-1 rounded border border-zinc-700 text-zinc-300 hover:bg-zinc-900"
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
+        )}
+
+        {confirmReset && (
+          <div className="border border-zinc-700 bg-zinc-900/80 rounded px-3 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-zinc-200">
+            <div className="flex items-center gap-2">
+              <span>Reset paper account ledger and starting equity to:</span>
+              <input
+                type="number"
+                min={1000}
+                step={1000}
+                value={resetCapitalInput}
+                onChange={(e) => setResetCapitalInput(e.target.value)}
+                className="w-28 bg-zinc-950 border border-zinc-700 rounded px-2 py-1 font-mono text-zinc-100 tabular-nums"
+              />
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => void handleResetPaper()}
+                disabled={busyAction === 'reset'}
+                className="px-2.5 py-1 rounded bg-rose-500/20 border border-rose-500/50 text-rose-200 hover:bg-rose-500/30 font-medium"
+              >
+                Confirm Reset
+              </button>
+              <button
+                type="button"
+                onClick={() => setConfirmReset(false)}
+                className="px-2.5 py-1 rounded border border-zinc-700 text-zinc-300 hover:bg-zinc-900"
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
+        )}
+
+        {status?.killSwitchTriggered && (
+          <div className="border border-rose-500/50 bg-rose-950/40 rounded px-3 py-2 text-xs text-rose-200 flex items-center gap-2">
+            <ShieldAlert className="w-4 h-4 shrink-0 text-rose-400" />
+            <span>
+              <strong>Daily Loss Kill-Switch Triggered:</strong> {status.killSwitchReason || 'Trading halted for risk protection.'}
+            </span>
+          </div>
+        )}
+
+        {status?.lastError && (
+          <div className="border border-amber-500/40 bg-amber-950/20 rounded px-3 py-2 text-xs text-amber-300">
+            Last engine error: {status.lastError}
+          </div>
+        )}
+
+        {banner && (
+          <div
+            className={`rounded px-3 py-2 text-xs flex items-center justify-between gap-2 border ${
+              banner.kind === 'error'
+                ? 'border-rose-500/40 bg-rose-950/30 text-rose-300'
+                : banner.kind === 'warn'
+                  ? 'border-amber-500/40 bg-amber-950/30 text-amber-200'
+                  : 'border-emerald-500/40 bg-emerald-950/30 text-emerald-300'
+            }`}
+          >
+            <div className="flex items-center gap-2">
+              {banner.kind === 'ok' ? (
+                <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+              ) : (
+                <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+              )}
+              <span>{banner.text}</span>
+            </div>
+            <button type="button" onClick={() => setBanner(null)} className="text-current opacity-70 hover:opacity-100">
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
+      </div>
+
+      {/* KPI Strip */}
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
+        <div className="border border-zinc-800 bg-zinc-950/70 rounded-lg p-3">
+          <div className="text-[11px] text-zinc-500 font-medium">Portfolio Equity</div>
+          <div className="mt-1 text-lg font-mono font-semibold text-zinc-100 tabular-nums">
+            {fmtUsd(status?.portfolio?.equity, 2)}
+          </div>
+          <div className={`text-[11px] font-mono tabular-nums ${(status?.portfolio?.totalReturnPct ?? 0) >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+            {fmtPct(status?.portfolio?.totalReturnPct, 2)} total
+          </div>
+        </div>
+
+        <div className="border border-zinc-800 bg-zinc-950/70 rounded-lg p-3">
+          <div className="text-[11px] text-zinc-500 font-medium">Cash / Invested</div>
+          <div className="mt-1 text-lg font-mono font-semibold text-zinc-100 tabular-nums">
+            {fmtUsd(status?.portfolio?.cash, 2)}
+          </div>
+          <div className="text-[11px] font-mono text-zinc-400 tabular-nums">
+            Mkt Val: {fmtUsd(status?.portfolio?.marketValue, 2)}
+          </div>
+        </div>
+
+        <div className="border border-zinc-800 bg-zinc-950/70 rounded-lg p-3">
+          <div className="text-[11px] text-zinc-500 font-medium">Realized / Unrealized P&amp;L</div>
+          <div className={`mt-1 text-lg font-mono font-semibold tabular-nums ${(status?.portfolio?.realizedPnl ?? 0) >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+            {fmtSignedUsd(status?.portfolio?.realizedPnl, 2)}
+          </div>
+          <div className={`text-[11px] font-mono tabular-nums ${(status?.portfolio?.unrealizedPnl ?? 0) >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+            Open: {fmtSignedUsd(status?.portfolio?.unrealizedPnl, 2)}
+          </div>
+        </div>
+
+        <div className="border border-zinc-800 bg-zinc-950/70 rounded-lg p-3">
+          <div className="text-[11px] text-zinc-500 font-medium">Sharpe / Sortino / Calmar</div>
+          <div className="mt-1 text-lg font-mono font-semibold text-zinc-100 tabular-nums">
+            {fmtNum(status?.metrics?.sharpe, 2)}
+          </div>
+          <div className="text-[11px] font-mono text-zinc-400 tabular-nums">
+            Srt {fmtNum(status?.metrics?.sortino, 2)} · Clm {fmtNum(status?.metrics?.calmar, 2)}
+          </div>
+        </div>
+
+        <div className="border border-zinc-800 bg-zinc-950/70 rounded-lg p-3">
+          <div className="text-[11px] text-zinc-500 font-medium">Max DD / Win Rate / VaR95</div>
+          <div className="mt-1 text-lg font-mono font-semibold text-rose-400 tabular-nums">
+            -{fmtNum(Math.abs(status?.metrics?.maxDrawdownPct ?? 0), 2)}%
+            <span className="text-[11px] text-zinc-500 font-normal ml-1.5">
+              ({status?.metrics?.maxDrawdownDuration ?? 0} bars)
+            </span>
+          </div>
+          <div className="text-[11px] font-mono text-zinc-400 tabular-nums">
+            WR {fmtNum(status?.metrics?.winRatePct, 0)}% · PF {fmtNum(status?.metrics?.profitFactor, 2)} · VaR {fmtUsd(status?.metrics?.dailyVar95, 0)}
+          </div>
+        </div>
+      </div>
+
+      {/* Collapsible Strategy & Risk Configuration */}
+      {showConfig && (
+        <form onSubmit={handleSaveConfig} className="border border-zinc-800 bg-zinc-950/70 rounded-lg p-4 space-y-3">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2 text-sm font-semibold text-zinc-100">
+              <SlidersHorizontal className="w-4 h-4 text-emerald-400" />
+              <span>Strategy &amp; Risk Configuration</span>
+            </div>
+            <div className="text-[11px] font-mono text-zinc-500 tabular-nums">
+              Commissions: {fmtUsd(status?.portfolio?.totalCommissions, 2)} · Slippage: {fmtUsd(status?.portfolio?.totalSlippage, 2)}
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+            <label className="md:col-span-2 block">
+              <span className="text-zinc-400 block mb-1">Watchlist (comma-separated, max 20)</span>
+              <input
+                type="text"
+                value={watchlistText}
+                onChange={(e) => {
+                  setWatchlistText(e.target.value.toUpperCase());
+                  setCfgDirty(true);
+                }}
+                placeholder="SPY, QQQ, AAPL, NVDA, MSFT"
+                className="w-full bg-zinc-900 border border-zinc-700 rounded px-2.5 py-1.5 font-mono text-zinc-100 focus:outline-none focus:border-emerald-500"
+              />
+            </label>
+
+            <label className="block">
+              <span className="text-zinc-400 block mb-1">Strategy</span>
+              <select
+                value={strategyId}
+                onChange={(e) => {
+                  setStrategyId(e.target.value);
+                  setCfgDirty(true);
+                }}
+                className="w-full bg-zinc-900 border border-zinc-700 rounded px-2.5 py-1.5 font-mono text-zinc-100 focus:outline-none focus:border-emerald-500"
+              >
+                {(status?.strategies || [
+                  { id: 'composite_brain', name: 'Composite Brain', description: '' },
+                  { id: 'ma_cross', name: 'MA Crossover', description: '' },
+                  { id: 'mean_reversion_z', name: 'Mean Reversion Z-Score', description: '' },
+                  { id: 'lagged_forecast', name: 'Lagged Logistic Forecast', description: '' },
+                ]).map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            <label className="block">
+              <span className="text-zinc-400 block mb-1">Poll Interval (15–300s)</span>
+              <input
+                type="number"
+                min={15}
+                max={300}
+                value={pollIntervalSec}
+                onChange={(e) => {
+                  setPollIntervalSec(Number(e.target.value));
+                  setCfgDirty(true);
+                }}
+                className="w-full bg-zinc-900 border border-zinc-700 rounded px-2.5 py-1.5 font-mono text-zinc-100 tabular-nums focus:outline-none focus:border-emerald-500"
+              />
+            </label>
+
+            <label className="block">
+              <span className="text-zinc-400 block mb-1">Max Position (%)</span>
+              <input
+                type="number"
+                min={1}
+                max={50}
+                step={0.5}
+                value={maxPositionPct}
+                onChange={(e) => {
+                  setMaxPositionPct(Number(e.target.value));
+                  setCfgDirty(true);
+                }}
+                className="w-full bg-zinc-900 border border-zinc-700 rounded px-2.5 py-1.5 font-mono text-zinc-100 tabular-nums"
+              />
+            </label>
+
+            <label className="block">
+              <span className="text-zinc-400 block mb-1">Max Open Positions</span>
+              <input
+                type="number"
+                min={1}
+                max={20}
+                value={maxOpenPositions}
+                onChange={(e) => {
+                  setMaxOpenPositions(Number(e.target.value));
+                  setCfgDirty(true);
+                }}
+                className="w-full bg-zinc-900 border border-zinc-700 rounded px-2.5 py-1.5 font-mono text-zinc-100 tabular-nums"
+              />
+            </label>
+
+            <label className="block">
+              <span className="text-zinc-400 block mb-1">Daily Loss Limit (%)</span>
+              <input
+                type="number"
+                min={0.5}
+                max={25}
+                step={0.5}
+                value={dailyLossLimitPct}
+                onChange={(e) => {
+                  setDailyLossLimitPct(Number(e.target.value));
+                  setCfgDirty(true);
+                }}
+                className="w-full bg-zinc-900 border border-zinc-700 rounded px-2.5 py-1.5 font-mono text-zinc-100 tabular-nums"
+              />
+            </label>
+
+            <label className="block">
+              <span className="text-zinc-400 block mb-1">Slippage (bps)</span>
+              <input
+                type="number"
+                min={0}
+                max={100}
+                step={1}
+                value={slippageBps}
+                onChange={(e) => {
+                  setSlippageBps(Number(e.target.value));
+                  setCfgDirty(true);
+                }}
+                className="w-full bg-zinc-900 border border-zinc-700 rounded px-2.5 py-1.5 font-mono text-zinc-100 tabular-nums"
+              />
+            </label>
+
+            <label className="block">
+              <span className="text-zinc-400 block mb-1">ATR Stop Multiplier</span>
+              <input
+                type="number"
+                min={0.5}
+                max={10}
+                step={0.25}
+                value={stopAtrMult}
+                onChange={(e) => {
+                  setStopAtrMult(Number(e.target.value));
+                  setCfgDirty(true);
+                }}
+                className="w-full bg-zinc-900 border border-zinc-700 rounded px-2.5 py-1.5 font-mono text-zinc-100 tabular-nums"
+              />
+            </label>
+
+            <label className="block">
+              <span className="text-zinc-400 block mb-1">ATR Take-Profit Multiplier</span>
+              <input
+                type="number"
+                min={0.5}
+                max={15}
+                step={0.25}
+                value={takeProfitAtrMult}
+                onChange={(e) => {
+                  setTakeProfitAtrMult(Number(e.target.value));
+                  setCfgDirty(true);
+                }}
+                className="w-full bg-zinc-900 border border-zinc-700 rounded px-2.5 py-1.5 font-mono text-zinc-100 tabular-nums"
+              />
+            </label>
+
+            <div className="flex flex-col justify-end gap-2 pb-1">
+              <label className="inline-flex items-center gap-2 cursor-pointer text-zinc-300">
+                <input
+                  type="checkbox"
+                  checked={allowShort}
+                  onChange={(e) => {
+                    setAllowShort(e.target.checked);
+                    setCfgDirty(true);
+                  }}
+                  className="accent-emerald-500"
+                />
+                <span>Allow Short Entries</span>
+              </label>
+              <label className="inline-flex items-center gap-2 cursor-pointer text-zinc-300">
+                <input
+                  type="checkbox"
+                  checked={autoLearningFeedback}
+                  onChange={(e) => {
+                    setAutoLearningFeedback(e.target.checked);
+                    setCfgDirty(true);
+                  }}
+                  className="accent-emerald-500"
+                />
+                <span>Feed Closed Trades to Brain</span>
+              </label>
+            </div>
+
+            <div className="flex items-end justify-end">
+              <button
+                type="submit"
+                disabled={busyAction === 'config'}
+                className="px-4 py-1.5 rounded border border-emerald-500/40 bg-emerald-500/10 text-emerald-300 hover:bg-emerald-500/20 font-medium disabled:opacity-50"
+              >
+                {busyAction === 'config' ? 'Saving…' : 'Save Config'}
+              </button>
+            </div>
+          </div>
+        </form>
+      )}
+
+      {/* Equity Curve & Drawdown Chart */}
+      <div className="border border-zinc-800 bg-zinc-950/70 rounded-lg p-4">
+        <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+          <div>
+            <h2 className="text-sm font-semibold text-zinc-100">Equity Curve &amp; Drawdown</h2>
+            <p className="text-xs text-zinc-500 font-mono tabular-nums">
+              Commissions: {fmtUsd(status?.portfolio?.totalCommissions, 2)} · Slippage: {fmtUsd(status?.portfolio?.totalSlippage, 2)} · Closed Trades: {status?.metrics?.closedTradeCount ?? 0}
+            </p>
+          </div>
+        </div>
+
+        {equityChartData.length > 1 ? (
+          <div className="h-60 w-full">
+            <ResponsiveContainer width="100%" height="100%">
+              <ComposedChart data={equityChartData} margin={{ top: 8, right: 16, left: 0, bottom: 0 }}>
+                <CartesianGrid stroke="#27272a" strokeDasharray="3 3" vertical={false} />
+                <XAxis
+                  dataKey="label"
+                  tick={{ fill: '#71717a', fontSize: 10, fontFamily: 'monospace' }}
+                  minTickGap={30}
+                />
+                <YAxis
+                  yAxisId="eq"
+                  domain={['auto', 'auto']}
+                  tick={{ fill: '#71717a', fontSize: 10, fontFamily: 'monospace' }}
+                  tickFormatter={(v) => `$${Math.round(Number(v) / 1000)}k`}
+                />
+                <YAxis
+                  yAxisId="dd"
+                  orientation="right"
+                  reversed
+                  domain={[0, 'auto']}
+                  tick={{ fill: '#71717a', fontSize: 10, fontFamily: 'monospace' }}
+                  tickFormatter={(v) => `-${Number(v).toFixed(1)}%`}
+                />
+                <Tooltip
+                  contentStyle={{
+                    backgroundColor: '#09090b',
+                    borderColor: '#27272a',
+                    fontSize: '11px',
+                    fontFamily: 'monospace',
+                  }}
+                  formatter={(value: unknown, name: string) =>
+                    name === 'equity'
+                      ? [fmtUsd(Number(value), 2), 'Equity']
+                      : [`-${fmtNum(Math.abs(Number(value)), 2)}%`, 'Drawdown']
+                  }
+                />
+                <ReferenceLine yAxisId="eq" y={status?.portfolio?.initialCapital ?? 100000} stroke="#52525b" strokeDasharray="4 4" />
+                <Area
+                  yAxisId="dd"
+                  type="monotone"
+                  dataKey="drawdownPct"
+                  stroke="#f43f5e"
+                  fill="#f43f5e"
+                  fillOpacity={0.14}
+                  strokeWidth={1}
+                  isAnimationActive={false}
+                />
+                <Line
+                  yAxisId="eq"
+                  type="monotone"
+                  dataKey="equity"
+                  stroke="#10b981"
+                  strokeWidth={1.8}
+                  dot={false}
+                  isAnimationActive={false}
+                />
+              </ComposedChart>
+            </ResponsiveContainer>
+          </div>
+        ) : (
+          <div className="border border-zinc-800/80 rounded p-8 text-center text-xs text-zinc-500">
+            Run at least two bot cycles (or start the bot) to plot the live equity curve and drawdown profile.
+          </div>
+        )}
+      </div>
+
+      {/* Sub-Tabs */}
+      <div className="border border-zinc-800 bg-zinc-950/70 rounded-lg overflow-hidden">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-800 px-3 py-2 bg-zinc-900/40">
+          <div className="flex flex-wrap items-center gap-1">
+            {(
+              [
+                { id: 'positions', label: `Open Positions (${status?.positions?.length ?? 0})`, icon: Layers },
+                { id: 'events', label: 'Event Queue Log', icon: History },
+                { id: 'trades', label: `Closed Trades (${closedTrades.length})`, icon: CheckCircle2 },
+                { id: 'backtest', label: 'Backtest Check', icon: FlaskConical },
+              ] as Array<{ id: BotSubTab; label: string; icon: React.ComponentType<{ className?: string }> }>
+            ).map(({ id, label, icon: Icon }) => (
+              <button
+                key={id}
+                type="button"
+                onClick={() => setSubTab(id)}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded text-xs font-medium transition-colors ${
+                  subTab === id
+                    ? 'bg-zinc-800 text-zinc-100 border border-zinc-700'
+                    : 'text-zinc-400 hover:text-zinc-200 hover:bg-zinc-900 border border-transparent'
+                }`}
+              >
+                <Icon className="w-3.5 h-3.5" />
+                <span>{label}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {/* Open Positions + Manual Order Ticket */}
+        {subTab === 'positions' && (
+          <div className="p-4 space-y-4">
+            <form onSubmit={handleManualOrder} className="border border-zinc-800 rounded p-3 bg-zinc-900/30">
+              <div className="flex flex-wrap items-end gap-2.5 text-xs">
+                <label className="block">
+                  <span className="text-zinc-500 block mb-1">Symbol</span>
+                  <input
+                    type="text"
+                    value={orderSymbol}
+                    onChange={(e) => setOrderSymbol(e.target.value.toUpperCase())}
+                    className="w-24 bg-zinc-950 border border-zinc-700 rounded px-2 py-1.5 font-mono text-zinc-100"
+                    placeholder="SPY"
+                  />
+                </label>
+                <label className="block">
+                  <span className="text-zinc-500 block mb-1">Side</span>
+                  <select
+                    value={orderDir}
+                    onChange={(e) => setOrderDir(e.target.value as 'BUY' | 'SELL')}
+                    className="bg-zinc-950 border border-zinc-700 rounded px-2 py-1.5 font-mono text-zinc-100"
+                  >
+                    <option value="BUY">BUY</option>
+                    <option value="SELL">SELL</option>
+                  </select>
+                </label>
+                <label className="block">
+                  <span className="text-zinc-500 block mb-1">Quantity</span>
+                  <input
+                    type="number"
+                    min={1}
+                    step={1}
+                    value={orderQty}
+                    onChange={(e) => setOrderQty(e.target.value)}
+                    className="w-20 bg-zinc-950 border border-zinc-700 rounded px-2 py-1.5 font-mono text-zinc-100 tabular-nums"
+                  />
+                </label>
+                <label className="block">
+                  <span className="text-zinc-500 block mb-1">Type</span>
+                  <select
+                    value={orderType}
+                    onChange={(e) => setOrderType(e.target.value as 'MKT' | 'LMT')}
+                    className="bg-zinc-950 border border-zinc-700 rounded px-2 py-1.5 font-mono text-zinc-100"
+                  >
+                    <option value="MKT">MKT</option>
+                    <option value="LMT">LMT</option>
+                  </select>
+                </label>
+                {orderType === 'LMT' && (
+                  <label className="block">
+                    <span className="text-zinc-500 block mb-1">Limit Price</span>
+                    <input
+                      type="number"
+                      min={0.01}
+                      step={0.01}
+                      value={orderLimit}
+                      onChange={(e) => setOrderLimit(e.target.value)}
+                      className="w-24 bg-zinc-950 border border-zinc-700 rounded px-2 py-1.5 font-mono text-zinc-100 tabular-nums"
+                      placeholder="0.00"
+                    />
+                  </label>
+                )}
+                <button
+                  type="submit"
+                  disabled={busyAction === 'order'}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded border border-emerald-500/40 bg-emerald-500/10 text-emerald-300 hover:bg-emerald-500/20 font-medium disabled:opacity-50"
+                >
+                  <Send className="w-3.5 h-3.5" />
+                  <span>{busyAction === 'order' ? 'Submitting…' : `Submit ${mode} Order`}</span>
+                </button>
+              </div>
+            </form>
+
+            <div className="overflow-x-auto border border-zinc-800 rounded">
+              <table className="w-full text-xs font-mono tabular-nums">
+                <thead className="bg-zinc-900/70 text-zinc-400 border-b border-zinc-800">
+                  <tr>
+                    <th className="text-left px-3 py-2 font-medium">Symbol</th>
+                    <th className="text-left px-3 py-2 font-medium">Side</th>
+                    <th className="text-right px-3 py-2 font-medium">Qty</th>
+                    <th className="text-right px-3 py-2 font-medium">Entry</th>
+                    <th className="text-right px-3 py-2 font-medium">Current</th>
+                    <th className="text-right px-3 py-2 font-medium">Stop / TP</th>
+                    <th className="text-right px-3 py-2 font-medium">Unrealized P&amp;L</th>
+                    <th className="text-left px-3 py-2 font-medium">Strategy</th>
+                    <th className="text-right px-3 py-2 font-medium">Action</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-zinc-800/70">
+                  {!status?.positions?.length ? (
+                    <tr>
+                      <td colSpan={9} className="px-3 py-6 text-center text-zinc-500 font-sans">
+                        No open positions. Run a cycle or submit a manual order above.
+                      </td>
+                    </tr>
+                  ) : (
+                    status.positions.map((pos) => (
+                      <tr key={pos.symbol} className="hover:bg-zinc-900/40">
+                        <td className="px-3 py-2">
+                          <button
+                            type="button"
+                            onClick={() => onSelectTicker?.(pos.symbol)}
+                            className="text-zinc-100 font-semibold hover:text-emerald-400"
+                          >
+                            {pos.symbol}
+                          </button>
+                        </td>
+                        <td className={`px-3 py-2 ${pos.side === 'LONG' ? 'text-emerald-400' : 'text-rose-400'}`}>
+                          {pos.side}
+                        </td>
+                        <td className="px-3 py-2 text-right text-zinc-200">{pos.quantity}</td>
+                        <td className="px-3 py-2 text-right text-zinc-300">{fmtUsd(pos.entryPrice, 2)}</td>
+                        <td className="px-3 py-2 text-right text-zinc-100">{fmtUsd(pos.currentPrice, 2)}</td>
+                        <td className="px-3 py-2 text-right text-zinc-400">
+                          {pos.stopLoss ? fmtNum(pos.stopLoss, 2) : '—'} / {pos.takeProfit ? fmtNum(pos.takeProfit, 2) : '—'}
+                        </td>
+                        <td className={`px-3 py-2 text-right ${pos.unrealizedPnl >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+                          {fmtSignedUsd(pos.unrealizedPnl, 2)} ({fmtPct(pos.unrealizedPnlPct, 2)})
+                        </td>
+                        <td className="px-3 py-2 text-zinc-400">{pos.strategyId || '—'}</td>
+                        <td className="px-3 py-2 text-right">
+                          <button
+                            type="button"
+                            disabled={busyAction === `close:${pos.symbol}`}
+                            onClick={() => void handleClosePosition(pos.symbol)}
+                            className="px-2 py-0.5 rounded border border-rose-500/40 text-rose-300 hover:bg-rose-500/15 disabled:opacity-50"
+                          >
+                            Close
+                          </button>
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+
+            {status?.latestSignals && status.latestSignals.length > 0 && (
+              <div>
+                <div className="text-xs font-medium text-zinc-300 mb-2">Latest Strategy Signals</div>
+                <div className="overflow-x-auto border border-zinc-800 rounded">
+                  <table className="w-full text-xs font-mono tabular-nums">
+                    <thead className="bg-zinc-900/70 text-zinc-400 border-b border-zinc-800">
+                      <tr>
+                        <th className="text-left px-3 py-2 font-medium">Symbol</th>
+                        <th className="text-left px-3 py-2 font-medium">Signal</th>
+                        <th className="text-right px-3 py-2 font-medium">Strength</th>
+                        <th className="text-right px-3 py-2 font-medium">Price</th>
+                        <th className="text-left px-3 py-2 font-medium">Regime</th>
+                        <th className="text-left px-3 py-2 font-medium">Reason</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-zinc-800/70">
+                      {status.latestSignals.slice(0, 12).map((sig, idx) => {
+                        const payload = (sig.payload && typeof sig.payload === 'object' ? sig.payload : {}) as Record<string, unknown>;
+                        const diag = (payload.diagnostics && typeof payload.diagnostics === 'object' ? payload.diagnostics : {}) as Record<string, unknown>;
+                        const signalType = String(sig.signalType ?? payload.signalType ?? sig.direction ?? payload.direction ?? 'HOLD');
+                        const rawStrength = sig.strength ?? payload.strength;
+                        const rawPrice = sig.price ?? payload.price ?? diag.price;
+                        const regime = sig.regime ?? payload.regime ?? diag.regime;
+                        const reason = sig.reason ?? payload.reason ?? sig.summary;
+                        return (
+                          <tr key={`${String(sig.symbol)}-${idx}`} className="hover:bg-zinc-900/40">
+                            <td className="px-3 py-1.5 text-zinc-100 font-semibold">{String(sig.symbol || '—')}</td>
+                            <td
+                              className={`px-3 py-1.5 ${
+                                signalType === 'LONG'
+                                  ? 'text-emerald-400'
+                                  : signalType === 'SHORT'
+                                    ? 'text-rose-400'
+                                    : 'text-zinc-400'
+                              }`}
+                            >
+                              {signalType}
+                            </td>
+                            <td className="px-3 py-1.5 text-right text-zinc-300">
+                              {rawStrength != null ? fmtNum(Number(rawStrength), 2) : '—'}
+                            </td>
+                            <td className="px-3 py-1.5 text-right text-zinc-300">
+                              {rawPrice != null ? fmtUsd(Number(rawPrice), 2) : '—'}
+                            </td>
+                            <td className="px-3 py-1.5 text-zinc-400">{regime ? String(regime) : '—'}</td>
+                            <td className="px-3 py-1.5 text-zinc-400 font-sans truncate max-w-xs">
+                              {reason ? String(reason) : '—'}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Event Queue Log */}
+        {subTab === 'events' && (
+          <div className="p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-1">
+                {(['ALL', 'MARKET', 'SIGNAL', 'ORDER', 'FILL'] as EventFilter[]).map((f) => (
+                  <button
+                    key={f}
+                    type="button"
+                    onClick={() => setEventFilter(f)}
+                    className={`px-2.5 py-1 rounded text-[11px] font-mono border ${
+                      eventFilter === f
+                        ? 'border-zinc-500 bg-zinc-800 text-zinc-100'
+                        : 'border-zinc-800 text-zinc-400 hover:bg-zinc-900'
+                    }`}
+                  >
+                    {f}
+                  </button>
+                ))}
+              </div>
+              <button
+                type="button"
+                onClick={() => void loadHistory(eventFilter)}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-zinc-700 text-xs text-zinc-300 hover:bg-zinc-900"
+              >
+                <RefreshCw className="w-3 h-3" />
+                <span>Refresh</span>
+              </button>
+            </div>
+
+            <div className="overflow-x-auto border border-zinc-800 rounded">
+              <table className="w-full text-xs font-mono tabular-nums">
+                <thead className="bg-zinc-900/70 text-zinc-400 border-b border-zinc-800">
+                  <tr>
+                    <th className="text-left px-3 py-2 font-medium">Timestamp</th>
+                    <th className="text-left px-3 py-2 font-medium">Type</th>
+                    <th className="text-left px-3 py-2 font-medium">Symbol</th>
+                    <th className="text-left px-3 py-2 font-medium">Summary</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-zinc-800/70">
+                  {!history?.events?.length ? (
+                    <tr>
+                      <td colSpan={4} className="px-3 py-6 text-center text-zinc-500 font-sans">
+                        No {eventFilter === 'ALL' ? '' : `${eventFilter} `}events recorded yet.
+                      </td>
+                    </tr>
+                  ) : (
+                    history.events.map((ev) => (
+                      <tr key={ev.id} className="hover:bg-zinc-900/40">
+                        <td className="px-3 py-1.5 text-zinc-400 whitespace-nowrap">{fmtTime(ev.timestamp)}</td>
+                        <td
+                          className={`px-3 py-1.5 font-semibold ${
+                            ev.type === 'FILL'
+                              ? 'text-emerald-400'
+                              : ev.type === 'ORDER'
+                                ? 'text-amber-300'
+                                : ev.type === 'SIGNAL'
+                                  ? 'text-sky-400'
+                                  : 'text-zinc-300'
+                          }`}
+                        >
+                          {ev.type}
+                        </td>
+                        <td className="px-3 py-1.5 text-zinc-200">{ev.symbol || '—'}</td>
+                        <td className="px-3 py-1.5 text-zinc-300 font-sans">{ev.summary}</td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+
+        {/* Closed Trades & Autopsies */}
+        {subTab === 'trades' && (
+          <div className="p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <span className="text-zinc-400">
+                Realized round-trip trades persisted in SQLite. When enabled, outcomes feed back into the Trader Brain factor weights.
+              </span>
+              {onNavigateToBrain && (
+                <button
+                  type="button"
+                  onClick={onNavigateToBrain}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded border border-zinc-700 text-zinc-200 hover:bg-zinc-900"
+                >
+                  <Brain className="w-3.5 h-3.5 text-emerald-400" />
+                  <span>View Brain Autopsies</span>
+                </button>
+              )}
+            </div>
+
+            <div className="overflow-x-auto border border-zinc-800 rounded">
+              <table className="w-full text-xs font-mono tabular-nums">
+                <thead className="bg-zinc-900/70 text-zinc-400 border-b border-zinc-800">
+                  <tr>
+                    <th className="text-left px-3 py-2 font-medium">Exit Time</th>
+                    <th className="text-left px-3 py-2 font-medium">Symbol</th>
+                    <th className="text-left px-3 py-2 font-medium">Side</th>
+                    <th className="text-right px-3 py-2 font-medium">Qty</th>
+                    <th className="text-right px-3 py-2 font-medium">Entry → Exit</th>
+                    <th className="text-right px-3 py-2 font-medium">P&amp;L</th>
+                    <th className="text-left px-3 py-2 font-medium">Strategy / Reason</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-zinc-800/70">
+                  {closedTrades.length === 0 ? (
+                    <tr>
+                      <td colSpan={7} className="px-3 py-6 text-center text-zinc-500 font-sans">
+                        No closed trades recorded yet.
+                      </td>
+                    </tr>
+                  ) : (
+                    closedTrades.map((t) => (
+                      <tr key={t.id} className="hover:bg-zinc-900/40">
+                        <td className="px-3 py-2 text-zinc-400 whitespace-nowrap">{fmtTime(t.exitTime)}</td>
+                        <td className="px-3 py-2 text-zinc-100 font-semibold">{t.ticker}</td>
+                        <td className={`px-3 py-2 ${t.tradeType === 'LONG' ? 'text-emerald-400' : 'text-rose-400'}`}>
+                          {t.tradeType}
+                        </td>
+                        <td className="px-3 py-2 text-right text-zinc-300">{t.quantity}</td>
+                        <td className="px-3 py-2 text-right text-zinc-300 whitespace-nowrap">
+                          {fmtUsd(t.entryPrice, 2)} → {fmtUsd(t.exitPrice, 2)}
+                        </td>
+                        <td className={`px-3 py-2 text-right whitespace-nowrap ${t.pnl >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+                          {fmtSignedUsd(t.pnl, 2)} ({fmtPct(t.pnlPct, 2)})
+                        </td>
+                        <td className="px-3 py-2 text-zinc-400 font-sans">
+                          <span className="font-mono text-zinc-300">{t.strategyUsed}</span> · {t.exitReason}
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+
+        {/* Event-Driven Backtest Check */}
+        {subTab === 'backtest' && (
+          <div className="p-4 space-y-4">
+            <form onSubmit={handleRunBacktest} className="flex flex-wrap items-end gap-2.5 text-xs border border-zinc-800 rounded p-3 bg-zinc-900/30">
+              <label className="block">
+                <span className="text-zinc-500 block mb-1">Symbol</span>
+                <input
+                  type="text"
+                  value={btSymbol}
+                  onChange={(e) => setBtSymbol(e.target.value.toUpperCase())}
+                  className="w-24 bg-zinc-950 border border-zinc-700 rounded px-2 py-1.5 font-mono text-zinc-100"
+                />
+              </label>
+              <label className="block">
+                <span className="text-zinc-500 block mb-1">Strategy</span>
+                <select
+                  value={btStrategyId}
+                  onChange={(e) => setBtStrategyId(e.target.value)}
+                  className="bg-zinc-950 border border-zinc-700 rounded px-2 py-1.5 font-mono text-zinc-100"
+                >
+                  {(status?.strategies || [
+                    { id: 'composite_brain', name: 'Composite Brain', description: '' },
+                    { id: 'ma_cross', name: 'MA Crossover', description: '' },
+                    { id: 'mean_reversion_z', name: 'Mean Reversion Z-Score', description: '' },
+                    { id: 'lagged_forecast', name: 'Lagged Logistic Forecast', description: '' },
+                  ]).map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="block">
+                <span className="text-zinc-500 block mb-1">Range</span>
+                <select
+                  value={btRange}
+                  onChange={(e) => setBtRange(e.target.value as '6mo' | '1y' | '2y')}
+                  className="bg-zinc-950 border border-zinc-700 rounded px-2 py-1.5 font-mono text-zinc-100"
+                >
+                  <option value="6mo">6M</option>
+                  <option value="1y">1Y</option>
+                  <option value="2y">2Y</option>
+                </select>
+              </label>
+              <label className="block">
+                <span className="text-zinc-500 block mb-1">Initial Capital</span>
+                <input
+                  type="number"
+                  min={1000}
+                  step={1000}
+                  value={btCapital}
+                  onChange={(e) => setBtCapital(e.target.value)}
+                  className="w-28 bg-zinc-950 border border-zinc-700 rounded px-2 py-1.5 font-mono text-zinc-100 tabular-nums"
+                />
+              </label>
+              <label className="block">
+                <span className="text-zinc-500 block mb-1">Slippage (bps)</span>
+                <input
+                  type="number"
+                  min={0}
+                  max={100}
+                  value={btSlippageBps}
+                  onChange={(e) => setBtSlippageBps(e.target.value)}
+                  className="w-20 bg-zinc-950 border border-zinc-700 rounded px-2 py-1.5 font-mono text-zinc-100 tabular-nums"
+                />
+              </label>
+              <button
+                type="submit"
+                disabled={btLoading}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded border border-emerald-500/40 bg-emerald-500/10 text-emerald-300 hover:bg-emerald-500/20 font-medium disabled:opacity-50"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${btLoading ? 'animate-spin' : ''}`} />
+                <span>{btLoading ? 'Replaying…' : 'Run Replay Backtest'}</span>
+              </button>
+            </form>
+
+            {btError && (
+              <div className="border border-rose-500/40 bg-rose-950/30 text-rose-300 rounded px-3 py-2 text-xs">
+                {btError}
+              </div>
+            )}
+
+            {btResult ? (
+              <>
+                <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2 text-xs font-mono tabular-nums border border-zinc-800 rounded p-3 bg-zinc-900/20">
+                  <div>
+                    <span className="text-zinc-500 block text-[11px]">Final Equity</span>
+                    <span className="text-zinc-100">{fmtUsd(btResult.finalEquity, 0)}</span>
+                  </div>
+                  <div>
+                    <span className="text-zinc-500 block text-[11px]">Total Return</span>
+                    <span className={(btResult.totalReturnPct ?? 0) >= 0 ? 'text-emerald-400' : 'text-rose-400'}>
+                      {fmtPct(btResult.totalReturnPct, 2)}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-zinc-500 block text-[11px]">Buy &amp; Hold</span>
+                    <span className="text-zinc-300">{fmtPct(btResult.buyHoldReturnPct, 2)}</span>
+                  </div>
+                  <div>
+                    <span className="text-zinc-500 block text-[11px]">Sharpe</span>
+                    <span className="text-zinc-100">{fmtNum(btResult.sharpe, 2)}</span>
+                  </div>
+                  <div>
+                    <span className="text-zinc-500 block text-[11px]">Sortino</span>
+                    <span className="text-zinc-100">{fmtNum(btResult.sortino, 2)}</span>
+                  </div>
+                  <div>
+                    <span className="text-zinc-500 block text-[11px]">Max DD</span>
+                    <span className="text-rose-400">-{fmtNum(Math.abs(btResult.maxDrawdownPct ?? 0), 2)}%</span>
+                  </div>
+                  <div>
+                    <span className="text-zinc-500 block text-[11px]">Trades / WR</span>
+                    <span className="text-zinc-200">{btResult.tradeCount ?? 0} / {fmtNum(btResult.winRatePct, 0)}%</span>
+                  </div>
+                  <div>
+                    <span className="text-zinc-500 block text-[11px]">Comm + Slip</span>
+                    <span className="text-zinc-300">
+                      {fmtUsd((btResult.totalCommissions ?? 0) + (btResult.totalSlippage ?? 0), 0)}
+                    </span>
+                  </div>
+                </div>
+
+                {Array.isArray(btResult.equityCurve) && btResult.equityCurve.length > 1 && (
+                  <div className="h-60 w-full">
+                    <ResponsiveContainer width="100%" height="100%">
+                      <LineChart data={btResult.equityCurve} margin={{ top: 8, right: 16, left: 0, bottom: 0 }}>
+                        <CartesianGrid stroke="#27272a" strokeDasharray="3 3" vertical={false} />
+                        <XAxis
+                          dataKey="date"
+                          tick={{ fill: '#71717a', fontSize: 10, fontFamily: 'monospace' }}
+                          minTickGap={36}
+                        />
+                        <YAxis
+                          domain={['auto', 'auto']}
+                          tick={{ fill: '#71717a', fontSize: 10, fontFamily: 'monospace' }}
+                          tickFormatter={(v) => `$${Math.round(Number(v) / 1000)}k`}
+                        />
+                        <Tooltip
+                          contentStyle={{
+                            backgroundColor: '#09090b',
+                            borderColor: '#27272a',
+                            fontSize: '11px',
+                            fontFamily: 'monospace',
+                          }}
+                          formatter={(value: unknown, name: string) => [
+                            fmtUsd(Number(value), 2),
+                            name === 'equity' ? 'Strategy' : 'Buy & Hold',
+                          ]}
+                        />
+                        <Line
+                          type="monotone"
+                          dataKey="benchmarkEquity"
+                          stroke="#71717a"
+                          strokeWidth={1.3}
+                          strokeDasharray="4 4"
+                          dot={false}
+                          isAnimationActive={false}
+                        />
+                        <Line
+                          type="monotone"
+                          dataKey="equity"
+                          stroke="#10b981"
+                          strokeWidth={1.8}
+                          dot={false}
+                          isAnimationActive={false}
+                        />
+                      </LineChart>
+                    </ResponsiveContainer>
+                  </div>
+                )}
+
+                <div className="overflow-x-auto border border-zinc-800 rounded">
+                  <table className="w-full text-xs font-mono tabular-nums">
+                    <thead className="bg-zinc-900/70 text-zinc-400 border-b border-zinc-800">
+                      <tr>
+                        <th className="text-left px-3 py-2 font-medium">Entry</th>
+                        <th className="text-left px-3 py-2 font-medium">Exit</th>
+                        <th className="text-left px-3 py-2 font-medium">Side</th>
+                        <th className="text-right px-3 py-2 font-medium">Qty</th>
+                        <th className="text-right px-3 py-2 font-medium">Entry → Exit</th>
+                        <th className="text-right px-3 py-2 font-medium">P&amp;L</th>
+                        <th className="text-left px-3 py-2 font-medium">Reason</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-zinc-800/70">
+                      {!btResult.trades?.length ? (
+                        <tr>
+                          <td colSpan={7} className="px-3 py-5 text-center text-zinc-500 font-sans">
+                            Strategy generated zero round-trip trades in this window.
+                          </td>
+                        </tr>
+                      ) : (
+                        btResult.trades.slice(-25).reverse().map((tr, i) => (
+                          <tr key={i} className="hover:bg-zinc-900/40">
+                            <td className="px-3 py-1.5 text-zinc-400 whitespace-nowrap">{tr.entryTime || '—'}</td>
+                            <td className="px-3 py-1.5 text-zinc-400 whitespace-nowrap">{tr.exitTime || '—'}</td>
+                            <td className={`px-3 py-1.5 ${tr.side === 'LONG' ? 'text-emerald-400' : 'text-rose-400'}`}>
+                              {tr.side || '—'}
+                            </td>
+                            <td className="px-3 py-1.5 text-right text-zinc-300">{tr.quantity ?? '—'}</td>
+                            <td className="px-3 py-1.5 text-right text-zinc-300 whitespace-nowrap">
+                              {fmtUsd(tr.entryPrice, 2)} → {fmtUsd(tr.exitPrice, 2)}
+                            </td>
+                            <td className={`px-3 py-1.5 text-right whitespace-nowrap ${(tr.pnl ?? 0) >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+                              {fmtSignedUsd(tr.pnl, 2)} ({fmtPct(tr.pnlPct, 2)})
+                            </td>
+                            <td className="px-3 py-1.5 text-zinc-400 font-sans">{tr.exitReason || '—'}</td>
+                          </tr>
+                        ))
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </>
+            ) : (
+              <div className="border border-zinc-800/80 rounded p-8 text-center text-xs text-zinc-500">
+                Run an event-driven historical replay with commissions and slippage to compare any bot strategy against Buy &amp; Hold.
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};

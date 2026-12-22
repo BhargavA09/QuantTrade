@@ -14,6 +14,7 @@ import {
   Menu,
   X,
   ChevronRight,
+  Bot,
 } from 'lucide-react';
 import { TradingTerminalView } from './components/terminal/TradingTerminalView';
 import { BrokerageWorkspace } from './components/broker/BrokerageWorkspace';
@@ -21,6 +22,7 @@ import { QuantAnalysisWorkspace } from './components/quant/QuantAnalysisWorkspac
 import { AnalystSuiteWorkspace } from './components/analyst/AnalystSuiteWorkspace';
 import { IntradaySuggestiveTradeView } from './components/terminal/IntradaySuggestiveTradeView';
 import { TraderBrainView } from './components/terminal/TraderBrainView';
+import { BotTraderView } from './components/terminal/BotTraderView';
 import { NewsCatalystView } from './components/terminal/NewsCatalystView';
 import { TradeJournalView } from './components/terminal/TradeJournalView';
 import { InstitutionalRiskTearSheet } from './components/terminal/InstitutionalRiskTearSheet';
@@ -34,7 +36,7 @@ import { quantTraderBrain, TraderBrainState } from './services/QuantTraderBrain'
 import { securityVaultService, VaultState } from './services/securityVaultService';
 import { brokerService, BrokerStatus } from './services/brokerService';
 
-type AppTab = 'terminal' | 'broker' | 'quant' | 'analyst' | 'intraday' | 'brain' | 'news' | 'journal' | 'terms';
+type AppTab = 'terminal' | 'broker' | 'quant' | 'analyst' | 'intraday' | 'brain' | 'bot' | 'news' | 'journal' | 'terms';
 
 const NAV_GROUPS: Array<{
   label: string;
@@ -61,6 +63,7 @@ const NAV_GROUPS: Array<{
     items: [
       { id: 'journal', label: 'Trade Log', icon: History },
       { id: 'brain', label: 'Trader Brain', icon: Brain },
+      { id: 'bot', label: 'Bot Trader', icon: Bot },
     ],
   },
 ];
@@ -72,6 +75,7 @@ const TAB_LABELS: Record<AppTab, string> = {
   analyst: 'AI Analyst',
   intraday: 'Intraday Picks',
   brain: 'Trader Brain',
+  bot: 'Bot Trader',
   news: 'Global News',
   journal: 'Trade Log',
   terms: 'Terms & Disclaimers',
@@ -452,6 +456,15 @@ function AppShell() {
               onSelectTicker={handleSelectTicker}
               onNavigateToTerminal={() => navigateTo('terminal')}
               onNavigateToNews={() => navigateTo('news')}
+              onNavigateToBot={() => navigateTo('bot')}
+            />
+          )}
+
+          {activeTab === 'bot' && (
+            <BotTraderView
+              selectedTicker={selectedTicker}
+              onSelectTicker={handleSelectTicker}
+              onNavigateToBrain={() => navigateTo('brain')}
             />
           )}
 

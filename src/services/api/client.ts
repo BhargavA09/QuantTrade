@@ -133,11 +133,12 @@ export class ApiClient {
     url: string, 
     options: RequestOptions = {}
   ): Promise<T> {
-    const { maxRetries = 2, timeoutMs = 12000, ...fetchOptions } = options;
+    const { maxRetries = 2, timeoutMs = 12000, skipCache = false, ...fetchOptions } = options;
+    const maxAttempts = Math.max(1, maxRetries);
     const fullUrl = `${this.baseUrl}${url}`;
     let lastError: any;
 
-    for (let attempt = 0; attempt < maxRetries; attempt++) {
+    for (let attempt = 0; attempt < maxAttempts; attempt++) {
       const controller = new AbortController();
       const timer = setTimeout(() => {
         controller.abort(new Error(`Request timeout of ${timeoutMs}ms exceeded`));
@@ -222,7 +223,7 @@ export class ApiClient {
           throw error;
         }
 
-        if (attempt < maxRetries - 1) {
+        if (attempt < maxAttempts - 1) {
           // Exponential backoff with small jitter
           const delay = 200 * Math.pow(1.5, attempt) + Math.random() * 50;
           await new Promise(resolve => setTimeout(resolve, delay));
@@ -232,7 +233,7 @@ export class ApiClient {
 
     // Offline / Minimal Internet Resilience Fallback:
     // If network failed and this is a GET request, serve the latest verified cached response from the offline vault
-    if (!fetchOptions.method || fetchOptions.method === 'GET') {
+    if (!skipCache && (!fetchOptions.method || fetchOptions.method === 'GET')) {
       try {
         const cached = localStorage.getItem('quant_offline_resp_' + url);
         if (cached) {
@@ -249,7 +250,7 @@ export class ApiClient {
       }
     }
 
-    throw lastError || new ApiNetworkError(`Request to ${url} failed after ${maxRetries} attempts`);
+    throw lastError || new ApiNetworkError(`Request to ${url} failed after ${maxAttempts} attempts`);
   }
 
   /**

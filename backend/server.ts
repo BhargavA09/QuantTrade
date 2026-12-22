@@ -41,7 +41,7 @@ console.log("🚀 QuantLab Initializing Full Python Backend Infrastructure...");
 const PYTHON_PORT = 5050;
 let pythonProcess: ChildProcess | null = null;
 
-function callPythonJson(method: string, targetPath: string, payload?: unknown): Promise<{ status: number; data: any }> {
+function callPythonJson(method: string, targetPath: string, payload?: unknown, timeoutMs: number = 20000): Promise<{ status: number; data: any }> {
   return new Promise((resolve, reject) => {
     const bodyStr = payload !== undefined ? JSON.stringify(payload) : null;
     const headers: Record<string, string | number> = {
@@ -60,7 +60,7 @@ function callPythonJson(method: string, targetPath: string, payload?: unknown): 
         path: targetPath,
         method,
         headers,
-        timeout: 25000,
+        timeout: timeoutMs,
       },
       (proxyRes) => {
         const chunks: Buffer[] = [];
@@ -138,15 +138,37 @@ function proxyToPythonBackend(req: express.Request, res: express.Response) {
     }
   }
 
+  let timedOut = false;
+
   const proxyReq = http.request(options, (proxyRes) => {
+    if (res.destroyed || res.writableEnded) {
+      proxyRes.resume();
+      return;
+    }
+    proxyRes.on("error", () => {
+      if (!res.destroyed && !res.writableEnded) {
+        res.destroy();
+      }
+    });
     res.writeHead(proxyRes.statusCode || 200, proxyRes.headers);
     proxyRes.pipe(res);
   });
 
+  proxyReq.setTimeout(20000, () => {
+    timedOut = true;
+    proxyReq.destroy(new Error("Upstream Python backend timeout"));
+  });
+
+  res.on("close", () => {
+    if (!res.writableEnded && !proxyReq.destroyed) {
+      proxyReq.destroy();
+    }
+  });
+
   proxyReq.on("error", (err) => {
-    if (!res.headersSent) {
-      res.status(503).json({
-        error: "Python Backend initializing",
+    if (!res.headersSent && !res.destroyed) {
+      res.status(timedOut ? 504 : 503).json({
+        error: timedOut ? "Python Backend timeout" : "Python Backend initializing",
         details: err.message,
         engine: "Python-QuantLab-Core"
       });

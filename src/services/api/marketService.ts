@@ -392,7 +392,7 @@ export const fetchStockProjectionIntelligence = async (
   const clean = ticker.trim().toUpperCase();
   return defaultApiClient.fetchWithRetry<StockProjectionIntelligence>(
     `/api/stock/projection/${encodeURIComponent(clean)}`,
-    { timeoutMs: 14000, maxRetries: 2, skipCache: true }
+    { timeoutMs: 14000, maxRetries: 1, skipCache: true }
   );
 };
 

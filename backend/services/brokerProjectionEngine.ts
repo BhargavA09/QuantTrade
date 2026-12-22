@@ -6,7 +6,7 @@ import {
   resolveBrokerCredentials,
 } from "./brokerService";
 
-type CallPythonFn = (method: string, targetPath: string, payload?: unknown) => Promise<{ status: number; data: any }>;
+type CallPythonFn = (method: string, targetPath: string, payload?: unknown, timeoutMs?: number) => Promise<{ status: number; data: any }>;
 
 interface BarPoint {
   date: string;
@@ -502,19 +502,19 @@ export async function handleBrokerFirstProjection(
     fetchBrokerSnapshotData(req, ticker).catch(() => null),
     fetchBrokerBarsData(req, ticker, "1Day", 120).catch(() => null),
     fetchBrokerPositionForSymbol(req, ticker).catch(() => null),
-    callPythonJson("GET", `/api/stock/history/${encodeURIComponent(ticker)}?range=6mo`).catch(() => ({
+    callPythonJson("GET", `/api/stock/history/${encodeURIComponent(ticker)}?range=6mo`, undefined, 6500).catch(() => ({
       status: 502,
       data: null,
     })),
-    callPythonJson("GET", `/api/stock/quote/${encodeURIComponent(ticker)}`).catch(() => ({
+    callPythonJson("GET", `/api/stock/quote/${encodeURIComponent(ticker)}`, undefined, 6500).catch(() => ({
       status: 502,
       data: null,
     })),
-    callPythonJson("GET", `/api/stock/insider/${encodeURIComponent(ticker)}`).catch(() => ({
+    callPythonJson("GET", `/api/stock/insider/${encodeURIComponent(ticker)}`, undefined, 3000).catch(() => ({
       status: 502,
       data: null,
     })),
-    callPythonJson("GET", `/api/news?ticker=${encodeURIComponent(ticker)}`).catch(() => ({
+    callPythonJson("GET", `/api/news?ticker=${encodeURIComponent(ticker)}`, undefined, 3000).catch(() => ({
       status: 502,
       data: null,
     })),

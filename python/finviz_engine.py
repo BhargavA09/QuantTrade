@@ -239,6 +239,7 @@ class FinvizEngine:
             "ES=F", "NQ=F", "YM=F", "RTY=F", "BZ=F", "NG=F", "SI=F", "HG=F", "ZB=F", "ZN=F",
             "BTC-USD", "ETH-USD", "SOL-USD", "BNB-USD", "XRP-USD", "ADA-USD"
         ]
+        time.sleep(2.0)
         while True:
             try:
                 batch = self._fetch_live_batch_quotes(core_tickers)
@@ -254,7 +255,7 @@ class FinvizEngine:
                         self.last_cache_time = time.time()
             except Exception:
                 pass
-            time.sleep(6.0)
+            time.sleep(30.0)
 
     def _clean_float(self, val):
         if val is None:
@@ -345,19 +346,21 @@ class FinvizEngine:
             return {}
         results = {}
         cnbc_res = self._fetch_cnbc_batch(unique)
-        with ThreadPoolExecutor(max_workers=10) as pool:
-            futs = {pool.submit(self._fetch_live_quote, t): t for t in unique}
-            for fut in as_completed(futs):
-                sym = futs[fut]
-                try:
-                    yq = fut.result()
-                except Exception:
-                    yq = {}
-                cq = cnbc_res.get(sym, {})
-                if yq and yq.get("price", 0) > 0:
-                    results[sym] = yq
-                elif cq and cq.get("price", 0) > 0:
-                    results[sym] = cq
+        for sym, cq in cnbc_res.items():
+            if cq and cq.get("price", 0) > 0:
+                results[sym] = cq
+        missing = [t for t in unique if t not in results]
+        if missing:
+            with ThreadPoolExecutor(max_workers=min(4, len(missing))) as pool:
+                futs = {pool.submit(self._fetch_live_quote, t): t for t in missing}
+                for fut in as_completed(futs):
+                    sym = futs[fut]
+                    try:
+                        yq = fut.result()
+                    except Exception:
+                        yq = {}
+                    if yq and yq.get("price", 0) > 0:
+                        results[sym] = yq
         return results
 
     def _fetch_live_quote(self, ticker: str) -> dict:

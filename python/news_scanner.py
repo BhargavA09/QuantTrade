@@ -22,7 +22,7 @@ import uuid
 import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import ThreadPoolExecutor, as_completed, wait
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from typing import Any, Dict, List, Optional, Tuple
@@ -355,8 +355,11 @@ class GlobalNewsScanner:
     """
 
     _cache_lock = threading.Lock()
-    _global_cache: Dict[str, Any] = {"ts": 0.0, "events": [], "sources_active": []}
-    _CACHE_TTL_SECONDS = 45.0
+    _global_cache: Dict[str, Any] = {"ts": 0.0, "raw_items": [], "sources_active": []}
+    _CACHE_TTL_SECONDS = 120.0
+    _TICKER_CACHE_TTL_SECONDS = 60.0
+    _ticker_cache: Dict[str, Dict[str, Any]] = {}
+    _global_refresh_in_flight = False
 
     def __init__(self, gemini_api_key: Optional[str] = None):
         self.api_key = gemini_api_key or os.getenv("GEMINI_API_KEY")
@@ -468,6 +471,26 @@ class GlobalNewsScanner:
         """
         if ticker:
             clean_sym = ticker.strip().upper()
+            if not re.fullmatch(r"[A-Z0-9.\-=^]{1,12}", clean_sym):
+                return [], []
+
+            now = time.time()
+            with self._cache_lock:
+                entry = self._ticker_cache.get(clean_sym)
+                if not force_refresh and entry and (now - float(entry.get("ts", 0.0))) < self._TICKER_CACHE_TTL_SECONDS:
+                    return list(entry.get("items", [])), list(entry.get("sources", []))
+
+                global_items = list(self._global_cache.get("raw_items", []))
+                active_sources = list(self._global_cache.get("sources_active", []))
+                cached_ts = float(self._global_cache.get("ts", 0.0))
+                needs_global_refresh = (not global_items or (now - cached_ts) >= self._CACHE_TTL_SECONDS)
+                should_start_refresh = needs_global_refresh and not self.__class__._global_refresh_in_flight
+                if should_start_refresh:
+                    self.__class__._global_refresh_in_flight = True
+
+            if should_start_refresh:
+                threading.Thread(target=self._refresh_global_background, daemon=True).start()
+
             ticker_feeds = [
                 {
                     "name": f"Yahoo Finance ({clean_sym})",
@@ -486,16 +509,22 @@ class GlobalNewsScanner:
                     "limit": "10",
                 },
             ]
-            # Also pull cached global Bloomberg/Gov feeds to check for matches
-            global_items, active_sources = self._get_or_fetch_global(force_refresh=False)
+
             ticker_items: List[Dict[str, Any]] = []
-            with ThreadPoolExecutor(max_workers=4) as ex:
-                futures = [ex.submit(self._fetch_single_feed, f, 3.8) for f in ticker_feeds]
-                for fut in as_completed(futures):
-                    fname, rows = fut.result()
+            ex = ThreadPoolExecutor(max_workers=2)
+            try:
+                futures = [ex.submit(self._fetch_single_feed, f, 2.0) for f in ticker_feeds]
+                done, _ = wait(futures, timeout=2.2)
+                for fut in done:
+                    try:
+                        fname, rows = fut.result()
+                    except Exception:
+                        continue
                     if rows:
                         active_sources.append(fname)
                         ticker_items.extend(rows)
+            finally:
+                ex.shutdown(wait=False, cancel_futures=True)
 
             sym_lower = clean_sym.lower()
             matching_global = [
@@ -504,9 +533,26 @@ class GlobalNewsScanner:
                 or any(k == sym_lower for k in [COMPANY_TO_TICKER.get(c, "").lower() for c in COMPANY_TO_TICKER if c in it["title"].lower()])
             ]
             combined = self._dedupe_and_sort(ticker_items + matching_global)
-            return combined, sorted(set(active_sources))
+            deduped_sources = sorted(set(active_sources))
+            if combined:
+                with self._cache_lock:
+                    self._ticker_cache[clean_sym] = {
+                        "ts": time.time(),
+                        "items": combined,
+                        "sources": deduped_sources,
+                    }
+            return combined, deduped_sources
 
         return self._get_or_fetch_global(force_refresh=force_refresh)
+
+    def _refresh_global_background(self) -> None:
+        try:
+            self._get_or_fetch_global(force_refresh=True)
+        except Exception:
+            pass
+        finally:
+            with self._cache_lock:
+                self.__class__._global_refresh_in_flight = False
 
     def _get_or_fetch_global(self, force_refresh: bool = False) -> Tuple[List[Dict[str, Any]], List[str]]:
         now = time.time()
@@ -519,13 +565,20 @@ class GlobalNewsScanner:
 
         all_items: List[Dict[str, Any]] = []
         active_sources: List[str] = []
-        with ThreadPoolExecutor(max_workers=12) as ex:
-            futures = [ex.submit(self._fetch_single_feed, feed, 4.5) for feed in GLOBAL_LIVE_FEEDS]
-            for fut in as_completed(futures):
-                fname, rows = fut.result()
+        ex = ThreadPoolExecutor(max_workers=12)
+        try:
+            futures = [ex.submit(self._fetch_single_feed, feed, 3.8) for feed in GLOBAL_LIVE_FEEDS]
+            done, _ = wait(futures, timeout=4.5)
+            for fut in done:
+                try:
+                    fname, rows = fut.result()
+                except Exception:
+                    continue
                 if rows:
                     active_sources.append(fname)
                     all_items.extend(rows)
+        finally:
+            ex.shutdown(wait=False, cancel_futures=True)
 
         deduped = self._dedupe_and_sort(all_items)
 

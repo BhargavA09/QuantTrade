@@ -19,7 +19,9 @@ import {
   XCircle,
   Radio,
   BookOpen,
-  Network
+  Network,
+  Bot,
+  FlaskConical,
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { 
@@ -32,23 +34,26 @@ import { continuousLearningService } from '../../services/continuousLearningServ
 import { TraderBrainRiskManagement } from './TraderBrainRiskManagement';
 import { TraderBrainCorrelationMatrix } from './TraderBrainCorrelationMatrix';
 import { TraderBrainIntradayStrategies } from './TraderBrainIntradayStrategies';
+import { TraderBrainDiagnosticsPanel } from './TraderBrainDiagnosticsPanel';
 
 interface TraderBrainViewProps {
   selectedTicker?: string;
   onSelectTicker?: (ticker: string) => void;
   onNavigateToTerminal?: () => void;
   onNavigateToNews?: () => void;
+  onNavigateToBot?: () => void;
 }
 
 export const TraderBrainView: React.FC<TraderBrainViewProps> = ({
   selectedTicker = 'NVDA',
   onSelectTicker,
   onNavigateToTerminal,
-  onNavigateToNews
+  onNavigateToNews,
+  onNavigateToBot
 }) => {
   const [brainState, setBrainState] = useState<TraderBrainState>(() => quantTraderBrain.getState());
   const [activeLedgerTab, setActiveLedgerTab] = useState<'mistakes' | 'successes'>('mistakes');
-  const [activeSection, setActiveSection] = useState<'all' | 'intraday' | 'correlation' | 'risk' | 'ledger' | 'factors'>('all');
+  const [activeSection, setActiveSection] = useState<'all' | 'diagnostics' | 'intraday' | 'correlation' | 'risk' | 'ledger' | 'factors'>('all');
   const [isSimulating, setIsSimulating] = useState(false);
   const [confirmReset, setConfirmReset] = useState(false);
   const [notification, setNotification] = useState<string | null>(null);
@@ -112,8 +117,8 @@ export const TraderBrainView: React.FC<TraderBrainViewProps> = ({
         <div className="relative z-10 flex flex-col lg:flex-row lg:items-center justify-between gap-6">
           <div className="space-y-2">
             <div className="flex items-center gap-3 flex-wrap">
-              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-black uppercase tracking-wider bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
-                <Radio className="w-3.5 h-3.5 text-emerald-400 animate-pulse" />
+              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-md text-xs font-black uppercase tracking-wider bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
+                <Radio className="w-3.5 h-3.5 text-emerald-400" />
                 Continuous Learning Active
               </span>
               <span className="text-xs text-zinc-400 font-mono">
@@ -161,9 +166,18 @@ export const TraderBrainView: React.FC<TraderBrainViewProps> = ({
                   : 'bg-zinc-800 border-zinc-700 text-zinc-400'
               }`}
             >
-              <span className={`w-2 h-2 rounded-full ${brainState.stats.autoTradingActive ? 'bg-emerald-400 animate-ping' : 'bg-zinc-500'}`} />
+              <span className={`w-2 h-2 rounded-full ${brainState.stats.autoTradingActive ? 'bg-emerald-400' : 'bg-zinc-500'}`} />
               Auto-Adapt: {brainState.stats.autoTradingActive ? 'ON' : 'OFF'}
             </button>
+            {onNavigateToBot && (
+              <button
+                onClick={onNavigateToBot}
+                className="px-3 py-2 rounded-xl text-xs font-bold uppercase tracking-wider border border-emerald-500/40 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-300 transition-colors flex items-center gap-2"
+              >
+                <Bot className="w-3.5 h-3.5" />
+                Open Bot Trader
+              </button>
+            )}
           </div>
         </div>
 
@@ -283,6 +297,17 @@ export const TraderBrainView: React.FC<TraderBrainViewProps> = ({
         >
           All Modules
         </button>
+        <button
+          onClick={() => setActiveSection('diagnostics')}
+          className={`min-h-[40px] sm:min-h-[34px] px-3 py-1.5 rounded-xl transition-all flex items-center gap-1.5 text-left sm:text-center ${
+            activeSection === 'diagnostics'
+              ? 'bg-zinc-800 text-white shadow-sm'
+              : 'text-zinc-400 hover:text-white'
+          }`}
+        >
+          <FlaskConical className="w-3.5 h-3.5 shrink-0" />
+          Quant Diagnostics
+        </button>
 
         {/* Intraday Strategies & Daily Stock Picks (Penny Stocks & All Markets) */}
         <button
@@ -351,6 +376,13 @@ export const TraderBrainView: React.FC<TraderBrainViewProps> = ({
           <span className="truncate">Quant Factors (W_t)</span>
         </button>
       </div>
+
+      {(activeSection === 'all' || activeSection === 'diagnostics') && (
+        <TraderBrainDiagnosticsPanel
+          selectedTicker={selectedTicker}
+          onSelectTicker={onSelectTicker}
+        />
+      )}
 
       {/* 1B. Intraday Algorithmic Strategies & Daily Stock Selection Engine */}
       {(activeSection === 'all' || activeSection === 'intraday') && (

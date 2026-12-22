@@ -586,7 +586,8 @@ class QuantTraderBrainService {
         body: JSON.stringify({
           activeTrades: this.state.activeTrades,
           closedTrades: this.state.closedTrades,
-          initialCapital: this.state.stats.initialCapital
+          initialCapital: this.state.stats.initialCapital,
+          virtualEquity: this.state.stats.initialCapital
         })
       });
     } catch {
@@ -600,8 +601,21 @@ class QuantTraderBrainService {
       const res = await fetch('/api/ledger/trades');
       if (!res.ok) return;
       const data = await res.json();
-      const serverActive = Array.isArray(data?.activeTrades) ? data.activeTrades : [];
-      const serverClosed = Array.isArray(data?.closedTrades) ? data.closedTrades : [];
+      const rawActive = Array.isArray(data?.activeTrades) ? data.activeTrades : [];
+      const rawClosed = Array.isArray(data?.closedTrades) ? data.closedTrades : [];
+
+      const serverActive = rawActive.map((t: any) => ({
+        ...t,
+        setup: t?.setup || t?.strategyUsed || 'Quant Bot',
+        kellyFraction: Number.isFinite(Number(t?.kellyFraction)) ? Number(t.kellyFraction) : 0.05
+      }));
+
+      const serverClosed = rawClosed.map((t: any) => ({
+        ...t,
+        outcome: t?.outcome || (t?.isWin ? 'WIN' : 'LOSS'),
+        setup: t?.setup || t?.strategyUsed || 'Quant Bot',
+        lesson: t?.lesson || t?.mistakeNote || t?.exitReason || ''
+      }));
 
       if (serverActive.length > 0 || serverClosed.length > 0) {
         this.state.activeTrades = sanitizeUniqueItems(serverActive, 'ACT');
