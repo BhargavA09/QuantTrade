@@ -32,6 +32,7 @@ import {
 } from 'recharts';
 import {
   BotBacktestResponse,
+  autoScanBotWatchlist,
   BotConfig,
   BotHistoryResponse,
   BotStatusResponse,
@@ -152,6 +153,16 @@ export const BotTraderView: React.FC<BotTraderViewProps> = ({
   const [slippageBps, setSlippageBps] = useState<number>(5);
   const [allowShort, setAllowShort] = useState<boolean>(false);
   const [autoLearningFeedback, setAutoLearningFeedback] = useState<boolean>(true);
+  const [autoScanUniverse, setAutoScanUniverse] = useState<boolean>(false);
+  const [autoScanExcludePopular, setAutoScanExcludePopular] = useState<boolean>(true);
+  const [partialTpEnabled, setPartialTpEnabled] = useState<boolean>(true);
+  const [tp1AtrMult, setTp1AtrMult] = useState<number>(1.5);
+  const [trailingStopEnabled, setTrailingStopEnabled] = useState<boolean>(true);
+  const [sessionGuardEnabled, setSessionGuardEnabled] = useState<boolean>(false);
+  const [eodFlattenEnabled, setEodFlattenEnabled] = useState<boolean>(false);
+  const [regimeFilterEnabled, setRegimeFilterEnabled] = useState<boolean>(true);
+  const [maxPositionsPerSector, setMaxPositionsPerSector] = useState<number>(2);
+  const [catalystVetoEnabled, setCatalystVetoEnabled] = useState<boolean>(true);
 
   // Manual order ticket
   const [orderSymbol, setOrderSymbol] = useState<string>(sanitizeTicker(selectedTicker || 'SPY') || 'SPY');
@@ -174,14 +185,27 @@ export const BotTraderView: React.FC<BotTraderViewProps> = ({
     setWatchlistText((cfg.watchlist || []).join(', '));
     setStrategyId(cfg.strategyId || 'composite_brain');
     setPollIntervalSec(cfg.pollIntervalSec ?? 60);
-    setMaxPositionPct(cfg.maxPositionPct ?? 10);
-    setMaxOpenPositions(cfg.maxOpenPositions ?? 5);
-    setDailyLossLimitPct(cfg.dailyLossLimitPct ?? 3);
+    // Backend stores maxPositionPct and dailyLossLimitPct as decimals (e.g. 0.15 = 15%, 0.03 = 3%)
+    const rawMaxPos = Number(cfg.maxPositionPct ?? 0.15);
+    const rawDailyLim = Number(cfg.dailyLossLimitPct ?? 0.03);
+    setMaxPositionPct(Number((rawMaxPos <= 1 ? rawMaxPos * 100 : rawMaxPos).toFixed(1)));
+    setMaxOpenPositions(cfg.maxOpenPositions ?? 4);
+    setDailyLossLimitPct(Number((rawDailyLim <= 1 ? rawDailyLim * 100 : rawDailyLim).toFixed(1)));
     setStopAtrMult(cfg.stopAtrMult ?? 2);
     setTakeProfitAtrMult(cfg.takeProfitAtrMult ?? 3);
     setSlippageBps(cfg.slippageBps ?? 5);
     setAllowShort(Boolean(cfg.allowShort));
     setAutoLearningFeedback(cfg.autoLearningFeedback !== false);
+    setAutoScanUniverse(Boolean(cfg.autoScanUniverse));
+    setAutoScanExcludePopular(cfg.autoScanExcludePopular !== false);
+    setPartialTpEnabled(cfg.partialTpEnabled !== false);
+    setTp1AtrMult(cfg.tp1AtrMult ?? 1.5);
+    setTrailingStopEnabled(cfg.trailingStopEnabled !== false);
+    setSessionGuardEnabled(Boolean(cfg.sessionGuardEnabled));
+    setEodFlattenEnabled(Boolean(cfg.eodFlattenEnabled));
+    setRegimeFilterEnabled(cfg.regimeFilterEnabled !== false);
+    setMaxPositionsPerSector(cfg.maxPositionsPerSector ?? 2);
+    setCatalystVetoEnabled(cfg.catalystVetoEnabled !== false);
     setCfgDirty(false);
   }, []);
 
@@ -359,14 +383,25 @@ export const BotTraderView: React.FC<BotTraderViewProps> = ({
         watchlist,
         strategyId,
         pollIntervalSec: clampedPoll,
-        maxPositionPct: Math.max(1, Math.min(50, Number(maxPositionPct) || 10)),
-        maxOpenPositions: Math.max(1, Math.min(20, Math.round(Number(maxOpenPositions) || 5))),
-        dailyLossLimitPct: Math.max(0.5, Math.min(25, Number(dailyLossLimitPct) || 3)),
-        stopAtrMult: Math.max(0.5, Math.min(10, Number(stopAtrMult) || 2)),
-        takeProfitAtrMult: Math.max(0.5, Math.min(15, Number(takeProfitAtrMult) || 3)),
+        // Convert percentage inputs (e.g. 15 -> 0.15, 3 -> 0.03) to backend decimals
+        maxPositionPct: Math.max(0.02, Math.min(0.50, (Number(maxPositionPct) || 15) / 100)),
+        maxOpenPositions: Math.max(1, Math.min(20, Math.round(Number(maxOpenPositions) || 4))),
+        dailyLossLimitPct: Math.max(0.005, Math.min(0.25, (Number(dailyLossLimitPct) || 3) / 100)),
+        stopAtrMult: Math.max(0.5, Math.min(8, Number(stopAtrMult) || 2)),
+        takeProfitAtrMult: Math.max(0.5, Math.min(12, Number(takeProfitAtrMult) || 3)),
         slippageBps: Math.max(0, Math.min(100, Number(slippageBps) || 5)),
         allowShort,
         autoLearningFeedback,
+        autoScanUniverse,
+        autoScanExcludePopular,
+        partialTpEnabled,
+        tp1AtrMult: Math.max(0.5, Math.min(6, Number(tp1AtrMult) || 1.5)),
+        trailingStopEnabled,
+        sessionGuardEnabled,
+        eodFlattenEnabled,
+        regimeFilterEnabled,
+        maxPositionsPerSector: Math.max(1, Math.min(10, Math.round(Number(maxPositionsPerSector) || 2))),
+        catalystVetoEnabled,
       });
       if (!res.success) {
         setBanner({ kind: 'error', text: res.error || 'Failed to save configuration.' });
@@ -899,7 +934,44 @@ export const BotTraderView: React.FC<BotTraderViewProps> = ({
 
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
             <label className="md:col-span-2 block">
-              <span className="text-zinc-400 block mb-1">Watchlist (comma-separated, max 20)</span>
+              <div className="flex items-center justify-between gap-2 mb-1">
+                <span className="text-zinc-400">Watchlist (comma-separated, max 20)</span>
+                <button
+                  type="button"
+                  disabled={busyAction === 'autoscan'}
+                  onClick={async () => {
+                    setBusyAction('autoscan');
+                    setBanner(null);
+                    try {
+                      const res = await autoScanBotWatchlist({
+                        maxSymbols: Math.max(6, Math.min(12, Number(maxOpenPositions) + 3)),
+                        excludePopular: autoScanExcludePopular,
+                        forceRefresh: true,
+                      });
+                      if (!res.success) {
+                        setBanner({ kind: 'error', text: res.error || 'Market scan failed.' });
+                      } else {
+                        if (res.status) {
+                          setStatus(res.status);
+                          syncFormFromConfig(res.status.config);
+                        }
+                        const syms = (res.symbols || []).join(', ');
+                        setBanner({
+                          kind: 'ok',
+                          text: `Market-wide scan loaded ${(res.symbols || []).length} high-EV picks: ${syms}`,
+                        });
+                      }
+                    } catch (err) {
+                      setBanner({ kind: 'error', text: err instanceof Error ? err.message : 'Market scan failed.' });
+                    } finally {
+                      setBusyAction(null);
+                    }
+                  }}
+                  className="text-[11px] font-mono px-2 py-0.5 rounded border border-cyan-500/40 bg-cyan-500/10 text-cyan-300 hover:bg-cyan-500/20 disabled:opacity-50"
+                >
+                  {busyAction === 'autoscan' ? 'Scanning Market…' : 'Scan Whole Market'}
+                </button>
+              </div>
               <input
                 type="text"
                 value={watchlistText}
@@ -1070,9 +1142,135 @@ export const BotTraderView: React.FC<BotTraderViewProps> = ({
                 />
                 <span>Feed Closed Trades to Brain</span>
               </label>
+              <label className="inline-flex items-center gap-2 cursor-pointer text-zinc-300">
+                <input
+                  type="checkbox"
+                  checked={autoScanUniverse}
+                  onChange={(e) => {
+                    setAutoScanUniverse(e.target.checked);
+                    setCfgDirty(true);
+                  }}
+                  className="accent-cyan-500"
+                />
+                <span>Auto-Scan Market-Wide</span>
+              </label>
+              <label className="inline-flex items-center gap-2 cursor-pointer text-zinc-300">
+                <input
+                  type="checkbox"
+                  checked={autoScanExcludePopular}
+                  onChange={(e) => {
+                    setAutoScanExcludePopular(e.target.checked);
+                    setCfgDirty(true);
+                  }}
+                  className="accent-cyan-500"
+                />
+                <span>Exclude Popular Mega-Caps</span>
+              </label>
+              <label className="inline-flex items-center gap-2 cursor-pointer text-zinc-300">
+                <input
+                  type="checkbox"
+                  checked={partialTpEnabled}
+                  onChange={(e) => {
+                    setPartialTpEnabled(e.target.checked);
+                    setCfgDirty(true);
+                  }}
+                  className="accent-emerald-500"
+                />
+                <span>Partial TP1 Trim (50% + BE Stop)</span>
+              </label>
+              <label className="inline-flex items-center gap-2 cursor-pointer text-zinc-300">
+                <input
+                  type="checkbox"
+                  checked={trailingStopEnabled}
+                  onChange={(e) => {
+                    setTrailingStopEnabled(e.target.checked);
+                    setCfgDirty(true);
+                  }}
+                  className="accent-emerald-500"
+                />
+                <span>Trailing ATR Stop</span>
+              </label>
+              <label className="inline-flex items-center gap-2 cursor-pointer text-zinc-300">
+                <input
+                  type="checkbox"
+                  checked={regimeFilterEnabled}
+                  onChange={(e) => {
+                    setRegimeFilterEnabled(e.target.checked);
+                    setCfgDirty(true);
+                  }}
+                  className="accent-emerald-500"
+                />
+                <span>SPY/QQQ Regime Sizing</span>
+              </label>
+              <label className="inline-flex items-center gap-2 cursor-pointer text-zinc-300">
+                <input
+                  type="checkbox"
+                  checked={catalystVetoEnabled}
+                  onChange={(e) => {
+                    setCatalystVetoEnabled(e.target.checked);
+                    setCfgDirty(true);
+                  }}
+                  className="accent-amber-500"
+                />
+                <span>Toxic Catalyst Veto</span>
+              </label>
+              <label className="inline-flex items-center gap-2 cursor-pointer text-zinc-300">
+                <input
+                  type="checkbox"
+                  checked={sessionGuardEnabled}
+                  onChange={(e) => {
+                    setSessionGuardEnabled(e.target.checked);
+                    setCfgDirty(true);
+                  }}
+                  className="accent-cyan-500"
+                />
+                <span>Open-Chop Session Guard</span>
+              </label>
+              <label className="inline-flex items-center gap-2 cursor-pointer text-zinc-300">
+                <input
+                  type="checkbox"
+                  checked={eodFlattenEnabled}
+                  onChange={(e) => {
+                    setEodFlattenEnabled(e.target.checked);
+                    setCfgDirty(true);
+                  }}
+                  className="accent-amber-500"
+                />
+                <span>EOD Auto-Flatten (15:45 ET)</span>
+              </label>
             </div>
 
-            <div className="flex items-end justify-end">
+            <div className="flex flex-wrap items-end gap-3 justify-end">
+              <label className="block">
+                <span className="text-zinc-500 block mb-1 text-[10px]">TP1 (ATR×)</span>
+                <input
+                  type="number"
+                  min={0.5}
+                  max={6}
+                  step={0.1}
+                  value={tp1AtrMult}
+                  onChange={(e) => {
+                    setTp1AtrMult(Number(e.target.value));
+                    setCfgDirty(true);
+                  }}
+                  className="w-16 bg-zinc-900 border border-zinc-700 rounded px-2 py-1 font-mono text-zinc-100 tabular-nums"
+                />
+              </label>
+              <label className="block">
+                <span className="text-zinc-500 block mb-1 text-[10px]">Max / Sector</span>
+                <input
+                  type="number"
+                  min={1}
+                  max={10}
+                  step={1}
+                  value={maxPositionsPerSector}
+                  onChange={(e) => {
+                    setMaxPositionsPerSector(Number(e.target.value));
+                    setCfgDirty(true);
+                  }}
+                  className="w-16 bg-zinc-900 border border-zinc-700 rounded px-2 py-1 font-mono text-zinc-100 tabular-nums"
+                />
+              </label>
               <button
                 type="submit"
                 disabled={busyAction === 'config'}
@@ -1092,6 +1290,23 @@ export const BotTraderView: React.FC<BotTraderViewProps> = ({
             <h2 className="text-sm font-semibold text-zinc-100">Equity Curve &amp; Drawdown</h2>
             <p className="text-xs text-zinc-500 font-mono tabular-nums">
               Commissions: {fmtUsd(status?.portfolio?.totalCommissions, 2)} · Slippage: {fmtUsd(status?.portfolio?.totalSlippage, 2)} · Closed Trades: {status?.metrics?.closedTradeCount ?? 0}
+              {status?.marketRegime && (
+                <>
+                  {' '}· Regime:{' '}
+                  <span
+                    className={
+                      status.marketRegime.regime === 'RISK_ON'
+                        ? 'text-emerald-400 font-semibold'
+                        : status.marketRegime.regime === 'RISK_OFF'
+                          ? 'text-rose-400 font-semibold'
+                          : 'text-amber-300 font-semibold'
+                    }
+                  >
+                    {status.marketRegime.regime.replace('_', '-')}
+                  </span>{' '}
+                  ({status.marketRegime.session?.phase?.replace(/_/g, ' ') || 'US'})
+                </>
+              )}
             </p>
           </div>
         </div>
@@ -1306,12 +1521,24 @@ export const BotTraderView: React.FC<BotTraderViewProps> = ({
                         <td className="px-3 py-2 text-right text-zinc-300">{fmtUsd(pos.entryPrice, 2)}</td>
                         <td className="px-3 py-2 text-right text-zinc-100">{fmtUsd(pos.currentPrice, 2)}</td>
                         <td className="px-3 py-2 text-right text-zinc-400">
-                          {pos.stopLoss ? fmtNum(pos.stopLoss, 2) : '—'} / {pos.takeProfit ? fmtNum(pos.takeProfit, 2) : '—'}
+                          <div>
+                            {pos.stopLoss ? fmtNum(pos.stopLoss, 2) : '—'} / {pos.takeProfit ? fmtNum(pos.takeProfit, 2) : '—'}
+                          </div>
+                          {pos.tp1Price ? (
+                            <div className="text-[10px] text-zinc-500">
+                              TP1 {fmtNum(pos.tp1Price, 2)} {pos.tp1Hit ? '✓' : ''}
+                            </div>
+                          ) : null}
                         </td>
                         <td className={`px-3 py-2 text-right ${pos.unrealizedPnl >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
                           {fmtSignedUsd(pos.unrealizedPnl, 2)} ({fmtPct(pos.unrealizedPnlPct, 2)})
                         </td>
-                        <td className="px-3 py-2 text-zinc-400">{pos.strategyId || '—'}</td>
+                        <td className="px-3 py-2 text-zinc-400">
+                          <div>{pos.strategyId || '—'}</div>
+                          {pos.sector && pos.sector !== 'Equities' ? (
+                            <div className="text-[10px] text-zinc-500">{pos.sector}</div>
+                          ) : null}
+                        </td>
                         <td className="px-3 py-2 text-right">
                           <button
                             type="button"

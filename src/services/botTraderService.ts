@@ -1,4 +1,5 @@
 import { defaultApiClient } from './api/client';
+import type { MarketRegimeSnapshot } from './api/marketWideScannerService';
 
 export interface BrainHurstResult {
   hurst: number | null;
@@ -189,6 +190,16 @@ export interface BotConfig {
   dayStartDate: string;
   dayStartEquity: number;
   autoLearningFeedback: boolean;
+  autoScanUniverse?: boolean;
+  autoScanExcludePopular?: boolean;
+  partialTpEnabled?: boolean;
+  tp1AtrMult?: number;
+  trailingStopEnabled?: boolean;
+  sessionGuardEnabled?: boolean;
+  eodFlattenEnabled?: boolean;
+  regimeFilterEnabled?: boolean;
+  maxPositionsPerSector?: number;
+  catalystVetoEnabled?: boolean;
 }
 
 export interface BotBrokerStatus {
@@ -231,6 +242,10 @@ export interface BotPosition {
   currentPrice: number;
   stopLoss: number | null;
   takeProfit: number | null;
+  tp1Price?: number | null;
+  tp1Hit?: boolean;
+  highWaterMark?: number | null;
+  sector?: string;
   strategyId: string;
   entryTime: string;
   commissionPaid: number;
@@ -300,6 +315,7 @@ export interface BotStatusResponse {
   latestSignals: BotEventRecord[];
   equityCurve: BotEquityPoint[];
   recentClosedTrades: BotClosedTrade[];
+  marketRegime?: MarketRegimeSnapshot;
 }
 
 export interface BotHistoryResponse {
@@ -481,5 +497,23 @@ export async function runBotBacktest(payload: {
   return defaultApiClient.post<BotBacktestResponse>('/api/bot/backtest', payload, {
     maxRetries: 1,
     timeoutMs: 18000,
+  });
+}
+
+export async function autoScanBotWatchlist(payload?: {
+  maxSymbols?: number;
+  excludePopular?: boolean;
+  forceRefresh?: boolean;
+  symbols?: string[];
+}): Promise<{
+  success: boolean;
+  symbols?: string[];
+  scanMeta?: Record<string, unknown>;
+  error?: string;
+  status?: BotStatusResponse;
+}> {
+  return defaultApiClient.post('/api/bot/auto-scan-watchlist', payload || {}, {
+    maxRetries: 1,
+    timeoutMs: 22000,
   });
 }

@@ -43,10 +43,12 @@ try:
     import quant_brain_diagnostics as qbd
     from continuous_learning_engine import continuous_learning_engine
     from ledger_store import ledger_store
+    import intraday_microstructure as micro
 except ImportError:
     from python import quant_brain_diagnostics as qbd  # type: ignore
     from python.continuous_learning_engine import continuous_learning_engine  # type: ignore
     from python.ledger_store import ledger_store  # type: ignore
+    from python import intraday_microstructure as micro  # type: ignore
 
 
 DEFAULT_WATCHLIST = ["SPY", "AAPL", "MSFT", "NVDA"]
@@ -96,6 +98,16 @@ DEFAULT_BOT_CONFIG: Dict[str, Any] = {
     "dayStartDate": "",
     "dayStartEquity": 100000.0,
     "autoLearningFeedback": True,
+    "autoScanUniverse": False,
+    "autoScanExcludePopular": True,
+    "partialTpEnabled": True,
+    "tp1AtrMult": 1.5,
+    "trailingStopEnabled": True,
+    "sessionGuardEnabled": False,
+    "eodFlattenEnabled": False,
+    "regimeFilterEnabled": True,
+    "maxPositionsPerSector": 2,
+    "catalystVetoEnabled": True,
 }
 
 
@@ -987,6 +999,10 @@ class BotTraderEngine:
         self._last_tick_at: Optional[str] = None
         self._last_error: Optional[str] = None
         self._tick_count = 0
+        self._last_auto_scan_ts = 0.0
+        self._symbol_sectors: Dict[str, str] = {}
+        self._pending_entry_meta: Dict[str, Dict[str, Any]] = {}
+        self._last_regime: Optional[Dict[str, Any]] = None
         self._latest_signals: Dict[str, Dict[str, Any]] = {}
         self._data_errors: Dict[str, str] = {}
         self._config = self._load_config()
@@ -1114,6 +1130,11 @@ class BotTraderEngine:
                 self._config["cash"] = round(_safe_float(self._config.get("cash")) - (fill.fill_cost + fill.commission), 2)
             else:
                 self._config["cash"] = round(_safe_float(self._config.get("cash")) + (fill.fill_cost - fill.commission), 2)
+            meta = self._pending_entry_meta.pop(fill.symbol, {})
+            tp1_px = _safe_float(meta.get("tp1Price"), 0.0)
+            entry_atr = _safe_float(meta.get("entryAtr"), 0.0)
+            if tp1_px <= 0 and fill.take_profit > 0:
+                tp1_px = (fill.fill_price + fill.take_profit) / 2.0
             new_pos = {
                 "id": f"botpos_{uuid.uuid4().hex[:10]}",
                 "symbol": fill.symbol,
@@ -1125,6 +1146,11 @@ class BotTraderEngine:
                 "strategyId": fill.strategy_id or self._config.get("strategyId", "composite_brain"),
                 "stopLoss": round(fill.stop_loss, 4),
                 "takeProfit": round(fill.take_profit, 4),
+                "tp1Price": round(tp1_px, 4),
+                "tp1Hit": False,
+                "highWaterMark": round(fill.fill_price, 4),
+                "entryAtr": round(entry_atr, 4),
+                "sector": str(meta.get("sector") or self._symbol_sectors.get(fill.symbol) or "Equities"),
                 "commissionPaid": round(fill.commission, 2),
                 "mode": fill.mode,
             }
@@ -1207,6 +1233,14 @@ class BotTraderEngine:
                 else:
                     pos["quantity"] = remaining
                     pos["commissionPaid"] = round(max(0.0, entry_comm - alloc_entry_comm), 2)
+                    if "TP1_PARTIAL" in reason_text:
+                        pos["tp1Hit"] = True
+                        be_px = entry_px * (1.0005 if side == "LONG" else 0.9995)
+                        cur_sl = _safe_float(pos.get("stopLoss"), 0.0)
+                        if side == "LONG" and (cur_sl <= 0 or be_px > cur_sl):
+                            pos["stopLoss"] = round(be_px, 4)
+                        elif side == "SHORT" and (cur_sl <= 0 or be_px < cur_sl):
+                            pos["stopLoss"] = round(be_px, 4)
                     ledger_store.upsert_bot_position(pos)
             else:
                 # Scale-in same direction
@@ -1280,6 +1314,16 @@ class BotTraderEngine:
             self._tick_count += 1
             self._last_tick_at = _utc_now_iso()
             self._last_error = None
+            # Optionally rotate watchlist into fresh high-EV market-wide opportunities every 10 minutes
+            if self._config.get("autoScanUniverse") and (time.time() - self._last_auto_scan_ts) >= 600.0:
+                try:
+                    self._apply_market_scan_unlocked(
+                        max_symbols=max(6, _safe_int(self._config.get("maxOpenPositions"), 4) + 3),
+                        exclude_popular=bool(self._config.get("autoScanExcludePopular", True)),
+                        force_refresh=force_refresh,
+                    )
+                except Exception as scan_exc:
+                    self._last_error = f"Auto-scan warning: {scan_exc}"
             watchlist = list(self._config.get("watchlist") or DEFAULT_WATCHLIST)
             # Always track open positions even if removed from watchlist
             symbols = list(dict.fromkeys(watchlist + list(self._positions.keys())))
@@ -1309,7 +1353,24 @@ class BotTraderEngine:
 
             stop_mult = _safe_float(self._config.get("stopAtrMult"), 2.0)
             tp_mult = _safe_float(self._config.get("takeProfitAtrMult"), 3.0)
+            tp1_mult = _safe_float(self._config.get("tp1AtrMult"), 1.5)
             max_open = _safe_int(self._config.get("maxOpenPositions"), 4)
+            max_per_sector = _safe_int(self._config.get("maxPositionsPerSector"), 2)
+            partial_tp_on = bool(self._config.get("partialTpEnabled", True))
+            trailing_on = bool(self._config.get("trailingStopEnabled", True))
+            session_guard_on = bool(self._config.get("sessionGuardEnabled", False))
+            eod_flatten_on = bool(self._config.get("eodFlattenEnabled", False))
+            regime_filter_on = bool(self._config.get("regimeFilterEnabled", True))
+            catalyst_veto_on = bool(self._config.get("catalystVetoEnabled", True))
+
+            # Fetch live SPY/QQQ market regime & US Eastern session status
+            try:
+                mkt_regime = micro.fetch_market_regime(force_refresh=force_refresh)
+                self._last_regime = mkt_regime
+            except Exception:
+                mkt_regime = {"regime": "NEUTRAL", "longSizeMult": 1.0, "shortSizeMult": 1.0, "session": micro.get_market_session_status()}
+            session_info = mkt_regime.get("session") or micro.get_market_session_status()
+            allow_new_by_session = True if not session_guard_on else bool(session_info.get("allowNewEntries", True))
 
             latest_prices: Dict[str, float] = {}
 
@@ -1321,35 +1382,72 @@ class BotTraderEngine:
                     ledger_store.record_bot_event(mkt_ev.to_dict())
                     tick_events.append(mkt_ev.to_dict())
 
-                    # Mark existing position to market & evaluate ATR stop-loss / take-profit
+                    # Mark existing position to market & evaluate EOD flatten, trailing ATR stop, TP1 trim, TP2, SL
                     pos = self._positions.get(mkt_ev.symbol)
                     if pos:
                         pos["currentPrice"] = round(mkt_ev.price, 4)
-                        ledger_store.upsert_bot_position(pos)
                         side = str(pos.get("side") or "LONG").upper()
+                        entry_px = _safe_float(pos.get("entryPrice"), mkt_ev.price)
                         sl = _safe_float(pos.get("stopLoss"), 0.0)
                         tp = _safe_float(pos.get("takeProfit"), 0.0)
+                        tp1 = _safe_float(pos.get("tp1Price"), 0.0)
+                        tp1_hit = bool(pos.get("tp1Hit", False))
+                        hwm = _safe_float(pos.get("highWaterMark"), entry_px)
+                        entry_atr = _safe_float(pos.get("entryAtr"), 0.0)
+                        if entry_atr <= 0:
+                            entry_atr = entry_px * 0.02
                         qty = _safe_int(pos.get("quantity"), 0)
 
-                        hit_exit: Optional[str] = None
+                        # Update high/low water mark & trailing ATR stop (never loosens)
                         if side == "LONG":
+                            if mkt_ev.price > hwm:
+                                hwm = mkt_ev.price
+                                pos["highWaterMark"] = round(hwm, 4)
+                            if trailing_on and (hwm - entry_px) >= entry_atr * 1.0:
+                                trail_sl = round(hwm - stop_mult * entry_atr, 4)
+                                if trail_sl > sl:
+                                    sl = trail_sl
+                                    pos["stopLoss"] = sl
+                        else:
+                            if hwm <= 0 or mkt_ev.price < hwm:
+                                hwm = mkt_ev.price
+                                pos["highWaterMark"] = round(hwm, 4)
+                            if trailing_on and (entry_px - hwm) >= entry_atr * 1.0:
+                                trail_sl = round(hwm + stop_mult * entry_atr, 4)
+                                if sl <= 0 or trail_sl < sl:
+                                    sl = trail_sl
+                                    pos["stopLoss"] = sl
+
+                        ledger_store.upsert_bot_position(pos)
+
+                        hit_exit: Optional[str] = None
+                        exit_qty = qty
+                        if eod_flatten_on and session_info.get("isEodWindow"):
+                            hit_exit = f"EOD_AUTO_FLATTEN ({session_info.get('timeET')})"
+                        elif side == "LONG":
                             if sl > 0 and mkt_ev.price <= sl:
                                 hit_exit = f"STOP_LOSS ({mkt_ev.price:.2f} <= {sl:.2f})"
                             elif tp > 0 and mkt_ev.price >= tp:
                                 hit_exit = f"TAKE_PROFIT ({mkt_ev.price:.2f} >= {tp:.2f})"
+                            elif partial_tp_on and not tp1_hit and tp1 > 0 and mkt_ev.price >= tp1 and qty >= 2:
+                                exit_qty = max(1, qty // 2)
+                                hit_exit = f"TP1_PARTIAL_TRIM ({mkt_ev.price:.2f} >= {tp1:.2f})"
                         else:
                             if sl > 0 and mkt_ev.price >= sl:
                                 hit_exit = f"STOP_LOSS ({mkt_ev.price:.2f} >= {sl:.2f})"
                             elif tp > 0 and mkt_ev.price <= tp:
                                 hit_exit = f"TAKE_PROFIT ({mkt_ev.price:.2f} <= {tp:.2f})"
+                            elif partial_tp_on and not tp1_hit and tp1 > 0 and mkt_ev.price <= tp1 and qty >= 2:
+                                exit_qty = max(1, qty // 2)
+                                hit_exit = f"TP1_PARTIAL_TRIM ({mkt_ev.price:.2f} <= {tp1:.2f})"
 
-                        if hit_exit and qty > 0:
+                        if hit_exit and exit_qty > 0:
                             exit_dir = "SELL" if side == "LONG" else "BUY"
                             eq_queue.put(
                                 OrderEvent(
                                     symbol=mkt_ev.symbol,
                                     order_type="MKT",
-                                    quantity=qty,
+                                    quantity=exit_qty,
                                     direction=exit_dir,
                                     strategy_id=pos.get("strategyId") or strategy.strategy_id,
                                     reason=hit_exit,
@@ -1395,12 +1493,51 @@ class BotTraderEngine:
                     elif sig_ev.signal_type in ("LONG", "SHORT") and not pos:
                         if self._config.get("killSwitchTriggered"):
                             continue
+                        if not allow_new_by_session:
+                            ledger_store.record_bot_event({
+                                "id": f"grd_{uuid.uuid4().hex[:8]}",
+                                "type": "SIGNAL",
+                                "timestamp": _utc_now_iso(),
+                                "symbol": sig_ev.symbol,
+                                "summary": f"SESSION GUARD skipped {sig_ev.signal_type} {sig_ev.symbol} ({session_info.get('phase')})",
+                                "payload": {"phase": session_info.get("phase")},
+                            })
+                            continue
                         if len(self._positions) >= max_open:
                             continue
                         if sig_ev.symbol not in watchlist:
                             continue
+                        # Sector concentration guard
+                        cand_sector = self._symbol_sectors.get(sig_ev.symbol, "Equities")
+                        if max_per_sector > 0 and cand_sector not in ("Equities", ""):
+                            sec_count = sum(1 for p in self._positions.values() if str(p.get("sector") or "") == cand_sector)
+                            if sec_count >= max_per_sector:
+                                continue
+                        # Toxic catalyst veto for LONG entries
+                        if catalyst_veto_on and sig_ev.signal_type == "LONG":
+                            try:
+                                cat = micro.fetch_catalyst_risk(sig_ev.symbol)
+                                if cat.get("isToxic"):
+                                    ledger_store.record_bot_event({
+                                        "id": f"cat_{uuid.uuid4().hex[:8]}",
+                                        "type": "SIGNAL",
+                                        "timestamp": _utc_now_iso(),
+                                        "symbol": sig_ev.symbol,
+                                        "summary": f"CATALYST VETO blocked LONG {sig_ev.symbol}: {cat.get('tag')}",
+                                        "payload": cat,
+                                    })
+                                    continue
+                            except Exception:
+                                pass
+
                         sym_bars = handler.get_latest_bars(sig_ev.symbol, n=120)
-                        qty = self._compute_position_qty(sig_ev.symbol, price, sig_ev.strength, sym_bars)
+                        regime_mult = 1.0
+                        if regime_filter_on:
+                            regime_mult = _safe_float(
+                                mkt_regime.get("longSizeMult" if sig_ev.signal_type == "LONG" else "shortSizeMult"),
+                                1.0,
+                            )
+                        qty = self._compute_position_qty(sig_ev.symbol, price, sig_ev.strength * regime_mult, sym_bars)
                         if qty <= 0:
                             continue
                         atr = qbd.compute_atr(sym_bars, period=14)
@@ -1408,12 +1545,19 @@ class BotTraderEngine:
                             atr = price * 0.02
                         if sig_ev.signal_type == "LONG":
                             sl = max(0.01, price - stop_mult * atr)
+                            tp1_px = price + tp1_mult * atr
                             tp = price + tp_mult * atr
                             direction = "BUY"
                         else:
                             sl = price + stop_mult * atr
+                            tp1_px = max(0.01, price - tp1_mult * atr)
                             tp = max(0.01, price - tp_mult * atr)
                             direction = "SELL"
+                        self._pending_entry_meta[sig_ev.symbol] = {
+                            "tp1Price": tp1_px,
+                            "entryAtr": atr,
+                            "sector": cand_sector,
+                        }
                         eq_queue.put(
                             OrderEvent(
                                 symbol=sig_ev.symbol,
@@ -1586,8 +1730,95 @@ class BotTraderEngine:
                 self._config["allowShort"] = bool(payload["allowShort"])
             if "autoLearningFeedback" in payload:
                 self._config["autoLearningFeedback"] = bool(payload["autoLearningFeedback"])
+            if "autoScanUniverse" in payload:
+                self._config["autoScanUniverse"] = bool(payload["autoScanUniverse"])
+            if "autoScanExcludePopular" in payload:
+                self._config["autoScanExcludePopular"] = bool(payload["autoScanExcludePopular"])
+            if "partialTpEnabled" in payload:
+                self._config["partialTpEnabled"] = bool(payload["partialTpEnabled"])
+            if "tp1AtrMult" in payload:
+                self._config["tp1AtrMult"] = round(_clamp(_safe_float(payload["tp1AtrMult"], 1.5), 0.5, 6.0), 2)
+            if "trailingStopEnabled" in payload:
+                self._config["trailingStopEnabled"] = bool(payload["trailingStopEnabled"])
+            if "sessionGuardEnabled" in payload:
+                self._config["sessionGuardEnabled"] = bool(payload["sessionGuardEnabled"])
+            if "eodFlattenEnabled" in payload:
+                self._config["eodFlattenEnabled"] = bool(payload["eodFlattenEnabled"])
+            if "regimeFilterEnabled" in payload:
+                self._config["regimeFilterEnabled"] = bool(payload["regimeFilterEnabled"])
+            if "maxPositionsPerSector" in payload:
+                self._config["maxPositionsPerSector"] = int(_clamp(_safe_float(payload["maxPositionsPerSector"], 2), 1, 10))
+            if "catalystVetoEnabled" in payload:
+                self._config["catalystVetoEnabled"] = bool(payload["catalystVetoEnabled"])
             self._save_config()
             return {"success": True, "config": dict(self._config), "status": self.get_status()}
+
+    def _apply_market_scan_unlocked(
+        self,
+        max_symbols: int = 8,
+        exclude_popular: bool = True,
+        force_refresh: bool = False,
+        custom_symbols: Optional[List[str]] = None,
+    ) -> Dict[str, Any]:
+        """Updates bot watchlist from live market-wide intraday scanner (or explicit picks)."""
+        if custom_symbols:
+            picked = list(dict.fromkeys([s for s in (qbd.sanitize_ticker(x) for x in custom_symbols) if s]))[:20]
+            scan_res: Dict[str, Any] = {"symbols": picked, "picks": [], "scanMeta": {"source": "custom_scan_picks"}}
+        else:
+            try:
+                import market_wide_scanner
+            except ImportError:
+                from python import market_wide_scanner  # type: ignore
+            scan_res = market_wide_scanner.get_top_bot_candidates(
+                max_symbols=int(_clamp(_safe_float(max_symbols, 8), 2, 16)),
+                exclude_popular=bool(exclude_popular),
+                force_refresh=bool(force_refresh),
+            )
+            picked = list(scan_res.get("symbols") or [])
+            for pk in (scan_res.get("picks") or []):
+                tkr = qbd.sanitize_ticker(pk.get("ticker"))
+                if tkr and pk.get("sector"):
+                    self._symbol_sectors[tkr] = str(pk.get("sector"))
+
+        if picked:
+            self._config["watchlist"] = picked[:20]
+            self._save_config()
+            self._last_auto_scan_ts = time.time()
+            ledger_store.record_bot_event(
+                {
+                    "id": f"evt_{uuid.uuid4().hex[:10]}",
+                    "type": "MARKET",
+                    "timestamp": _utc_now_iso(),
+                    "symbol": "SCAN",
+                    "summary": f"Market-wide scanner updated watchlist ({len(picked)} picks): {', '.join(picked[:8])}",
+                    "payload": {"symbols": picked, "excludePopular": exclude_popular, "scanMeta": scan_res.get("scanMeta", {})},
+                }
+            )
+        return scan_res
+
+    def auto_scan_watchlist(
+        self,
+        max_symbols: int = 8,
+        exclude_popular: Optional[bool] = None,
+        force_refresh: bool = True,
+        custom_symbols: Optional[List[str]] = None,
+    ) -> Dict[str, Any]:
+        with self._lock:
+            excl = bool(self._config.get("autoScanExcludePopular", True)) if exclude_popular is None else bool(exclude_popular)
+            self._config["autoScanExcludePopular"] = excl
+            scan_res = self._apply_market_scan_unlocked(
+                max_symbols=max_symbols,
+                exclude_popular=excl,
+                force_refresh=force_refresh,
+                custom_symbols=custom_symbols,
+            )
+            return {
+                "success": True,
+                "symbols": scan_res.get("symbols") or [],
+                "picks": scan_res.get("picks") or [],
+                "scanMeta": scan_res.get("scanMeta") or {},
+                "status": self.get_status(),
+            }
 
     def submit_manual_order(self, payload: Dict[str, Any]) -> Dict[str, Any]:
         with self._lock:
@@ -1980,6 +2211,7 @@ class BotTraderEngine:
                 "latestSignals": list(self._latest_signals.values()),
                 "equityCurve": eq_curve,
                 "recentClosedTrades": bot_closed[:25],
+                "marketRegime": self._last_regime or micro.fetch_market_regime(),
             }
 
     def get_history(self, limit: int = 100, event_type: Optional[str] = None) -> Dict[str, Any]:

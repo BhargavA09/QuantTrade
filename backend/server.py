@@ -64,6 +64,9 @@ try:
     from ledger_store import ledger_store
     import quant_brain_diagnostics
     from bot_trader_engine import bot_trader_engine
+    import market_wide_scanner
+    import intraday_microstructure
+    import scan_outcome_tracker
 except ImportError:
     # If run directly from backend folder
     sys.path.insert(0, os.path.join(BASE_DIR, "python"))
@@ -84,6 +87,9 @@ except ImportError:
     from ledger_store import ledger_store
     import quant_brain_diagnostics
     from bot_trader_engine import bot_trader_engine
+    import market_wide_scanner
+    import intraday_microstructure
+    import scan_outcome_tracker
 
 # Fallback Market Reference Prices (used strictly as offline emergency prior if ALL live feeds fail)
 BASELINE_MARKET_PRICES = {
@@ -2631,6 +2637,56 @@ class QuantLabFullPythonHandler(BaseHTTPRequestHandler):
             ev_type = query.get("type", [None])[0]
             return self._send_json(bot_trader_engine.get_history(limit=limit, event_type=ev_type))
 
+        # 23. Market-Wide Intraday Opportunity Scanner (any US stock, not just popular ones)
+        if path in ["/api/intraday/scan", "/api/market/intraday-scan"]:
+            mode = str(query.get("mode", ["ALL"])[0] or "ALL").upper()
+            try:
+                limit = int(query.get("limit", [14])[0])
+            except Exception:
+                limit = 14
+            exclude_pop = str(query.get("excludePopular", ["false"])[0]).lower() in ("1", "true", "yes")
+            deep_verify = str(query.get("deepVerify", ["true"])[0]).lower() not in ("0", "false", "no")
+            force_refresh = str(query.get("refresh", ["false"])[0]).lower() in ("1", "true", "yes")
+            try:
+                min_dvol = float(query.get("minDollarVol", [2000000.0])[0])
+            except Exception:
+                min_dvol = 2000000.0
+            try:
+                min_price = float(query.get("minPrice", [0.75])[0])
+            except Exception:
+                min_price = 0.75
+            try:
+                max_price = float(query.get("maxPrice", [500.0])[0])
+            except Exception:
+                max_price = 500.0
+            try:
+                result = market_wide_scanner.scan_intraday_opportunities(
+                    mode=mode,
+                    limit=limit,
+                    exclude_popular=exclude_pop,
+                    min_dollar_vol=min_dvol,
+                    min_price=min_price,
+                    max_price=max_price,
+                    deep_verify=deep_verify,
+                    force_refresh=force_refresh,
+                )
+                return self._send_json(result)
+            except Exception as e:
+                return self._send_json({"success": False, "error": str(e), "picks": []}, status=500)
+
+        if path == "/api/intraday/regime":
+            force_refresh = str(query.get("refresh", ["false"])[0]).lower() in ("1", "true", "yes")
+            try:
+                return self._send_json({"success": True, **intraday_microstructure.fetch_market_regime(force_refresh=force_refresh)})
+            except Exception as e:
+                return self._send_json({"success": False, "error": str(e)}, status=500)
+
+        if path == "/api/intraday/outcomes":
+            try:
+                return self._send_json({"success": True, **scan_outcome_tracker.get_outcomes_summary()})
+            except Exception as e:
+                return self._send_json({"success": False, "error": str(e)}, status=500)
+
         # Route Not Found
         return self._send_json({"error": f"Route not found: {path}"}, status=404)
 
@@ -2893,6 +2949,31 @@ class QuantLabFullPythonHandler(BaseHTTPRequestHandler):
                 return self._send_json(bot_trader_engine.update_config(payload or {}))
             except Exception as e:
                 return self._send_json({"error": str(e)}, status=400)
+        if path == "/api/bot/auto-scan-watchlist":
+            try:
+                max_syms = int((payload or {}).get("maxSymbols", 8))
+                excl_arg = (payload or {}).get("excludePopular", None)
+                excl_pop = None if excl_arg is None else bool(excl_arg)
+                force_ref = bool((payload or {}).get("forceRefresh", True))
+                custom_syms = (payload or {}).get("symbols")
+                if not isinstance(custom_syms, list):
+                    custom_syms = None
+                return self._send_json(
+                    bot_trader_engine.auto_scan_watchlist(
+                        max_symbols=max_syms,
+                        exclude_popular=excl_pop,
+                        force_refresh=force_ref,
+                        custom_symbols=custom_syms,
+                    )
+                )
+            except Exception as e:
+                return self._send_json({"success": False, "error": str(e)}, status=500)
+        if path == "/api/intraday/outcomes/evaluate":
+            try:
+                max_syms = int(payload.get("maxSymbols", 20)) if isinstance(payload, dict) else 20
+                return self._send_json({"success": True, **scan_outcome_tracker.evaluate_open_outcomes(max_symbols=max_syms)})
+            except Exception as e:
+                return self._send_json({"success": False, "error": str(e)}, status=500)
         if path == "/api/bot/order":
             try:
                 res = bot_trader_engine.submit_manual_order(payload or {})
