@@ -408,12 +408,12 @@ export const QuantAnalysisWorkspace: React.FC<QuantAnalysisWorkspaceProps> = ({
 
           <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-1 p-1 bg-zinc-950 border border-zinc-800 rounded-lg w-full md:w-auto min-w-0">
             {[
-              { id: 'diagnostics', label: 'Time-Series & Risk', icon: Activity },
-              { id: 'backtest', label: 'Strategy Backtester', icon: TrendingUp },
-              { id: 'pairs_mc', label: 'Cointegration & VaR', icon: GitCompare },
-              { id: 'portfolio', label: 'MPT & Correlations', icon: PieChart },
-              { id: 'derivatives', label: 'Options & SEC Valuation', icon: Calculator },
-              { id: 'forecast', label: 'ML Forecasting', icon: Sliders },
+              { id: 'diagnostics', label: 'Time-Series & Risk', shortLabel: 'Time-Series', icon: Activity },
+              { id: 'backtest', label: 'Strategy Backtester', shortLabel: 'Backtester', icon: TrendingUp },
+              { id: 'pairs_mc', label: 'Cointegration & VaR', shortLabel: 'Pairs & VaR', icon: GitCompare },
+              { id: 'portfolio', label: 'MPT & Correlations', shortLabel: 'MPT & Corr', icon: PieChart },
+              { id: 'derivatives', label: 'Options & SEC Valuation', shortLabel: 'Options & SEC', icon: Calculator },
+              { id: 'forecast', label: 'ML Forecasting', shortLabel: 'ML Forecast', icon: Sliders },
             ].map((tab) => {
               const Icon = tab.icon;
               return (
@@ -428,7 +428,8 @@ export const QuantAnalysisWorkspace: React.FC<QuantAnalysisWorkspaceProps> = ({
                   )}
                 >
                   <Icon className="w-3.5 h-3.5 shrink-0" />
-                  <span className="truncate">{tab.label}</span>
+                  <span className="sm:hidden">{tab.shortLabel}</span>
+                  <span className="hidden sm:inline truncate">{tab.label}</span>
                 </button>
               );
             })}

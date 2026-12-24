@@ -20,10 +20,27 @@ import json
 import urllib.request
 import urllib.parse
 from concurrent.futures import ThreadPoolExecutor
+import threading
+import time
 from datetime import datetime, timezone, timedelta
 from typing import List, Dict, Any, Tuple, Optional
 
+try:
+    from quant_brain_diagnostics import (
+        _read_bounded_utf8 as _qb_read_bounded_utf8,
+        _to_stooq_symbol as _qb_to_stooq_symbol,
+        _parse_stooq_csv as _qb_parse_stooq_csv,
+    )
+except Exception:
+    _qb_read_bounded_utf8 = None
+    _qb_to_stooq_symbol = None
+    _qb_parse_stooq_csv = None
+
 TICKER_REGEX = re.compile(r"^[A-Z0-9.\-=^]{1,12}$")
+_OHLCV_CACHE_LOCK = threading.Lock()
+_OHLCV_CACHE: Dict[Tuple[str, str, str], Tuple[float, List[Dict[str, Any]]]] = {}
+_OHLCV_CACHE_TTL_SEC = 120.0
+_MAX_OHLCV_BYTES = 2 * 1024 * 1024
 
 
 def _validate_ticker(sym: str) -> str:
@@ -33,54 +50,111 @@ def _validate_ticker(sym: str) -> str:
     return clean
 
 
+def _parse_yahoo_chart_bars(raw_text: str) -> List[Dict[str, Any]]:
+    payload = json.loads(raw_text)
+    result_list = payload.get("chart", {}).get("result") or []
+    if not result_list:
+        return []
+    res = result_list[0]
+    ts = res.get("timestamp") or []
+    quote = (res.get("indicators", {}).get("quote") or [{}])[0]
+    opens = quote.get("open") or []
+    highs = quote.get("high") or []
+    lows = quote.get("low") or []
+    closes = quote.get("close") or []
+    volumes = quote.get("volume") or []
+
+    by_date: Dict[str, Dict[str, Any]] = {}
+    for idx_t, t_sec in enumerate(ts):
+        c = closes[idx_t] if idx_t < len(closes) else None
+        if c is None:
+            continue
+        c_val = float(c)
+        if not math.isfinite(c_val) or c_val <= 0:
+            continue
+        o_val = float(opens[idx_t]) if idx_t < len(opens) and opens[idx_t] is not None else c_val
+        h_val = float(highs[idx_t]) if idx_t < len(highs) and highs[idx_t] is not None else max(o_val, c_val)
+        l_val = float(lows[idx_t]) if idx_t < len(lows) and lows[idx_t] is not None else min(o_val, c_val)
+        v_val = float(volumes[idx_t]) if idx_t < len(volumes) and volumes[idx_t] is not None else 0.0
+        d_key = datetime.fromtimestamp(t_sec, tz=timezone.utc).strftime("%Y-%m-%d")
+        by_date[d_key] = {
+            "date": d_key,
+            "open": o_val if math.isfinite(o_val) and o_val > 0 else c_val,
+            "high": h_val if math.isfinite(h_val) and h_val > 0 else c_val,
+            "low": l_val if math.isfinite(l_val) and l_val > 0 else c_val,
+            "close": c_val,
+            "volume": v_val if math.isfinite(v_val) and v_val >= 0 else 0.0,
+        }
+    return [by_date[d] for d in sorted(by_date.keys())]
+
+
+def _read_resp_utf8(resp: Any) -> str:
+    if _qb_read_bounded_utf8 is not None:
+        return _qb_read_bounded_utf8(resp, _MAX_OHLCV_BYTES)
+    raw = resp.read(_MAX_OHLCV_BYTES + 1)
+    if len(raw) > _MAX_OHLCV_BYTES:
+        raise RuntimeError("Upstream response exceeded size limit")
+    return raw.decode("utf-8", errors="replace")
+
+
 def _fetch_ohlcv_bars(symbol: str, range_arg: str = "1y", interval: str = "1d") -> List[Dict[str, Any]]:
     """
-    Fetches real historical OHLCV bars from Yahoo Finance v8 chart API.
-    Returns chronologically sorted daily bars with valid positive closes.
+    Fetches historical OHLCV bars using free zero-key sources with 120s TTL cache:
+    1) Yahoo Finance v8 (query1)  2) Yahoo Finance v8 (query2)  3) Stooq daily CSV (1d only).
+    Returns chronologically sorted bars with valid positive closes.
     """
     clean = _validate_ticker(symbol)
     query_sym = "^VIX" if clean == "VIX" else clean
-    url = f"https://query1.finance.yahoo.com/v8/finance/chart/{urllib.parse.quote(query_sym)}?interval={interval}&range={range_arg}"
-    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0", "Accept": "application/json"})
-    try:
-        with urllib.request.urlopen(req, timeout=6.0) as resp:
-            payload = json.loads(resp.read().decode("utf-8"))
-            result_list = payload.get("chart", {}).get("result") or []
-            if not result_list:
-                return []
-            res = result_list[0]
-            ts = res.get("timestamp") or []
-            quote = (res.get("indicators", {}).get("quote") or [{}])[0]
-            opens = quote.get("open") or []
-            highs = quote.get("high") or []
-            lows = quote.get("low") or []
-            closes = quote.get("close") or []
-            volumes = quote.get("volume") or []
+    cache_key = (query_sym, range_arg, interval)
+    now = time.time()
 
-            by_date: Dict[str, Dict[str, Any]] = {}
-            for idx_t, t_sec in enumerate(ts):
-                c = closes[idx_t] if idx_t < len(closes) else None
-                if c is None:
-                    continue
-                c_val = float(c)
-                if not math.isfinite(c_val) or c_val <= 0:
-                    continue
-                o_val = float(opens[idx_t]) if idx_t < len(opens) and opens[idx_t] is not None else c_val
-                h_val = float(highs[idx_t]) if idx_t < len(highs) and highs[idx_t] is not None else max(o_val, c_val)
-                l_val = float(lows[idx_t]) if idx_t < len(lows) and lows[idx_t] is not None else min(o_val, c_val)
-                v_val = float(volumes[idx_t]) if idx_t < len(volumes) and volumes[idx_t] is not None else 0.0
-                d_key = datetime.fromtimestamp(t_sec, tz=timezone.utc).strftime("%Y-%m-%d")
-                by_date[d_key] = {
-                    "date": d_key,
-                    "open": o_val if math.isfinite(o_val) and o_val > 0 else c_val,
-                    "high": h_val if math.isfinite(h_val) and h_val > 0 else c_val,
-                    "low": l_val if math.isfinite(l_val) and l_val > 0 else c_val,
-                    "close": c_val,
-                    "volume": v_val if math.isfinite(v_val) and v_val >= 0 else 0.0,
-                }
-            return [by_date[d] for d in sorted(by_date.keys())]
-    except Exception:
-        return []
+    with _OHLCV_CACHE_LOCK:
+        hit = _OHLCV_CACHE.get(cache_key)
+        if hit and (now - hit[0]) < _OHLCV_CACHE_TTL_SEC:
+            return [dict(b) for b in hit[1]]
+
+    encoded = urllib.parse.quote(query_sym, safe="")
+    bars: List[Dict[str, Any]] = []
+    for host in ("query1.finance.yahoo.com", "query2.finance.yahoo.com"):
+        url = f"https://{host}/v8/finance/chart/{encoded}?interval={urllib.parse.quote(interval)}&range={urllib.parse.quote(range_arg)}"
+        req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0", "Accept": "application/json"})
+        try:
+            with urllib.request.urlopen(req, timeout=6.0) as resp:
+                parsed = _parse_yahoo_chart_bars(_read_resp_utf8(resp))
+                if parsed:
+                    bars = parsed
+                    break
+        except Exception:
+            continue
+
+    if not bars and interval == "1d" and _qb_to_stooq_symbol is not None and _qb_parse_stooq_csv is not None:
+        stooq_sym = _qb_to_stooq_symbol(query_sym)
+        if stooq_sym:
+            s_url = f"https://stooq.com/q/d/l/?s={urllib.parse.quote(stooq_sym, safe='.-')}&i=d"
+            s_req = urllib.request.Request(s_url, headers={"User-Agent": "Mozilla/5.0", "Accept": "text/csv,text/plain"})
+            try:
+                with urllib.request.urlopen(s_req, timeout=6.0) as resp:
+                    raw_rows = _qb_parse_stooq_csv(_read_resp_utf8(resp), range_arg)
+                    bars = [
+                        {
+                            "date": r["date"],
+                            "open": float(r["open"] or r["close"]),
+                            "high": float(r["high"] or r["close"]),
+                            "low": float(r["low"] or r["close"]),
+                            "close": float(r["close"]),
+                            "volume": float(r["volume"] or 0.0),
+                        }
+                        for r in raw_rows
+                        if r.get("close") and float(r["close"]) > 0
+                    ]
+            except Exception:
+                bars = []
+
+    if bars:
+        with _OHLCV_CACHE_LOCK:
+            _OHLCV_CACHE[cache_key] = (now, bars)
+        return [dict(b) for b in bars]
+    return []
 
 
 def _compute_rsi(prices: List[float], period: int = 14) -> List[float]:

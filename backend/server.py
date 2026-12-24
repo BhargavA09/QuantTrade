@@ -838,41 +838,79 @@ def fetch_live_yahoo_quote(ticker: str) -> dict:
 
 
 def fetch_historical_bars(ticker: str, range_str: str = "1mo") -> list:
-    """Fetch OHLCV historical bars."""
-    clean_ticker = ticker.strip().upper()
-    url = f"https://query1.finance.yahoo.com/v8/finance/chart/{clean_ticker}?interval=1d&range={range_str}"
-    req = urllib.request.Request(url, headers={'User-Agent': 'Mozilla/5.0'})
-    try:
-        with urllib.request.urlopen(req, timeout=4.0) as resp:
-            data = json.loads(resp.read().decode('utf-8'))
-            result = data['chart']['result'][0]
-            timestamps = result.get('timestamp', [])
-            indicators = result.get('indicators', {}).get('quote', [{}])[0]
-            closes = indicators.get('close', [])
-            opens = indicators.get('open', [])
-            highs = indicators.get('high', [])
-            lows = indicators.get('low', [])
-            volumes = indicators.get('volume', [])
+    """Fetch OHLCV historical bars using free Yahoo v8 (query1 -> query2) and Stooq CSV fallback."""
+    clean_ticker = str(ticker or "").strip().upper()
+    if not clean_ticker or not re.match(r"^[A-Z0-9.\-=^]{1,12}$", clean_ticker):
+        return []
+    allowed_ranges = {"5d", "1mo", "3mo", "6mo", "1y", "2y", "5y", "max", "ytd"}
+    safe_range = range_str.strip().lower() if range_str else "1mo"
+    if safe_range not in allowed_ranges:
+        safe_range = "1mo"
 
-            bars = []
-            for i in range(len(timestamps)):
-                c = closes[i]
-                if c is None:
-                    continue
-                c_val = float(c)
-                dec = 4 if c_val < 1.0 else (3 if c_val < 5.0 else 2)
-                dt_str = datetime.fromtimestamp(timestamps[i], tz=timezone.utc).strftime("%Y-%m-%d")
-                bars.append({
-                    'date': dt_str,
-                    'price': round(c_val, dec),
-                    'open': round(float(opens[i] or c_val), dec),
-                    'high': round(float(highs[i] or c_val), dec),
-                    'low': round(float(lows[i] or c_val), dec),
-                    'close': round(c_val, dec),
-                    'volume': int(volumes[i] or 15000000)
-                })
-            if len(bars) >= 5:
-                return bars
+    candidates = [clean_ticker]
+    if re.match(r"^[A-Z]{1,5}\.[A-Z]$", clean_ticker):
+        candidates.append(clean_ticker.replace(".", "-"))
+
+    for cand in candidates:
+        encoded = urllib.parse.quote(cand, safe="")
+        for host in ("query1.finance.yahoo.com", "query2.finance.yahoo.com"):
+            url = f"https://{host}/v8/finance/chart/{encoded}?interval=1d&range={safe_range}"
+            req = urllib.request.Request(url, headers={'User-Agent': 'Mozilla/5.0', 'Accept': 'application/json'})
+            try:
+                with urllib.request.urlopen(req, timeout=5.0) as resp:
+                    raw = resp.read(2 * 1024 * 1024)
+                    data = json.loads(raw.decode('utf-8', errors='replace'))
+                    result = data['chart']['result'][0]
+                    timestamps = result.get('timestamp', [])
+                    indicators = result.get('indicators', {}).get('quote', [{}])[0]
+                    closes = indicators.get('close', [])
+                    opens = indicators.get('open', [])
+                    highs = indicators.get('high', [])
+                    lows = indicators.get('low', [])
+                    volumes = indicators.get('volume', [])
+
+                    bars = []
+                    for i in range(len(timestamps)):
+                        c = closes[i]
+                        if c is None:
+                            continue
+                        c_val = float(c)
+                        if not math.isfinite(c_val) or c_val <= 0:
+                            continue
+                        dec = 4 if c_val < 1.0 else (3 if c_val < 5.0 else 2)
+                        dt_str = datetime.fromtimestamp(timestamps[i], tz=timezone.utc).strftime("%Y-%m-%d")
+                        bars.append({
+                            'date': dt_str,
+                            'price': round(c_val, dec),
+                            'open': round(float(opens[i] or c_val), dec),
+                            'high': round(float(highs[i] or c_val), dec),
+                            'low': round(float(lows[i] or c_val), dec),
+                            'close': round(c_val, dec),
+                            'volume': int(volumes[i] or 0)
+                        })
+                    if len(bars) >= 5:
+                        return bars
+            except Exception:
+                continue
+
+    # Free Stooq daily CSV fallback
+    try:
+        stooq_res = quant_brain_diagnostics._fetch_stooq_daily_bars(clean_ticker, safe_range)
+        s_bars = []
+        for b in stooq_res.get("bars") or []:
+            c_val = float(b["close"])
+            dec = 4 if c_val < 1.0 else (3 if c_val < 5.0 else 2)
+            s_bars.append({
+                'date': b['date'],
+                'price': round(c_val, dec),
+                'open': round(float(b['open']), dec),
+                'high': round(float(b['high']), dec),
+                'low': round(float(b['low']), dec),
+                'close': round(c_val, dec),
+                'volume': int(b.get('volume') or 0)
+            })
+        if len(s_bars) >= 5:
+            return s_bars
     except Exception:
         pass
 
@@ -2112,10 +2150,10 @@ class QuantLabFullPythonHandler(BaseHTTPRequestHandler):
 
         # 4. Stock Historical Bars
         if path.startswith("/api/stock/history/"):
-            ticker = path.split("/")[-1].upper()
-            range_val = query.get("range", ["1mo"])[0]
+            ticker = urllib.parse.unquote(path.split("/")[-1]).upper()
+            range_val = query.get("range", query.get("period", ["1mo"]))[0]
             bars = fetch_historical_bars(ticker, range_val)
-            return self._send_json({"ticker": ticker, "history": bars})
+            return self._send_json({"ticker": ticker, "history": bars, "range": range_val, "count": len(bars)})
 
         # 4a. Stock Projection & Multi-Scenario Intelligence (Search + Insider Info + Real News + Future Scenarios)
         if path.startswith("/api/stock/projection/"):
@@ -2473,6 +2511,24 @@ class QuantLabFullPythonHandler(BaseHTTPRequestHandler):
             return self._send_json({"futures": futures})
 
         # 15. Global News Scan & Live News Wires
+        if path in ["/api/market/global-news-scan/stream"]:
+            try:
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream")
+                self.send_header("Cache-Control", "no-cache, no-transform")
+                self.send_header("Connection", "keep-alive")
+                self.end_headers()
+                scanner = GlobalNewsScanner()
+                initial = scanner.get_scan_payload(force_refresh=False)
+                self.wfile.write(f"data: {json.dumps({'type': 'INIT', 'data': initial})}\n\n".encode("utf-8"))
+                self.wfile.flush()
+                heartbeat = json.dumps({"type": "HEARTBEAT", "timestamp": datetime.now(timezone.utc).isoformat()})
+                self.wfile.write(f"data: {heartbeat}\n\n".encode("utf-8"))
+                self.wfile.flush()
+            except Exception:
+                pass
+            return
+
         if path in ["/api/market/global-news-scan", "/api/market/news-scan", "/api/news"]:
             ticker = query.get("ticker", [None])[0]
             refresh_flag = query.get("refresh", ["false"])[0].lower() in ["1", "true", "yes"]
@@ -2868,11 +2924,42 @@ class QuantLabFullPythonHandler(BaseHTTPRequestHandler):
                     break
             return self._send_json({"ticker": resolved or query_str or "SPY"})
 
-        # 7. Global News Instant Scan
+        # 7. Global News Instant Scan & Custom Headline Analyzer
         if path in ["/api/market/global-news-scan/instant-scan"]:
             scanner = GlobalNewsScanner()
             scan_payload = scanner.get_scan_payload(force_refresh=True)
             return self._send_json(scan_payload)
+
+        if path in ["/api/market/global-news-scan/analyze"]:
+            headline = str((payload or {}).get("headline") or "").strip()[:400]
+            if not headline:
+                return self._send_json({"error": "Headline is required for analysis."}, status=400)
+            summary = str((payload or {}).get("summary") or "").strip()[:1200]
+            region = str((payload or {}).get("region") or "Global").strip()[:64]
+            category = str((payload or {}).get("category") or "Macro Catalyst").strip()[:64]
+            scanner = GlobalNewsScanner()
+            analysis = scanner.classify_and_score_headline(
+                title=headline,
+                default_source="User Submitted Headline",
+                source_group="ANALYST_INPUT",
+                source_type="Headline Analysis",
+                summary=summary,
+            )
+            event_obj = {
+                "id": f"CUSTOM-NEWS-{int(time.time())}",
+                "title": headline,
+                "headline": headline,
+                "summary": summary or headline,
+                "source": "QuantTrade Headline Analyzer",
+                "feed_name": "Custom Analysis",
+                "region": region,
+                "category": category,
+                "pubDate": datetime.now(timezone.utc).isoformat(),
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+                "is_live_feed": False,
+                **analysis,
+            }
+            return self._send_json({"success": True, "event": event_obj})
 
         # 7b. Continuous Daily & News Learning Handlers
         if path.startswith("/api/ai/continuous-learning"):

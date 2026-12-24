@@ -167,11 +167,13 @@ function proxyToPythonBackend(req: express.Request, res: express.Response) {
     headers,
   };
 
-  const bodyStr = req.body && Object.keys(req.body).length > 0 
+  const isWriteMethod = req.method === "POST" || req.method === "PUT" || req.method === "PATCH";
+  const hasParsedBody = req.body !== undefined && req.body !== null;
+  const bodyStr = hasParsedBody && (isWriteMethod || Object.keys(req.body).length > 0)
     ? (typeof req.body === "string" ? req.body : JSON.stringify(req.body))
     : null;
 
-  if (bodyStr && (req.method === "POST" || req.method === "PUT" || req.method === "PATCH")) {
+  if (bodyStr !== null && isWriteMethod) {
     if (options.headers) {
       options.headers["content-type"] = "application/json";
       options.headers["content-length"] = Buffer.byteLength(bodyStr);
@@ -194,7 +196,11 @@ function proxyToPythonBackend(req: express.Request, res: express.Response) {
     proxyRes.pipe(res);
   });
 
-  proxyReq.setTimeout(20000, () => {
+  const proxyTimeoutMs =
+    targetPath.startsWith("/api/intraday/scan") || targetPath.startsWith("/api/analyst/")
+      ? 45000
+      : 20000;
+  proxyReq.setTimeout(proxyTimeoutMs, () => {
     timedOut = true;
     proxyReq.destroy(new Error("Upstream Python backend timeout"));
   });
@@ -215,12 +221,12 @@ function proxyToPythonBackend(req: express.Request, res: express.Response) {
     }
   });
 
-  if (bodyStr) {
+  if (bodyStr !== null) {
     proxyReq.write(bodyStr);
     proxyReq.end();
   } else if (req.method === "GET" || req.method === "HEAD" || req.method === "DELETE" || req.method === "OPTIONS") {
     proxyReq.end();
-  } else if (req.readableEnded) {
+  } else if (req.readableEnded || req.complete) {
     proxyReq.end();
   } else {
     req.pipe(proxyReq);
