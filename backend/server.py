@@ -2899,8 +2899,11 @@ class QuantLabFullPythonHandler(BaseHTTPRequestHandler):
 
         # 7b. Quantitative Brain Diagnostics & Trade Autopsy
         if path == "/api/brain/pairs-test":
-            sym_a = quant_brain_diagnostics.sanitize_ticker(payload.get("symbolA", ""))
-            sym_b = quant_brain_diagnostics.sanitize_ticker(payload.get("symbolB", ""))
+            try:
+                sym_a = quant_brain_diagnostics.sanitize_ticker(payload.get("symbolA", ""))
+                sym_b = quant_brain_diagnostics.sanitize_ticker(payload.get("symbolB", ""))
+            except ValueError as e:
+                return self._send_json({"error": str(e)}, status=400)
             if not sym_a or not sym_b:
                 return self._send_json({"error": "Invalid symbolA or symbolB"}, status=400)
             range_str = str(payload.get("range", "1y"))

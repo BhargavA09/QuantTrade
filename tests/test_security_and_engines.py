@@ -15,6 +15,7 @@ from intelligent_search_engine import (
 )
 from bot_trader_engine import BotTraderEngine
 from scan_outcome_tracker import _compute_stats
+from quant_brain_diagnostics import _to_stooq_symbol, _parse_stooq_csv
 
 
 class TestIntelligentSearchEngine(unittest.TestCase):
@@ -136,6 +137,33 @@ class TestProfitabilityStats(unittest.TestCase):
         self.assertEqual(stats["bestSetup"]["setupType"], "ORB_BREAKOUT")
         self.assertIn("RISK_ON", stats["byRegime"])
         self.assertIn("SMALL_CAP", stats["byCapTier"])
+
+
+class TestQuantDiagnosticsFreeFallbacks(unittest.TestCase):
+    def test_stooq_symbol_mapping(self):
+        self.assertEqual(_to_stooq_symbol("NVDA"), "nvda.us")
+        self.assertEqual(_to_stooq_symbol("BRK.B"), "brk-b.us")
+        self.assertEqual(_to_stooq_symbol("VOD.L"), "vod.uk")
+        self.assertEqual(_to_stooq_symbol("SAP.DE"), "sap.de")
+        self.assertEqual(_to_stooq_symbol("7203.T"), "7203.jp")
+        self.assertIsNone(_to_stooq_symbol("^GSPC"))
+        self.assertIsNone(_to_stooq_symbol("BTC-USD"))
+        self.assertIsNone(_to_stooq_symbol("EURUSD=X"))
+
+    def test_stooq_csv_parser_filters_invalid_and_range(self):
+        sample_csv = "\n".join([
+            "Date,Open,High,Low,Close,Volume",
+            "2024-01-02,100,102,99,101,1000",
+            "2025-11-01,120,122,119,121,2000",
+            "2025-11-02,0,0,0,0,0",
+            "2025-12-01,130,135,129,134,3000",
+            "2025-12-10,135,136,133,135.5,2500",
+        ])
+        bars = _parse_stooq_csv(sample_csv, range_str="3mo")
+        dates = [b["date"] for b in bars]
+        self.assertEqual(dates, ["2025-11-01", "2025-12-01", "2025-12-10"])
+        self.assertEqual(bars[-1]["close"], 135.5)
+        self.assertEqual(_parse_stooq_csv("No data", "1y"), [])
 
 
 if __name__ == "__main__":

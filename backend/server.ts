@@ -248,7 +248,7 @@ async function startServer() {
         fontSrc: ["'self'", "https://fonts.gstatic.com", "data:"],
         imgSrc: ["'self'", "data:", "blob:", "https:", "http:"],
         connectSrc: ["'self'", "ws:", "wss:", "http:", "https:", "https://query1.finance.yahoo.com", "https://*.google.com", "https://generativelanguage.googleapis.com", "https://londonstrategicedge.com"],
-        frameAncestors: ["'self'", "https://*.google.com", "https://*.run.app", "https://ais-*.run.app"],
+        frameAncestors: ["'self'", "https://*.google.com", "https://*.run.app"],
         objectSrc: ["'none'"],
         baseUri: ["'self'"],
         formAction: ["'self'"]

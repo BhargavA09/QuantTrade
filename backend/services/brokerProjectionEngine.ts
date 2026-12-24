@@ -522,17 +522,13 @@ export async function handleBrokerFirstProjection(
       })),
     ]);
 
-  let [brokerSnap, brokerBars, brokerPos, pyHistory, pyQuote, pyInsider, pyNews] = await loadForTicker(ticker);
-
-  let pyQData = pyQuote.status < 400 ? pyQuote.data : {};
-  let spot =
-    brokerSnap?.price && brokerSnap.price > 0
-      ? brokerSnap.price
-      : Number(pyQData?.currentPrice || pyQData?.price || 0);
-
-  // If query looks like a company name or returned no live price, auto-resolve to primary equity symbol
-  if (!(spot > 0)) {
-    const searchRes = await callPythonJson("GET", `/api/stock/search?q=${encodeURIComponent(rawTicker)}`, undefined, 4500).catch(() => ({
+  const resolveQueryToSymbol = async (q: string): Promise<string | null> => {
+    const searchRes = await callPythonJson(
+      "GET",
+      `/api/stock/search?q=${encodeURIComponent(q)}&limit=5&live=false`,
+      undefined,
+      3500
+    ).catch(() => ({
       status: 502,
       data: null,
     }));
@@ -541,8 +537,32 @@ export async function handleBrokerFirstProjection(
       : Array.isArray(searchRes.data?.quotes)
         ? searchRes.data.quotes
         : [];
-    const equityMatch = list.find((it) => ["EQUITY", "ETF", "INDEX", "CRYPTOCURRENCY"].includes(String(it?.quoteType || "EQUITY").toUpperCase()));
+    const equityMatch = list.find((it) =>
+      ["EQUITY", "ETF", "INDEX", "CRYPTOCURRENCY"].includes(String(it?.quoteType || "EQUITY").toUpperCase())
+    );
     const bestSym = String((equityMatch || list[0])?.symbol || (equityMatch || list[0])?.ticker || "").trim().toUpperCase();
+    return bestSym || null;
+  };
+
+  // Pre-resolve probable company names / phrases / long typos before hitting quote/history APIs
+  if (rawTicker.includes(" ") || (rawTicker.length >= 5 && !/[.\-=^]/.test(rawTicker))) {
+    const preResolved = await resolveQueryToSymbol(rawTicker);
+    if (preResolved) {
+      ticker = preResolved;
+    }
+  }
+
+  let [brokerSnap, brokerBars, brokerPos, pyHistory, pyQuote, pyInsider, pyNews] = await loadForTicker(ticker);
+
+  let pyQData = pyQuote.status < 400 ? pyQuote.data : {};
+  let spot =
+    brokerSnap?.price && brokerSnap.price > 0
+      ? brokerSnap.price
+      : Number(pyQData?.currentPrice || pyQData?.price || 0);
+
+  // If query returned no live price, auto-resolve to primary equity symbol via fast metadata search
+  if (!(spot > 0)) {
+    const bestSym = await resolveQueryToSymbol(rawTicker);
     if (bestSym && bestSym !== ticker) {
       ticker = bestSym;
       [brokerSnap, brokerBars, brokerPos, pyHistory, pyQuote, pyInsider, pyNews] = await loadForTicker(ticker);

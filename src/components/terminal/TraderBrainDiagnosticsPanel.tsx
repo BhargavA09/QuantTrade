@@ -653,10 +653,10 @@ export const TraderBrainDiagnosticsPanel: React.FC<TraderBrainDiagnosticsPanelPr
               Server-persisted factor weights updated from realized trade outcomes.
             </p>
           </div>
-          <div className="flex items-center gap-3 text-xs font-mono tabular-nums text-zinc-400">
-            <span>Status: <strong className="text-zinc-200">{profile?.engine_status || '—'}</strong></span>
-            <span>Acc: <strong className="text-emerald-400">{profile?.cumulative_accuracy != null ? fmtRatioAsPct(profile.cumulative_accuracy, 1) : '—'}</strong></span>
-            <span>Epochs: <strong className="text-zinc-200">{profile?.total_epochs_trained ?? 0}</strong></span>
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-2 text-xs font-mono tabular-nums text-zinc-400">
+            <span className="whitespace-nowrap">Status: <strong className="text-zinc-200">{profile?.engine_status || '—'}</strong></span>
+            <span className="whitespace-nowrap">Acc: <strong className="text-emerald-400">{profile?.cumulative_accuracy != null ? fmtRatioAsPct(profile.cumulative_accuracy, 1) : '—'}</strong></span>
+            <span className="whitespace-nowrap">Epochs: <strong className="text-zinc-200">{profile?.total_epochs_trained ?? 0}</strong></span>
             <button
               type="button"
               onClick={() => void loadProfile()}
@@ -677,23 +677,23 @@ export const TraderBrainDiagnosticsPanel: React.FC<TraderBrainDiagnosticsPanelPr
 
         {/* Factor Performance Table */}
         <div className="overflow-x-auto border border-zinc-800 rounded">
-          <table className="w-full text-xs font-mono tabular-nums">
+          <table className="w-full min-w-[600px] text-xs font-mono tabular-nums">
             <thead className="bg-zinc-900/70 text-zinc-400 border-b border-zinc-800">
               <tr>
-                <th className="text-left px-3 py-2 font-medium">Factor</th>
-                <th className="text-right px-3 py-2 font-medium">Active Weight</th>
-                <th className="text-right px-3 py-2 font-medium">Core Weight</th>
-                <th className="text-right px-3 py-2 font-medium">Trades</th>
-                <th className="text-right px-3 py-2 font-medium">W / L</th>
-                <th className="text-right px-3 py-2 font-medium">Win Rate</th>
-                <th className="text-right px-3 py-2 font-medium">Total P&amp;L</th>
-                <th className="text-right px-3 py-2 font-medium">Sharpe</th>
+                <th className="text-left px-3 py-2 font-medium whitespace-nowrap">Factor</th>
+                <th className="text-right px-3 py-2 font-medium whitespace-nowrap">Active Weight</th>
+                <th className="text-right px-3 py-2 font-medium whitespace-nowrap">Core Weight</th>
+                <th className="text-right px-3 py-2 font-medium whitespace-nowrap">Trades</th>
+                <th className="text-right px-3 py-2 font-medium whitespace-nowrap">W / L</th>
+                <th className="text-right px-3 py-2 font-medium whitespace-nowrap">Win Rate</th>
+                <th className="text-right px-3 py-2 font-medium whitespace-nowrap">Total P&amp;L</th>
+                <th className="text-right px-3 py-2 font-medium whitespace-nowrap">Sharpe</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-zinc-800/70">
               {weightKeys.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="px-3 py-5 text-center text-zinc-500 font-sans">
+                  <td colSpan={8} className="px-3 py-5 text-left sm:text-center text-zinc-500 font-sans whitespace-normal">
                     {profileLoading ? 'Loading backend factor profile…' : 'No factor weights available yet.'}
                   </td>
                 </tr>
@@ -705,24 +705,24 @@ export const TraderBrainDiagnosticsPanel: React.FC<TraderBrainDiagnosticsPanelPr
                   const pnl = perf?.total_pnl;
                   return (
                     <tr key={key} className="hover:bg-zinc-900/40">
-                      <td className="px-3 py-2 text-zinc-200">{key}</td>
-                      <td className="px-3 py-2 text-right text-emerald-300">{fmtNum(activeW, 3)}</td>
-                      <td className="px-3 py-2 text-right text-zinc-400">{fmtNum(coreW, 3)}</td>
-                      <td className="px-3 py-2 text-right text-zinc-300">{perf?.trades ?? 0}</td>
-                      <td className="px-3 py-2 text-right text-zinc-400">
+                      <td className="px-3 py-2 text-zinc-200 whitespace-nowrap">{key}</td>
+                      <td className="px-3 py-2 text-right text-emerald-300 whitespace-nowrap">{fmtNum(activeW, 3)}</td>
+                      <td className="px-3 py-2 text-right text-zinc-400 whitespace-nowrap">{fmtNum(coreW, 3)}</td>
+                      <td className="px-3 py-2 text-right text-zinc-300 whitespace-nowrap">{perf?.trades ?? 0}</td>
+                      <td className="px-3 py-2 text-right text-zinc-400 whitespace-nowrap">
                         {perf?.wins ?? 0} / {perf?.losses ?? 0}
                       </td>
-                      <td className="px-3 py-2 text-right text-zinc-200">
+                      <td className="px-3 py-2 text-right text-zinc-200 whitespace-nowrap">
                         {perf?.win_rate != null ? fmtRatioAsPct(perf.win_rate, 1) : '—'}
                       </td>
                       <td
-                        className={`px-3 py-2 text-right ${
+                        className={`px-3 py-2 text-right whitespace-nowrap ${
                           pnl == null ? 'text-zinc-500' : pnl >= 0 ? 'text-emerald-400' : 'text-rose-400'
                         }`}
                       >
                         {pnl != null ? fmtUsd(pnl, 2) : '—'}
                       </td>
-                      <td className="px-3 py-2 text-right text-zinc-300">
+                      <td className="px-3 py-2 text-right text-zinc-300 whitespace-nowrap">
                         {perf?.sharpe != null ? fmtNum(perf.sharpe, 2) : '—'}
                       </td>
                     </tr>
@@ -740,22 +740,22 @@ export const TraderBrainDiagnosticsPanel: React.FC<TraderBrainDiagnosticsPanelPr
             <span>Recent Trade Autopsies</span>
           </div>
           <div className="overflow-x-auto border border-zinc-800 rounded">
-            <table className="w-full text-xs font-mono tabular-nums">
+            <table className="w-full min-w-[600px] text-xs font-mono tabular-nums">
               <thead className="bg-zinc-900/70 text-zinc-400 border-b border-zinc-800">
                 <tr>
-                  <th className="text-left px-3 py-2 font-medium">Time</th>
-                  <th className="text-left px-3 py-2 font-medium">Symbol</th>
-                  <th className="text-left px-3 py-2 font-medium">Dir</th>
-                  <th className="text-left px-3 py-2 font-medium">Factor</th>
-                  <th className="text-right px-3 py-2 font-medium">P&amp;L</th>
-                  <th className="text-right px-3 py-2 font-medium">Weight Δ</th>
-                  <th className="text-left px-3 py-2 font-medium">Lesson</th>
+                  <th className="text-left px-3 py-2 font-medium whitespace-nowrap">Time</th>
+                  <th className="text-left px-3 py-2 font-medium whitespace-nowrap">Symbol</th>
+                  <th className="text-left px-3 py-2 font-medium whitespace-nowrap">Dir</th>
+                  <th className="text-left px-3 py-2 font-medium whitespace-nowrap">Factor</th>
+                  <th className="text-right px-3 py-2 font-medium whitespace-nowrap">P&amp;L</th>
+                  <th className="text-right px-3 py-2 font-medium whitespace-nowrap">Weight Δ</th>
+                  <th className="text-left px-3 py-2 font-medium whitespace-nowrap">Lesson</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-zinc-800/70">
                 {!profile?.trade_autopsies?.length ? (
                   <tr>
-                    <td colSpan={7} className="px-3 py-5 text-center text-zinc-500 font-sans">
+                    <td colSpan={7} className="px-3 py-5 text-left sm:text-center text-zinc-500 font-sans whitespace-normal">
                       No trade autopsies recorded yet. Closed Bot Trader positions automatically post post-mortems here.
                     </td>
                   </tr>
@@ -763,11 +763,11 @@ export const TraderBrainDiagnosticsPanel: React.FC<TraderBrainDiagnosticsPanelPr
                   profile.trade_autopsies.slice(0, 20).map((item) => (
                     <tr key={item.id} className="hover:bg-zinc-900/40">
                       <td className="px-3 py-2 text-zinc-400 whitespace-nowrap">{fmtTime(item.timestamp)}</td>
-                      <td className="px-3 py-2 text-zinc-100 font-semibold">{item.ticker}</td>
-                      <td className={`px-3 py-2 ${item.direction === 'LONG' || item.direction === 'BUY' ? 'text-emerald-400' : 'text-rose-400'}`}>
+                      <td className="px-3 py-2 text-zinc-100 font-semibold whitespace-nowrap">{item.ticker}</td>
+                      <td className={`px-3 py-2 whitespace-nowrap ${item.direction === 'LONG' || item.direction === 'BUY' ? 'text-emerald-400' : 'text-rose-400'}`}>
                         {item.direction}
                       </td>
-                      <td className="px-3 py-2 text-zinc-300">{item.factor}</td>
+                      <td className="px-3 py-2 text-zinc-300 whitespace-nowrap">{item.factor}</td>
                       <td className={`px-3 py-2 text-right whitespace-nowrap ${item.pnl >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
                         {fmtUsd(item.pnl, 2)} ({fmtPct(item.pnl_pct, 1)})
                       </td>

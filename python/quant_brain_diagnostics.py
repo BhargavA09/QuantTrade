@@ -14,7 +14,9 @@ Grounded in *Successful Algorithmic Trading* by Michael L. Halls-Moore:
 
 from __future__ import annotations
 
+import csv
 import datetime as dt
+import io
 import json
 import math
 import re
@@ -29,7 +31,15 @@ from typing import Any, Dict, List, Optional, Tuple
 TICKER_RE = re.compile(r"^[A-Z0-9][A-Z0-9.\-^=]{0,11}$")
 DEFAULT_CACHE_TTL_SEC = 120.0
 DEFAULT_HTTP_TIMEOUT_SEC = 6.0
+MAX_RESPONSE_BYTES = 2 * 1024 * 1024
 MAX_SPIKE_Z = 8.0
+RANGE_LOOKBACK_DAYS = {
+    "3mo": 95,
+    "6mo": 190,
+    "1y": 370,
+    "2y": 740,
+    "5y": 1850,
+}
 
 _cache_lock = threading.Lock()
 _bars_cache: Dict[Tuple[str, str], Tuple[float, Dict[str, Any]]] = {}
@@ -185,32 +195,84 @@ def _clean_bars(raw_bars: List[Dict[str, Any]]) -> Tuple[List[Dict[str, Any]], i
     return cleaned, dropped_or_repaired
 
 
-def fetch_ohlcv_bars(
-    symbol: str,
-    range_str: str = "1y",
-    cache_ttl: float = DEFAULT_CACHE_TTL_SEC,
-    force_refresh: bool = False,
-) -> Dict[str, Any]:
-    """
-    Fetch daily HTTPS OHLCV bars from Yahoo Finance v8 chart API with 120s TTL cache.
-    Returns dict: {symbol, bars, source, as_of, cleaned_count, cached}.
-    """
-    sym = sanitize_ticker(symbol)
-    allowed_ranges = {"3mo", "6mo", "1y", "2y", "5y"}
-    rng = range_str if range_str in allowed_ranges else "1y"
-    key = (sym, rng)
-    now = time.time()
+def _read_bounded_utf8(resp: Any, max_bytes: int = MAX_RESPONSE_BYTES) -> str:
+    raw = resp.read(max_bytes + 1)
+    if len(raw) > max_bytes:
+        raise RuntimeError("Upstream response exceeded maximum allowed size")
+    return raw.decode("utf-8", errors="replace")
 
-    if not force_refresh:
-        with _cache_lock:
-            hit = _bars_cache.get(key)
-            if hit and (now - hit[0]) < cache_ttl:
-                data = dict(hit[1])
-                data["cached"] = True
-                return data
 
+def _to_stooq_symbol(sym: str) -> Optional[str]:
+    """Map canonical equity ticker to Stooq free daily CSV symbol, or None if unsupported."""
+    raw_cleaned = str(sym or "").strip().upper()
+    if not raw_cleaned or raw_cleaned.startswith("^") or "=" in raw_cleaned or raw_cleaned.endswith("-USD"):
+        return None
+    cleaned = sanitize_ticker(raw_cleaned)
+    if cleaned.endswith(".US"):
+        return cleaned.lower()
+    if cleaned.endswith(".L") and len(cleaned) > 2:
+        return f"{cleaned[:-2].lower()}.uk"
+    if cleaned.endswith(".DE") and len(cleaned) > 3:
+        return f"{cleaned[:-3].lower()}.de"
+    if cleaned.endswith(".HK") and len(cleaned) > 3:
+        return f"{cleaned[:-3].lower()}.hk"
+    if cleaned.endswith(".T") and len(cleaned) > 2:
+        return f"{cleaned[:-2].lower()}.jp"
+    if re.match(r"^[A-Z0-9]{1,6}$", cleaned):
+        return f"{cleaned.lower()}.us"
+    if re.match(r"^[A-Z]{1,5}\.[A-Z]$", cleaned):
+        return f"{cleaned.replace('.', '-').lower()}.us"
+    return None
+
+
+def _parse_stooq_csv(csv_text: str, range_str: str = "1y") -> List[Dict[str, Any]]:
+    """Parse Stooq free daily CSV rows into normalized OHLCV dicts filtered to range_str."""
+    if not csv_text or "No data" in csv_text[:64]:
+        return []
+    reader = csv.DictReader(io.StringIO(csv_text.strip()))
+    if not reader.fieldnames:
+        return []
+    fields = {str(f).strip().lower(): f for f in reader.fieldnames if f}
+    date_col = fields.get("date")
+    close_col = fields.get("close")
+    if not date_col or not close_col:
+        return []
+
+    open_col = fields.get("open")
+    high_col = fields.get("high")
+    low_col = fields.get("low")
+    vol_col = fields.get("volume")
+
+    by_date: Dict[str, Dict[str, Any]] = {}
+    for row in reader:
+        date_str = str(row.get(date_col) or "").strip()
+        if not re.match(r"^\d{4}-\d{2}-\d{2}$", date_str):
+            continue
+        close_val = _safe_float(row.get(close_col))
+        if close_val is None or close_val <= 0:
+            continue
+        by_date[date_str] = {
+            "date": date_str,
+            "open": _safe_float(row.get(open_col)) if open_col else close_val,
+            "high": _safe_float(row.get(high_col)) if high_col else close_val,
+            "low": _safe_float(row.get(low_col)) if low_col else close_val,
+            "close": close_val,
+            "adj_close": close_val,
+            "volume": _safe_float(row.get(vol_col)) if vol_col else 0,
+        }
+
+    if not by_date:
+        return []
+    sorted_dates = sorted(by_date.keys())
+    latest_date = dt.date.fromisoformat(sorted_dates[-1])
+    lookback_days = RANGE_LOOKBACK_DAYS.get(range_str, 370)
+    cutoff = (latest_date - dt.timedelta(days=lookback_days)).isoformat()
+    return [by_date[d] for d in sorted_dates if d >= cutoff]
+
+
+def _fetch_yahoo_bars(sym: str, rng: str, host: str, source_label: str) -> Dict[str, Any]:
     encoded_sym = urllib.parse.quote(sym, safe="")
-    url = f"https://query1.finance.yahoo.com/v8/finance/chart/{encoded_sym}?interval=1d&range={rng}"
+    url = f"https://{host}/v8/finance/chart/{encoded_sym}?interval=1d&range={rng}"
     req = urllib.request.Request(
         url,
         headers={
@@ -220,20 +282,20 @@ def fetch_ohlcv_bars(
     )
     try:
         with urllib.request.urlopen(req, timeout=DEFAULT_HTTP_TIMEOUT_SEC) as resp:
-            raw = resp.read().decode("utf-8", errors="replace")
+            raw = _read_bounded_utf8(resp)
     except urllib.error.HTTPError as e:
-        raise RuntimeError(f"Yahoo chart API HTTP {e.code} for {sym}") from e
+        raise RuntimeError(f"Yahoo chart API ({host}) HTTP {e.code} for {sym}") from e
     except Exception as e:
-        raise RuntimeError(f"Failed to fetch OHLCV bars for {sym}: {e}") from e
+        raise RuntimeError(f"Failed to fetch OHLCV bars from {host} for {sym}: {e}") from e
 
     payload = json.loads(raw)
     chart = payload.get("chart") or {}
     if chart.get("error"):
         err_msg = chart["error"].get("description") or str(chart["error"])
-        raise RuntimeError(f"Yahoo chart error for {sym}: {err_msg}")
+        raise RuntimeError(f"Yahoo chart error ({host}) for {sym}: {err_msg}")
     results = chart.get("result") or []
     if not results:
-        raise RuntimeError(f"No historical bar data returned for {sym}")
+        raise RuntimeError(f"No historical bar data returned from {host} for {sym}")
 
     r0 = results[0]
     timestamps = r0.get("timestamp") or []
@@ -268,22 +330,106 @@ def fetch_ohlcv_bars(
     raw_bars = [by_date[d] for d in sorted(by_date.keys())]
     cleaned_bars, cleaned_count = _clean_bars(raw_bars)
     if len(cleaned_bars) < 20:
-        raise RuntimeError(f"Insufficient valid daily bars for {sym} ({len(cleaned_bars)})")
+        raise RuntimeError(f"Insufficient valid daily bars from {host} for {sym} ({len(cleaned_bars)})")
 
     meta = r0.get("meta") or {}
     live_price = _safe_float(meta.get("regularMarketPrice"))
-    result = {
+    return {
         "symbol": sym,
         "currency": meta.get("currency") or "USD",
         "exchange": meta.get("exchangeName") or "",
         "regular_market_price": live_price if (live_price and live_price > 0) else cleaned_bars[-1]["close"],
         "bars": cleaned_bars,
-        "source": "yahoo_finance_v8_https",
+        "source": source_label,
         "as_of": cleaned_bars[-1]["date"],
         "cleaned_count": cleaned_count,
         "cached": False,
         "fetched_at": dt.datetime.now(dt.timezone.utc).isoformat(),
     }
+
+
+def _fetch_stooq_daily_bars(sym: str, rng: str) -> Dict[str, Any]:
+    stooq_sym = _to_stooq_symbol(sym)
+    if not stooq_sym:
+        raise RuntimeError(f"Stooq fallback does not support symbol {sym}")
+    encoded = urllib.parse.quote(stooq_sym, safe=".-")
+    url = f"https://stooq.com/q/d/l/?s={encoded}&i=d"
+    req = urllib.request.Request(
+        url,
+        headers={
+            "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) QuantTradePro/1.0",
+            "Accept": "text/csv,text/plain",
+        },
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=DEFAULT_HTTP_TIMEOUT_SEC) as resp:
+            csv_text = _read_bounded_utf8(resp)
+    except urllib.error.HTTPError as e:
+        raise RuntimeError(f"Stooq CSV HTTP {e.code} for {sym}") from e
+    except Exception as e:
+        raise RuntimeError(f"Failed to fetch Stooq CSV for {sym}: {e}") from e
+
+    raw_bars = _parse_stooq_csv(csv_text, rng)
+    cleaned_bars, cleaned_count = _clean_bars(raw_bars)
+    if len(cleaned_bars) < 20:
+        raise RuntimeError(f"Insufficient valid Stooq daily bars for {sym} ({len(cleaned_bars)})")
+
+    return {
+        "symbol": sym,
+        "currency": "USD" if stooq_sym.endswith(".us") else "",
+        "exchange": "STOOQ",
+        "regular_market_price": cleaned_bars[-1]["close"],
+        "bars": cleaned_bars,
+        "source": "stooq_free_csv_https",
+        "as_of": cleaned_bars[-1]["date"],
+        "cleaned_count": cleaned_count,
+        "cached": False,
+        "fetched_at": dt.datetime.now(dt.timezone.utc).isoformat(),
+    }
+
+
+def fetch_ohlcv_bars(
+    symbol: str,
+    range_str: str = "1y",
+    cache_ttl: float = DEFAULT_CACHE_TTL_SEC,
+    force_refresh: bool = False,
+) -> Dict[str, Any]:
+    """
+    Fetch daily HTTPS OHLCV bars using free zero-key sources with 120s TTL cache:
+    1) Yahoo Finance v8 (query1)  2) Yahoo Finance v8 (query2)  3) Stooq daily CSV.
+    Returns dict: {symbol, bars, source, as_of, cleaned_count, cached}.
+    """
+    sym = sanitize_ticker(symbol)
+    allowed_ranges = set(RANGE_LOOKBACK_DAYS.keys())
+    rng = range_str if range_str in allowed_ranges else "1y"
+    key = (sym, rng)
+    now = time.time()
+
+    if not force_refresh:
+        with _cache_lock:
+            hit = _bars_cache.get(key)
+            if hit and (now - hit[0]) < cache_ttl:
+                data = dict(hit[1])
+                data["cached"] = True
+                return data
+
+    errors: List[str] = []
+    result: Optional[Dict[str, Any]] = None
+    attempts = (
+        lambda: _fetch_yahoo_bars(sym, rng, "query1.finance.yahoo.com", "yahoo_finance_v8_https"),
+        lambda: _fetch_yahoo_bars(sym, rng, "query2.finance.yahoo.com", "yahoo_finance_v8_query2_https"),
+        lambda: _fetch_stooq_daily_bars(sym, rng),
+    )
+    for fn in attempts:
+        try:
+            result = fn()
+            break
+        except Exception as exc:
+            errors.append(str(exc))
+
+    if result is None:
+        raise RuntimeError(f"All free OHLCV sources failed for {sym}: {' | '.join(errors)}")
+
     with _cache_lock:
         _bars_cache[key] = (now, result)
     return dict(result)
