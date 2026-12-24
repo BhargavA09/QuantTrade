@@ -301,16 +301,23 @@ export interface BotStatusResponse {
   executionMode: 'PAPER' | 'LIVE';
   liveConfirmed: boolean;
   killSwitchTriggered: boolean;
+  killSwitchLocked?: boolean;
   killSwitchReason: string;
   tickCount: number;
   lastTickAt: string | null;
   lastError: string | null;
   dataErrors: Record<string, string>;
-  config: BotConfig;
+  config: BotConfig & { orderCooldownSec?: number; maxSpreadPct?: number };
   strategies: BotStrategyInfo[];
   broker: BotBrokerStatus;
   portfolio: BotPortfolioTotals;
-  metrics: BotMetrics;
+  metrics: BotMetrics & { avgWinUsd?: number; avgLossUsd?: number; expectancyUsd?: number };
+  safetyRails?: {
+    orderCooldownSec: number;
+    maxSpreadPct: number;
+    dailyLossLimitPct: number;
+    killSwitchLocked: boolean;
+  };
   positions: BotPosition[];
   latestSignals: BotEventRecord[];
   equityCurve: BotEquityPoint[];
@@ -435,8 +442,14 @@ export async function getBotHistory(limit = 100, type = 'ALL'): Promise<BotHisto
   );
 }
 
-export async function startBot(): Promise<{ success: boolean; error?: string; status?: BotStatusResponse }> {
-  return defaultApiClient.post('/api/bot/start', {}, { maxRetries: 1, timeoutMs: 12000 });
+export async function startBot(
+  resetKillSwitch = false
+): Promise<{ success: boolean; error?: string; killSwitchLocked?: boolean; status?: BotStatusResponse }> {
+  return defaultApiClient.post('/api/bot/start', { resetKillSwitch }, { maxRetries: 1, timeoutMs: 12000 });
+}
+
+export async function resetBotKillSwitch(): Promise<{ success: boolean; error?: string; status?: BotStatusResponse }> {
+  return defaultApiClient.post('/api/bot/reset-kill-switch', {}, { maxRetries: 1, timeoutMs: 12000 });
 }
 
 export async function stopBot(): Promise<{ success: boolean; error?: string; status?: BotStatusResponse }> {

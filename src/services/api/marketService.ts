@@ -28,15 +28,19 @@ export const searchTicker = async (
       return resolved;
     }
 
-    // 2. Fast query to backend search
+    // 2. Fast query to backend search (prioritize primary equity/ETF over futures/options)
     const searchResponse = await defaultApiClient.fetchWithRetry<any>(
       `/api/stock/search?q=${encodeURIComponent(query)}`
     );
-    if (searchResponse?.quotes?.length > 0) {
-      return searchResponse.quotes[0].symbol;
-    }
-    if (searchResponse?.results?.length > 0) {
-      return searchResponse.results[0].symbol || searchResponse.results[0].ticker;
+    const items: any[] = searchResponse?.quotes?.length > 0
+      ? searchResponse.quotes
+      : (searchResponse?.results?.length > 0 ? searchResponse.results : []);
+    if (items.length > 0) {
+      const preferred = items.find((it) =>
+        ['EQUITY', 'ETF', 'INDEX', 'CRYPTOCURRENCY'].includes(String(it?.quoteType || 'EQUITY').toUpperCase())
+      );
+      const chosen = preferred || items[0];
+      return chosen.symbol || chosen.ticker || null;
     }
 
     // 3. Fallback AI resolution

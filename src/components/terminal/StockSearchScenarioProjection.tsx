@@ -32,9 +32,11 @@ import {
 } from 'lucide-react';
 import { 
   fetchStockProjectionIntelligence, 
+  searchTicker,
   StockProjectionIntelligence,
   ProjectionPercentilePoint
 } from '../../services/api/marketService';
+import { resolveTickerSymbol } from '../../services/api/symbols';
 import { EXPANDED_STOCK_DATABASE } from '../../data/expandedStockDatabase';
 import { 
   intradayStrategyEngine, 
@@ -52,13 +54,13 @@ interface StockSearchScenarioProjectionProps {
 }
 
 const REGIONAL_QUICK_TICKERS: Record<string, { label: string; icon: string; tickers: string[] }> = {
-  'ALL': { label: 'All Global', icon: '🌐', tickers: ['NVDA', 'SHOP.TO', 'SHEL.L', 'ASML.AS', '7203.T', '0700.HK', 'PLUG', 'SNDL', 'BTC-USD', 'GC=F'] },
-  'US': { label: 'US Equities', icon: '🇺🇸', tickers: ['NVDA', 'AAPL', 'MSFT', 'TSLA', 'SPY', 'QQQ', 'PLTR', 'AMD'] },
-  'TSX': { label: 'Canadian (TSX)', icon: '🇨🇦', tickers: ['SHOP.TO', 'RY.TO', 'TD.TO', 'ENB.TO', 'CNR.TO', 'BMO.TO', 'XIU.TO'] },
-  'EUROPE': { label: 'European', icon: '🇪🇺', tickers: ['SHEL.L', 'ASML.AS', 'MC.PA', 'SAP.DE', 'SIE.DE'] },
-  'ASIA': { label: 'Asia-Pacific', icon: '🌏', tickers: ['7203.T', '0700.HK', '9988.HK', 'BHP.AX', 'CBA.AX'] },
+  'ALL': { label: 'All Global', icon: '🌐', tickers: ['NVDA', 'AAPL', 'BA', 'TSLA', 'SPY', 'SHOP.TO', 'SHEL.L', 'ASML.AS', '7203.T', '0700.HK', 'PLUG', 'BTC-USD', 'GC=F'] },
+  'US': { label: 'US Equities', icon: '🇺🇸', tickers: ['NVDA', 'AAPL', 'MSFT', 'AMZN', 'GOOGL', 'META', 'TSLA', 'BA', 'LMT', 'JPM', 'V', 'WMT', 'COST', 'DIS', 'KO', 'LLY', 'XOM', 'AVGO', 'NFLX', 'PLTR', 'AMD', 'COIN', 'SPY', 'QQQ'] },
+  'TSX': { label: 'Canadian (TSX)', icon: '🇨🇦', tickers: ['SHOP.TO', 'RY.TO', 'TD.TO', 'ENB.TO', 'CNR.TO', 'CP.TO', 'BMO.TO', 'BNS.TO', 'SU.TO', 'CNQ.TO', 'XIU.TO'] },
+  'EUROPE': { label: 'European', icon: '🇪🇺', tickers: ['SHEL.L', 'AZN.L', 'ASML.AS', 'MC.PA', 'AIR.PA', 'SAP.DE', 'SIE.DE'] },
+  'ASIA': { label: 'Asia-Pacific', icon: '🌏', tickers: ['7203.T', '6758.T', '0700.HK', '9988.HK', 'BHP.AX', 'CBA.AX'] },
   'PENNY': { label: 'Penny Stocks (< $5)', icon: '🪙', tickers: ['PLUG', 'SNDL', 'SOFI', 'MARA', 'DNA', 'LCID', 'RIOT', 'CLOV', 'OPEN'] },
-  'CRYPTO': { label: 'Crypto & Commodities', icon: '⚡', tickers: ['BTC-USD', 'ETH-USD', 'GC=F', 'SI=F', 'CL=F'] }
+  'CRYPTO': { label: 'Crypto & Commodities', icon: '⚡', tickers: ['BTC-USD', 'ETH-USD', 'SOL-USD', 'GC=F', 'SI=F', 'CL=F'] }
 };
 
 const FanChartTooltip: React.FC<{ active?: boolean; payload?: any[]; currSym: string; decimals: number }> = ({
@@ -360,43 +362,57 @@ export const StockSearchScenarioProjection: React.FC<StockSearchScenarioProjecti
   };
 
   const searchRequestSeqRef = React.useRef(0);
+  const projectionReqSeqRef = React.useRef(0);
 
   const loadTickerProjection = async (ticker: string) => {
-    const clean = ticker.trim().toUpperCase();
-    if (!clean) return;
+    const raw = ticker.trim();
+    if (!raw) return;
+    const reqId = ++projectionReqSeqRef.current;
+
+    // Resolve company name locally first (e.g. "BOEING" -> "BA")
+    let clean = resolveTickerSymbol(raw).trim().toUpperCase();
     setLoading(true);
     setError(null);
     setSearchResults([]);
+    setActiveTicker(clean);
+    setSearchInput(clean);
+    setData(prev => (prev?.ticker?.toUpperCase() === clean ? prev : null));
     livePriceStreamService.setPrimaryTicker(clean);
     try {
       const result = await fetchStockProjectionIntelligence(clean);
-      setData(result);
-      setActiveTicker(clean);
-      setSearchInput(clean);
+      if (reqId !== projectionReqSeqRef.current) return;
+      const resolvedClean = (result.ticker || clean).trim().toUpperCase();
+      setData({ ...result, ticker: resolvedClean });
+      setActiveTicker(resolvedClean);
+      setSearchInput(resolvedClean);
+      livePriceStreamService.setPrimaryTicker(resolvedClean);
       setLastRefreshedTime(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }));
 
       try {
-        localStorage.setItem('quant_terminal_active_ticker', clean);
+        localStorage.setItem('quant_terminal_active_ticker', resolvedClean);
         if (typeof window !== 'undefined') {
           const url = new URL(window.location.href);
-          url.searchParams.set('ticker', clean);
+          url.searchParams.set('ticker', resolvedClean);
           window.history.replaceState({}, '', url.toString());
         }
         setRecentSearches(prev => {
-          const updated = [clean, ...prev.filter(t => t !== clean)].slice(0, 8);
+          const updated = [resolvedClean, ...prev.filter(t => t !== resolvedClean)].slice(0, 8);
           localStorage.setItem('quant_recent_searches', JSON.stringify(updated));
           return updated;
         });
       } catch {}
 
       if (onSelectTicker) {
-        onSelectTicker(clean);
+        onSelectTicker(resolvedClean);
       }
     } catch (err: any) {
+      if (reqId !== projectionReqSeqRef.current) return;
       console.error('Failed to load projection intelligence:', err);
       setError(`Failed to fetch live projection intelligence for ${clean}.`);
     } finally {
-      setLoading(false);
+      if (reqId === projectionReqSeqRef.current) {
+        setLoading(false);
+      }
     }
   };
 
@@ -533,13 +549,31 @@ export const StockSearchScenarioProjection: React.FC<StockSearchScenarioProjecti
     loadTickerProjection(target);
   }, [initialTicker]);
 
-  const handleSearchSubmit = (e?: React.FormEvent) => {
-    if (e) e.preventDefault();
-    if (searchInput.trim()) {
-      const match = findNearestRelevantMatch(searchInput.trim(), 1);
-      const targetTicker = match.resolvedTicker || searchInput.trim().toUpperCase();
-      loadTickerProjection(targetTicker);
+  useEffect(() => {
+    const syms = REGIONAL_QUICK_TICKERS[activeRegion]?.tickers || [];
+    if (syms.length > 0) {
+      livePriceStreamService.addTickers(syms);
     }
+  }, [activeRegion]);
+
+  const handleSearchSubmit = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    const raw = searchInput.trim();
+    if (!raw) return;
+    const upper = raw.toUpperCase();
+
+    const preferredFromDropdown = searchResults.find((it) =>
+      ['EQUITY', 'ETF', 'INDEX', 'CRYPTOCURRENCY'].includes(String(it?.quoteType || 'EQUITY').toUpperCase())
+    ) || searchResults[0];
+    const localResolved = resolveTickerSymbol(raw);
+    let targetTicker = (preferredFromDropdown?.symbol || preferredFromDropdown?.ticker || '').toUpperCase();
+    if (!targetTicker && localResolved !== upper) {
+      targetTicker = localResolved;
+    }
+    if (!targetTicker) {
+      targetTicker = (await searchTicker(raw)) || localResolved || upper;
+    }
+    loadTickerProjection(targetTicker);
   };
 
   const currentPrice = data?.currentPrice || 0;
@@ -793,22 +827,31 @@ export const StockSearchScenarioProjection: React.FC<StockSearchScenarioProjecti
           {/* Quick Tickers for Selected Region */}
           <div className="flex items-center gap-2 flex-wrap text-xs font-mono">
             <span className="text-[10px] text-zinc-500 uppercase font-bold">Quick Assets:</span>
-            {REGIONAL_QUICK_TICKERS[activeRegion].tickers.map(t => (
-              <button
-                key={t}
-                onClick={() => {
-                  setSearchInput(t);
-                  loadTickerProjection(t);
-                }}
-                className={`px-2.5 py-1 rounded-lg border transition-all ${
-                  activeTicker === t
-                    ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40 font-bold'
-                    : 'bg-zinc-950/60 text-zinc-400 border-zinc-800 hover:text-white'
-                }`}
-              >
-                {t}
-              </button>
-            ))}
+            {REGIONAL_QUICK_TICKERS[activeRegion].tickers.map(t => {
+              const tick = livePriceStreamService.getLatestTick(t);
+              const symCurr = getCurrencySymbol(t);
+              return (
+                <button
+                  key={t}
+                  onClick={() => {
+                    setSearchInput(t);
+                    loadTickerProjection(t);
+                  }}
+                  className={`px-2.5 py-1 rounded-lg border transition-all flex items-center gap-1.5 ${
+                    activeTicker === t
+                      ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40 font-bold'
+                      : 'bg-zinc-950/60 text-zinc-400 border-zinc-800 hover:text-white'
+                  }`}
+                >
+                  <span>{t}</span>
+                  {tick && tick.price > 0 && (
+                    <span className="text-[10px] text-zinc-300 tabular-nums">
+                      {symCurr}{tick.price.toFixed(tick.price < 1 ? 4 : (tick.price < 5 ? 3 : 2))}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
           </div>
         </div>
       </div>

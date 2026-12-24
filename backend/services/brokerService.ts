@@ -16,7 +16,24 @@ interface SessionEntry {
 }
 
 const SESSION_TTL_MS = 12 * 60 * 60 * 1000; // 12 hours in-memory TTL
+const MAX_SESSIONS = 200;
+const MAX_ALPACA_RESPONSE_BYTES = 5 * 1024 * 1024;
+const SESSION_TOKEN_RE = /^[a-f0-9]{32,128}$/;
+const ALLOWED_ALPACA_HOSTS = new Set([
+  "paper-api.alpaca.markets",
+  "api.alpaca.markets",
+  "data.alpaca.markets",
+]);
 const sessions = new Map<string, SessionEntry>();
+
+function isAllowedAlpacaUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl);
+    return parsed.protocol === "https:" && ALLOWED_ALPACA_HOSTS.has(parsed.hostname.toLowerCase());
+  } catch {
+    return false;
+  }
+}
 
 // Periodic cleanup of expired in-memory sessions
 setInterval(() => {
@@ -54,11 +71,14 @@ function getDataBaseUrl(): string {
 
 function extractSessionId(req: Request): string | null {
   const hdr = req.headers["x-broker-session"];
-  if (typeof hdr === "string" && hdr.trim()) return hdr.trim();
+  if (typeof hdr === "string") {
+    const tok = hdr.trim().toLowerCase();
+    if (SESSION_TOKEN_RE.test(tok)) return tok;
+  }
   const auth = req.headers.authorization;
   if (typeof auth === "string" && auth.startsWith("Bearer ")) {
-    const tok = auth.slice(7).trim();
-    if (tok) return tok;
+    const tok = auth.slice(7).trim().toLowerCase();
+    if (SESSION_TOKEN_RE.test(tok)) return tok;
   }
   return null;
 }
@@ -88,6 +108,9 @@ async function alpacaFetch<T = any>(
   creds: BrokerCredentials,
   init: RequestInit = {}
 ): Promise<{ ok: boolean; status: number; data: T | null; error?: string }> {
+  if (!isAllowedAlpacaUrl(url)) {
+    return { ok: false, status: 400, data: null, error: "Invalid brokerage endpoint." };
+  }
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 12000);
   try {
@@ -102,13 +125,20 @@ async function alpacaFetch<T = any>(
         ...(init.headers || {}),
       },
     });
+    const contentLen = Number(res.headers.get("content-length") || 0);
+    if (contentLen > MAX_ALPACA_RESPONSE_BYTES) {
+      return { ok: false, status: 502, data: null, error: "Brokerage response exceeded size limit." };
+    }
     const text = await res.text();
+    if (text.length > MAX_ALPACA_RESPONSE_BYTES) {
+      return { ok: false, status: 502, data: null, error: "Brokerage response exceeded size limit." };
+    }
     let parsed: any = null;
     if (text) {
       try {
         parsed = JSON.parse(text);
       } catch {
-        parsed = { message: text };
+        parsed = { message: "Unexpected non-JSON brokerage response." };
       }
     }
     if (!res.ok) {
@@ -125,7 +155,7 @@ async function alpacaFetch<T = any>(
       ok: false,
       status: isAbort ? 504 : 502,
       data: null,
-      error: isAbort ? "Brokerage API request timed out." : err?.message || "Unable to reach brokerage API.",
+      error: isAbort ? "Brokerage API request timed out." : "Unable to reach brokerage API.",
     };
   } finally {
     clearTimeout(timer);
@@ -189,10 +219,10 @@ export async function handleBrokerConnect(req: Request, res: Response) {
     });
   }
 
-  if (keyId.length < 10 || secretKey.length < 16) {
+  if (keyId.length < 10 || keyId.length > 128 || secretKey.length < 16 || secretKey.length > 256 || /\s/.test(keyId) || /\s/.test(secretKey)) {
     return res.status(400).json({
       success: false,
-      error: "Credentials appear incomplete. Verify your Alpaca Key ID and Secret Key.",
+      error: "Credentials appear invalid. Verify your Alpaca Key ID and Secret Key.",
     });
   }
 
@@ -213,6 +243,10 @@ export async function handleBrokerConnect(req: Request, res: Response) {
     });
   }
 
+  if (sessions.size >= MAX_SESSIONS) {
+    const oldestKey = sessions.keys().next().value;
+    if (oldestKey) sessions.delete(oldestKey);
+  }
   const sessionId = crypto.randomBytes(24).toString("hex");
   sessions.set(sessionId, { creds: candidate, lastUsedAt: Date.now() });
 
@@ -410,13 +444,13 @@ export async function handleBrokerOrderCreate(req: Request, res: Response) {
   if (!["day", "gtc", "ioc", "fok"].includes(timeInForce)) {
     return res.status(400).json({ success: false, error: "Unsupported time in force." });
   }
-  if (!qty || !Number.isFinite(qty) || qty <= 0) {
-    return res.status(400).json({ success: false, error: "Quantity must be a positive number." });
+  if (!qty || !Number.isFinite(qty) || qty <= 0 || qty > 1_000_000) {
+    return res.status(400).json({ success: false, error: "Quantity must be between 0 and 1,000,000." });
   }
-  if ((type === "limit" || type === "stop_limit") && (!limitPrice || !Number.isFinite(limitPrice) || limitPrice <= 0)) {
+  if ((type === "limit" || type === "stop_limit") && (!limitPrice || !Number.isFinite(limitPrice) || limitPrice <= 0 || limitPrice > 1_000_000)) {
     return res.status(400).json({ success: false, error: "A valid limit price is required for limit orders." });
   }
-  if ((type === "stop" || type === "stop_limit") && (!stopPrice || !Number.isFinite(stopPrice) || stopPrice <= 0)) {
+  if ((type === "stop" || type === "stop_limit") && (!stopPrice || !Number.isFinite(stopPrice) || stopPrice <= 0 || stopPrice > 1_000_000)) {
     return res.status(400).json({ success: false, error: "A valid stop price is required for stop orders." });
   }
 

@@ -69,7 +69,11 @@ export interface OutcomeBucketStats {
   winRatePct: number | null;
   tp1HitRatePct: number | null;
   avgReturnPct: number | null;
+  avgWinPct?: number | null;
+  avgLossPct?: number | null;
+  profitFactor?: number | null;
   avgPredictedEvPct: number | null;
+  expectancyGapPct?: number | null;
   brierScore: number | null;
 }
 
@@ -99,7 +103,10 @@ export interface ScanOutcomeSummary {
   resolvedCount: number;
   updatedCount?: number;
   overall: OutcomeBucketStats;
+  bestSetup?: (OutcomeBucketStats & { setupType: string }) | null;
   bySetup: Record<string, OutcomeBucketStats>;
+  byRegime?: Record<string, OutcomeBucketStats>;
+  byCapTier?: Record<string, OutcomeBucketStats>;
   recentOutcomes: ScanOutcomeRecord[];
 }
 

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, Suspense, lazy } from 'react';
 import {
   TrendingUp,
   Brain,
@@ -17,17 +17,18 @@ import {
   Bot,
 } from 'lucide-react';
 import { TradingTerminalView } from './components/terminal/TradingTerminalView';
-import { BrokerageWorkspace } from './components/broker/BrokerageWorkspace';
-import { QuantAnalysisWorkspace } from './components/quant/QuantAnalysisWorkspace';
-import { AnalystSuiteWorkspace } from './components/analyst/AnalystSuiteWorkspace';
-import { IntradaySuggestiveTradeView } from './components/terminal/IntradaySuggestiveTradeView';
-import { TraderBrainView } from './components/terminal/TraderBrainView';
-import { BotTraderView } from './components/terminal/BotTraderView';
-import { NewsCatalystView } from './components/terminal/NewsCatalystView';
-import { TradeJournalView } from './components/terminal/TradeJournalView';
-import { InstitutionalRiskTearSheet } from './components/terminal/InstitutionalRiskTearSheet';
 import { InstitutionalSecurityVaultModal } from './components/security/InstitutionalSecurityVaultModal';
-import { TermsAndConditionsView } from './components/legal/TermsAndConditionsView';
+
+const BrokerageWorkspace = lazy(() => import('./components/broker/BrokerageWorkspace').then(m => ({ default: m.BrokerageWorkspace })));
+const QuantAnalysisWorkspace = lazy(() => import('./components/quant/QuantAnalysisWorkspace').then(m => ({ default: m.QuantAnalysisWorkspace })));
+const AnalystSuiteWorkspace = lazy(() => import('./components/analyst/AnalystSuiteWorkspace').then(m => ({ default: m.AnalystSuiteWorkspace })));
+const IntradaySuggestiveTradeView = lazy(() => import('./components/terminal/IntradaySuggestiveTradeView').then(m => ({ default: m.IntradaySuggestiveTradeView })));
+const TraderBrainView = lazy(() => import('./components/terminal/TraderBrainView').then(m => ({ default: m.TraderBrainView })));
+const BotTraderView = lazy(() => import('./components/terminal/BotTraderView').then(m => ({ default: m.BotTraderView })));
+const NewsCatalystView = lazy(() => import('./components/terminal/NewsCatalystView').then(m => ({ default: m.NewsCatalystView })));
+const TradeJournalView = lazy(() => import('./components/terminal/TradeJournalView').then(m => ({ default: m.TradeJournalView })));
+const InstitutionalRiskTearSheet = lazy(() => import('./components/terminal/InstitutionalRiskTearSheet').then(m => ({ default: m.InstitutionalRiskTearSheet })));
+const TermsAndConditionsView = lazy(() => import('./components/legal/TermsAndConditionsView').then(m => ({ default: m.TermsAndConditionsView })));
 import { QuickCommandPalette } from './components/navigation/QuickCommandPalette';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { OfflineConnectivityBanner } from './components/OfflineConnectivityBanner';
@@ -402,93 +403,101 @@ function AppShell() {
 
         {/* Main Workspace Container */}
         <main className="flex-1 w-full max-w-[1440px] mx-auto px-3 sm:px-6 lg:px-8 py-5 min-w-0">
-          {activeTab === 'terminal' && (
-            <TradingTerminalView
-              selectedTicker={selectedTicker}
-              onSelectTicker={handleSelectTicker}
-              onNavigateToBrain={() => navigateTo('brain')}
-              onNavigateToBroker={() => navigateTo('broker')}
-              externalSubTab={pendingTerminalSubTab}
-              onExternalSubTabHandled={() => setPendingTerminalSubTab(null)}
-            />
-          )}
+          <Suspense
+            fallback={
+              <div className="min-h-[40vh] flex items-center justify-center text-xs font-mono text-zinc-400">
+                Loading workspace…
+              </div>
+            }
+          >
+            {activeTab === 'terminal' && (
+              <TradingTerminalView
+                selectedTicker={selectedTicker}
+                onSelectTicker={handleSelectTicker}
+                onNavigateToBrain={() => navigateTo('brain')}
+                onNavigateToBroker={() => navigateTo('broker')}
+                externalSubTab={pendingTerminalSubTab}
+                onExternalSubTabHandled={() => setPendingTerminalSubTab(null)}
+              />
+            )}
 
-          {activeTab === 'broker' && (
-            <BrokerageWorkspace
-              selectedTicker={selectedTicker}
-              onSelectTicker={handleSelectTicker}
-              onNavigateToTerminal={() => navigateTo('terminal')}
-            />
-          )}
+            {activeTab === 'broker' && (
+              <BrokerageWorkspace
+                selectedTicker={selectedTicker}
+                onSelectTicker={handleSelectTicker}
+                onNavigateToTerminal={() => navigateTo('terminal')}
+              />
+            )}
 
-          {activeTab === 'quant' && (
-            <QuantAnalysisWorkspace
-              selectedTicker={selectedTicker}
-              onSelectTicker={handleSelectTicker}
-              onNavigateToTerminal={() => navigateTo('terminal')}
-              onNavigateToAnalyst={() => navigateTo('analyst')}
-            />
-          )}
+            {activeTab === 'quant' && (
+              <QuantAnalysisWorkspace
+                selectedTicker={selectedTicker}
+                onSelectTicker={handleSelectTicker}
+                onNavigateToTerminal={() => navigateTo('terminal')}
+                onNavigateToAnalyst={() => navigateTo('analyst')}
+              />
+            )}
 
-          {activeTab === 'analyst' && (
-            <AnalystSuiteWorkspace
-              selectedTicker={selectedTicker}
-              onSelectTicker={handleSelectTicker}
-              onNavigateToQuant={() => navigateTo('quant')}
-            />
-          )}
+            {activeTab === 'analyst' && (
+              <AnalystSuiteWorkspace
+                selectedTicker={selectedTicker}
+                onSelectTicker={handleSelectTicker}
+                onNavigateToQuant={() => navigateTo('quant')}
+              />
+            )}
 
-          {activeTab === 'intraday' && (
-            <IntradaySuggestiveTradeView
-              onNavigateToTerminal={(ticker) => {
-                handleSelectTicker(ticker);
-                navigateTo('terminal');
-              }}
-              onTradeExecuted={(msg) => {
-                notify(msg, 'success');
-              }}
-            />
-          )}
+            {activeTab === 'intraday' && (
+              <IntradaySuggestiveTradeView
+                onNavigateToTerminal={(ticker) => {
+                  handleSelectTicker(ticker);
+                  navigateTo('terminal');
+                }}
+                onTradeExecuted={(msg) => {
+                  notify(msg, 'success');
+                }}
+              />
+            )}
 
-          {activeTab === 'brain' && (
-            <TraderBrainView
-              selectedTicker={selectedTicker}
-              onSelectTicker={handleSelectTicker}
-              onNavigateToTerminal={() => navigateTo('terminal')}
-              onNavigateToNews={() => navigateTo('news')}
-              onNavigateToBot={() => navigateTo('bot')}
-            />
-          )}
+            {activeTab === 'brain' && (
+              <TraderBrainView
+                selectedTicker={selectedTicker}
+                onSelectTicker={handleSelectTicker}
+                onNavigateToTerminal={() => navigateTo('terminal')}
+                onNavigateToNews={() => navigateTo('news')}
+                onNavigateToBot={() => navigateTo('bot')}
+              />
+            )}
 
-          {activeTab === 'bot' && (
-            <BotTraderView
-              selectedTicker={selectedTicker}
-              onSelectTicker={handleSelectTicker}
-              onNavigateToBrain={() => navigateTo('brain')}
-            />
-          )}
+            {activeTab === 'bot' && (
+              <BotTraderView
+                selectedTicker={selectedTicker}
+                onSelectTicker={handleSelectTicker}
+                onNavigateToBrain={() => navigateTo('brain')}
+              />
+            )}
 
-          {activeTab === 'news' && (
-            <NewsCatalystView
-              onSelectTicker={(ticker) => {
-                handleSelectTicker(ticker);
-                navigateTo('terminal');
-              }}
-            />
-          )}
+            {activeTab === 'news' && (
+              <NewsCatalystView
+                onSelectTicker={(ticker) => {
+                  handleSelectTicker(ticker);
+                  navigateTo('terminal');
+                }}
+              />
+            )}
 
-          {activeTab === 'journal' && (
-            <TradeJournalView
-              onSelectTicker={(ticker) => {
-                handleSelectTicker(ticker);
-                navigateTo('terminal');
-              }}
-            />
-          )}
+            {activeTab === 'journal' && (
+              <TradeJournalView
+                onSelectTicker={(ticker) => {
+                  handleSelectTicker(ticker);
+                  navigateTo('terminal');
+                }}
+              />
+            )}
 
-          {activeTab === 'terms' && (
-            <TermsAndConditionsView onNavigateToTerminal={() => navigateTo('terminal')} />
-          )}
+            {activeTab === 'terms' && (
+              <TermsAndConditionsView onNavigateToTerminal={() => navigateTo('terminal')} />
+            )}
+          </Suspense>
         </main>
 
         {/* Quiet Institutional Footer */}
@@ -515,11 +524,15 @@ function AppShell() {
       </div>
 
       {/* Modals & Command Palette */}
-      <InstitutionalRiskTearSheet
-        isOpen={isGlobalTearSheetOpen}
-        onClose={() => setIsGlobalTearSheetOpen(false)}
-        selectedTicker={selectedTicker}
-      />
+      {isGlobalTearSheetOpen && (
+        <Suspense fallback={null}>
+          <InstitutionalRiskTearSheet
+            isOpen={isGlobalTearSheetOpen}
+            onClose={() => setIsGlobalTearSheetOpen(false)}
+            selectedTicker={selectedTicker}
+          />
+        </Suspense>
+      )}
 
       <InstitutionalSecurityVaultModal
         isOpen={isVaultModalOpen}

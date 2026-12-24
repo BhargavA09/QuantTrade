@@ -38,6 +38,38 @@ import urllib.error
 
 _STDERR_LOCK = threading.Lock()
 _DISCONNECT_ERRNOS = (errno.EPIPE, errno.ECONNRESET, errno.ECONNABORTED, errno.ETIMEDOUT)
+MAX_POST_BODY_BYTES = 2 * 1024 * 1024
+MAX_SANDBOX_ARGS = 8
+ALLOWED_SANDBOX_SCRIPTS = frozenset({
+    "main.py",
+    "projection_engine.py",
+    "news_scanner.py",
+    "supply_chain.py",
+    "options_pricing.py",
+    "backtest_engine.py",
+    "market_wide_scanner.py",
+    "intraday_microstructure.py",
+    "scan_outcome_tracker.py",
+    "quant_brain_diagnostics.py",
+})
+
+
+def _clamp_num(value, default: float, lo: float, hi: float) -> float:
+    try:
+        num = float(value)
+        if not math.isfinite(num):
+            return default
+        return max(lo, min(hi, num))
+    except (TypeError, ValueError):
+        return default
+
+
+def _clamp_int(value, default: int, lo: int, hi: int) -> int:
+    try:
+        num = int(round(float(value)))
+        return max(lo, min(hi, num))
+    except (TypeError, ValueError, OverflowError):
+        return default
 
 # Ensure root & python directories are in sys.path
 BASE_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
@@ -67,6 +99,7 @@ try:
     import market_wide_scanner
     import intraday_microstructure
     import scan_outcome_tracker
+    from intelligent_search_engine import search_equities_intelligent
 except ImportError:
     # If run directly from backend folder
     sys.path.insert(0, os.path.join(BASE_DIR, "python"))
@@ -90,6 +123,7 @@ except ImportError:
     import market_wide_scanner
     import intraday_microstructure
     import scan_outcome_tracker
+    from intelligent_search_engine import search_equities_intelligent
 
 # Fallback Market Reference Prices (used strictly as offline emergency prior if ALL live feeds fail)
 BASELINE_MARKET_PRICES = {
@@ -684,6 +718,50 @@ def fetch_batch_live_quotes(tickers: list) -> dict:
                     pass
 
     return out
+
+
+_COMPANY_RESOLVE_CACHE: dict = {}
+_COMPANY_RESOLVE_LOCK = threading.Lock()
+
+
+def _resolve_company_to_ticker(raw_query: str) -> str:
+    """Resolves any company name, typo, theme, or ticker (e.g. 'boing', 'palantir stock price') to its primary live equity ticker."""
+    clean_q = (raw_query or "").strip()
+    if not clean_q:
+        return ""
+    cache_key = clean_q.upper()
+    now_t = time.time()
+    with _COMPANY_RESOLVE_LOCK:
+        cached = _COMPANY_RESOLVE_CACHE.get(cache_key)
+        if cached and (now_t - cached[1]) < 3600:
+            return cached[0]
+
+    try:
+        res = search_equities_intelligent(
+            raw_query=clean_q,
+            baseline_catalog=BASELINE_MARKET_PRICES,
+            fetch_batch_quotes=None,
+            lse_fallback_fn=lambda q_str, lim: london_strategic_edge_engine.search_instruments(q_str, lim),
+            limit=5,
+            enrich_live=False,
+            use_yahoo=True,
+        )
+        items = res.get("results") or []
+        preferred = [
+            it for it in items
+            if str(it.get("quoteType") or "EQUITY").upper() in ("EQUITY", "ETF", "INDEX", "CRYPTOCURRENCY")
+        ]
+        pick_list = preferred if preferred else items
+        if pick_list:
+            sym = str(pick_list[0].get("symbol") or "").strip().upper()
+            if sym:
+                with _COMPANY_RESOLVE_LOCK:
+                    _COMPANY_RESOLVE_CACHE[cache_key] = (sym, now_t)
+                return sym
+    except Exception:
+        pass
+
+    return cache_key
 
 
 def fetch_live_yahoo_quote(ticker: str) -> dict:
@@ -1494,9 +1572,8 @@ class QuantLabFullPythonHandler(BaseHTTPRequestHandler):
         try:
             self.send_response(status)
             self.send_header("Content-Type", "application/json")
-            self.send_header("Access-Control-Allow-Origin", "*")
-            self.send_header("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
-            self.send_header("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Requested-With")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Cache-Control", "no-store")
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
@@ -1508,10 +1585,7 @@ class QuantLabFullPythonHandler(BaseHTTPRequestHandler):
 
     def do_OPTIONS(self):
         try:
-            self.send_response(200)
-            self.send_header("Access-Control-Allow-Origin", "*")
-            self.send_header("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
-            self.send_header("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Requested-With")
+            self.send_response(204)
             self.end_headers()
         except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
             pass
@@ -1523,9 +1597,11 @@ class QuantLabFullPythonHandler(BaseHTTPRequestHandler):
         parsed = urllib.parse.urlparse(self.path)
         path = parsed.path
         if path.startswith("/api/ledger/trade/"):
-            trade_id = urllib.parse.unquote(path.split("/")[-1])
+            trade_id = urllib.parse.unquote(path.split("/")[-1]).strip()
+            if not re.match(r"^[a-zA-Z0-9_\-:.]{1,100}$", trade_id):
+                return self._send_json({"success": False, "error": "Invalid trade ID"}, status=400)
             return self._send_json(ledger_store.delete_trade(trade_id))
-        return self._send_json({"error": f"DELETE route not found: {path}"}, status=404)
+        return self._send_json({"error": "DELETE route not found"}, status=404)
 
     def do_GET(self):
         parsed = urllib.parse.urlparse(self.path)
@@ -1849,8 +1925,14 @@ class QuantLabFullPythonHandler(BaseHTTPRequestHandler):
 
         # 2a. Continuous Data Correction & Multi-Source Reconciliation Endpoint
         if path.startswith("/api/stock/continuous-correction/"):
-            ticker = path.split("/")[-1].upper()
+            raw_ticker = urllib.parse.unquote(path.split("/")[-1]).strip().upper()
+            ticker = raw_ticker
             report = continuous_correction_engine.correct_ticker_data(ticker)
+            if float(report.get("correctedPrice") or 0) <= 0:
+                resolved = _resolve_company_to_ticker(raw_ticker)
+                if resolved and resolved != ticker:
+                    ticker = resolved
+                    report = continuous_correction_engine.correct_ticker_data(ticker)
             return self._send_json({"success": True, "ticker": ticker, **report})
 
         # 2a-2. Continuous Data Correction Batch Endpoint
@@ -1866,14 +1948,23 @@ class QuantLabFullPythonHandler(BaseHTTPRequestHandler):
 
         # 2. Stock Quote (Live with Continuous Correction)
         if path.startswith("/api/stock/quote/"):
-            ticker = path.split("/")[-1].upper()
-            quote = fetch_live_yahoo_quote(ticker)
+            raw_ticker = urllib.parse.unquote(path.split("/")[-1]).strip().upper()
+            quote = fetch_live_yahoo_quote(raw_ticker)
+            if float(quote.get("currentPrice") or 0) <= 0:
+                resolved = _resolve_company_to_ticker(raw_ticker)
+                if resolved and resolved != raw_ticker:
+                    quote = fetch_live_yahoo_quote(resolved)
             return self._send_json({"type": "PRICE_UPDATE", **quote})
 
         # 2b. Full Live Asset Package (Live Spot Quote + Real Historical Daily Candles + EMAs)
         if path.startswith("/api/stock/live-data/"):
-            ticker = path.split("/")[-1].upper()
-            data = fetch_live_chart_data(ticker)
+            raw_ticker = urllib.parse.unquote(path.split("/")[-1]).strip().upper()
+            data = fetch_live_chart_data(raw_ticker)
+            q_price = float((data.get("quote") or {}).get("currentPrice") or 0)
+            if q_price <= 0:
+                resolved = _resolve_company_to_ticker(raw_ticker)
+                if resolved and resolved != raw_ticker:
+                    data = fetch_live_chart_data(resolved)
             return self._send_json(data)
 
         # 2c. Global Market Universe Live Batch Quotes
@@ -2036,134 +2127,21 @@ class QuantLabFullPythonHandler(BaseHTTPRequestHandler):
             ticker = path.split("/")[-1].upper()
             return self._send_json(generate_stock_insider_intelligence(ticker))
 
-        # 5. Search Tickers with Live Real-Time Price Enrichment (zero hardcoded/fake prices)
+        # 5. Universal Intelligent Ticker & Theme Search with Live Real-Time Price Enrichment
         if path in ["/api/stock/search", "/api/search"]:
             q = query.get("q", [""])[0].strip()
-            results = []
-            if q:
-                clean_q = q.upper()
-                now_t = time.time()
-                cache_entry = getattr(self, "_search_cache", None)
-                if cache_entry is None:
-                    self._search_cache = {}
-                cached_res = self._search_cache.get(clean_q)
-                if cached_res and (now_t - cached_res.get("time", 0)) < 12:
-                    return self._send_json({"results": cached_res["results"], "quotes": cached_res["results"]})
-
-                def _curr_exch(sym: str, fallback_exch: str = ""):
-                    curr = "CAD" if sym.endswith('.TO') or sym.endswith('.V') else ("GBP" if sym.endswith('.L') else ("EUR" if sym.endswith('.AS') or sym.endswith('.PA') or sym.endswith('.DE') else ("JPY" if sym.endswith('.T') else ("HKD" if sym.endswith('.HK') else ("AUD" if sym.endswith('.AX') else "USD")))))
-                    exch = fallback_exch or ("TSX" if sym.endswith('.TO') else ("LSE" if sym.endswith('.L') else ("AMS" if sym.endswith('.AS') else ("TSE" if sym.endswith('.T') else "US"))))
-                    return curr, exch
-
-                # 1. Collect matching candidates from Yahoo Global Search API + local catalog + London Strategic Edge
-                candidates_map = {}
-
-                def add_candidate(sym, name, prio, exch="", quote_type="EQUITY"):
-                    s = sym.strip().upper()
-                    if not s:
-                        return
-                    curr, resolved_exch = _curr_exch(s, exch)
-                    if s not in candidates_map:
-                        candidates_map[s] = {
-                            '_prio': prio,
-                            'symbol': s,
-                            'ticker': s,
-                            'name': name or s,
-                            'shortname': name or s,
-                            'quoteType': quote_type,
-                            'currency': curr,
-                            'exchange': resolved_exch
-                        }
-                    else:
-                        if prio < candidates_map[s]['_prio']:
-                            candidates_map[s]['_prio'] = prio
-                        if name and len(name) > len(candidates_map[s]['name']):
-                            candidates_map[s]['name'] = name
-                            candidates_map[s]['shortname'] = name
-
-                # Local metadata matching (names & symbols only - NEVER attach static price!)
-                for k, v in BASELINE_MARKET_PRICES.items():
-                    if clean_q == k or clean_q in k or q.lower() in v['name'].lower():
-                        prio = 0 if clean_q == k else (1 if k.startswith(clean_q) else 2)
-                        add_candidate(k, v['name'], prio)
-
-                # Yahoo Finance global ticker search
-                try:
-                    y_url = f"https://query2.finance.yahoo.com/v1/finance/search?q={urllib.parse.quote(q)}&quotesCount=10&newsCount=0"
-                    y_req = urllib.request.Request(y_url, headers={
-                        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
-                        'Accept': 'application/json'
-                    })
-                    with urllib.request.urlopen(y_req, timeout=2.0) as resp:
-                        data = json.loads(resp.read().decode('utf-8'))
-                        for idx_y, item in enumerate(data.get('quotes', [])):
-                            sym = str(item.get('symbol') or '').upper()
-                            if not sym:
-                                continue
-                            prio = 0 if sym == clean_q else (1 if sym.startswith(clean_q) else 2 + (idx_y * 0.01))
-                            add_candidate(
-                                sym,
-                                item.get('shortname') or item.get('longname') or sym,
-                                prio,
-                                item.get('exchDisp') or item.get('exchange') or "",
-                                item.get('quoteType') or 'EQUITY'
-                            )
-                except Exception:
-                    pass
-
-                # Direct exact ticker lookup candidate if typed cleanly (e.g. CRWD, ARM, SMCI, etc.)
-                if clean_q and re.match(r'^[A-Z0-9.\-=^]{1,12}$', clean_q) and clean_q not in candidates_map:
-                    add_candidate(clean_q, clean_q, 0)
-
-                # London Strategic Edge nearest relevant fallback if sparse
-                if len(candidates_map) < 4:
-                    try:
-                        lse_res = london_strategic_edge_engine.search_instruments(q, 5)
-                        for m in lse_res.get('matches', []):
-                            m_sym = str(m.get('ticker') or '').upper()
-                            if m_sym and not m_sym.startswith('US.'):
-                                add_candidate(m_sym, m.get('name') or m_sym, 3, m.get('exchange') or '')
-                    except Exception:
-                        pass
-
-                ordered_candidates = sorted(candidates_map.values(), key=lambda x: x['_prio'])[:10]
-                syms_to_price = [c['symbol'] for c in ordered_candidates]
-
-                # 2. Enrich ALL candidates concurrently with real live quotes (CNBC Batch + Yahoo v8 + Nasdaq + Coinbase)
-                live_quotes = fetch_batch_live_quotes(syms_to_price)
-
-                for c in ordered_candidates:
-                    sym = c['symbol']
-                    q_live = live_quotes.get(sym)
-                    c.pop('_prio', None)
-                    if q_live and float(q_live.get('currentPrice') or 0) > 0:
-                        live_p = float(q_live['currentPrice'])
-                        c['price'] = live_p
-                        c['currentPrice'] = live_p
-                        c['previousClose'] = q_live.get('previousClose', live_p)
-                        c['change'] = float(q_live.get('change', 0.0))
-                        c['changePercent'] = float(q_live.get('changePercent', 0.0))
-                        c['volume'] = int(q_live.get('volume') or 0)
-                        c['high'] = q_live.get('high', live_p)
-                        c['low'] = q_live.get('low', live_p)
-                        c['source'] = q_live.get('source', 'Live Multi-API')
-                        if q_live.get('companyName') and c['name'] == sym:
-                            c['name'] = q_live['companyName']
-                            c['shortname'] = q_live['companyName']
-                        results.append(c)
-                    elif sym in BASELINE_MARKET_PRICES and (sym in candidates_map or clean_q == sym):
-                        # Only include verified offline baseline if completely offline
-                        b = BASELINE_MARKET_PRICES[sym]
-                        c['price'] = b['price']
-                        c['currentPrice'] = b['price']
-                        c['change'] = b.get('change', 0.0)
-                        c['changePercent'] = b.get('changePercent', 0.0)
-                        c['source'] = 'OfflineFallbackPrior'
-                        results.append(c)
-
-                self._search_cache[clean_q] = {"results": results, "time": now_t}
-
-            return self._send_json({"results": results, "quotes": results})
+            limit_param = _clamp_int(query.get("limit", ["16"])[0], 16, 1, 25)
+            enrich_live = str(query.get("live", ["true"])[0]).strip().lower() not in ("0", "false", "no")
+            payload = search_equities_intelligent(
+                raw_query=q,
+                baseline_catalog=BASELINE_MARKET_PRICES,
+                fetch_batch_quotes=fetch_batch_live_quotes if enrich_live else None,
+                lse_fallback_fn=lambda q_str, lim: london_strategic_edge_engine.search_instruments(q_str, lim),
+                limit=limit_param,
+                enrich_live=enrich_live,
+                use_yahoo=True,
+            )
+            return self._send_json(payload)
 
         # 6. Options Chain & Greeks (Nasdaq Live Listed Chain + Honest BSM Fallback)
         if path.startswith("/api/stock/options/"):
@@ -2527,16 +2505,17 @@ class QuantLabFullPythonHandler(BaseHTTPRequestHandler):
 
         # 18. Python File Read (Hardened Path-Traversal Guard)
         if path.startswith("/api/python/file/"):
-            raw_name = path.replace("/api/python/file/", "", 1)
-            raw_name = urllib.parse.unquote(raw_name)
+            raw_name = urllib.parse.unquote(path.replace("/api/python/file/", "", 1))
+            if "/" in raw_name or "\\" in raw_name or ".." in raw_name:
+                return self._send_json({"error": "Invalid script filename"}, status=400)
             clean_name = os.path.basename(raw_name)
             if not re.match(r"^[a-zA-Z0-9_\-]+\.py$", clean_name):
-                return self._send_json({"error": "Security Alert: Invalid script filename pattern"}, status=400)
+                return self._send_json({"error": "Invalid script filename pattern"}, status=400)
 
-            target_p = os.path.realpath(os.path.join(PYTHON_DIR, clean_name))
             real_python_dir = os.path.realpath(PYTHON_DIR)
-            if not target_p.startswith(real_python_dir):
-                return self._send_json({"error": "Security Alert: Path traversal violation detected"}, status=403)
+            target_p = os.path.realpath(os.path.join(real_python_dir, clean_name))
+            if not target_p.startswith(real_python_dir + os.sep):
+                return self._send_json({"error": "Access denied"}, status=403)
 
             if os.path.exists(target_p) and os.path.isfile(target_p):
                 with open(target_p, "r", encoding="utf-8") as rf:
@@ -2694,22 +2673,32 @@ class QuantLabFullPythonHandler(BaseHTTPRequestHandler):
         parsed = urllib.parse.urlparse(self.path)
         path = parsed.path
 
-        content_len = int(self.headers.get("Content-Length", 0))
-        body = self.rfile.read(content_len).decode("utf-8") if content_len > 0 else "{}"
+        raw_len = self.headers.get("Content-Length", "0")
         try:
-            payload = json.loads(body)
+            content_len = int(raw_len)
+        except (TypeError, ValueError):
+            return self._send_json({"success": False, "error": "Invalid Content-Length header"}, status=400)
+        if content_len < 0:
+            return self._send_json({"success": False, "error": "Invalid negative Content-Length"}, status=400)
+        if content_len > MAX_POST_BODY_BYTES:
+            return self._send_json({"success": False, "error": "Request payload exceeds 2 MB limit"}, status=413)
+
+        body = self.rfile.read(content_len).decode("utf-8", errors="replace") if content_len > 0 else "{}"
+        try:
+            parsed_payload = json.loads(body)
+            payload = parsed_payload if isinstance(parsed_payload, dict) else {}
         except Exception:
             payload = {}
 
         # 1. Quantitative Monte Carlo Projection
         if path in ["/api/stock/projection", "/api/projection"]:
-            price = float(payload.get("currentPrice", payload.get("price", 220.0)))
-            days = int(payload.get("daysAhead", payload.get("days", 30)))
-            sims = int(payload.get("simulations", 1000))
-            drift = float(payload.get("annualDrift", 0.08))
-            vol = float(payload.get("annualVolatility", 0.22))
-            rsi = float(payload.get("rsi", 54.0))
-            trend = float(payload.get("trendSlope", 1.8))
+            price = _clamp_num(payload.get("currentPrice", payload.get("price", 220.0)), 220.0, 0.01, 1_000_000.0)
+            days = _clamp_int(payload.get("daysAhead", payload.get("days", 30)), 30, 1, 365)
+            sims = _clamp_int(payload.get("simulations", 1000), 1000, 50, 5000)
+            drift = _clamp_num(payload.get("annualDrift", 0.08), 0.08, -1.0, 2.0)
+            vol = _clamp_num(payload.get("annualVolatility", 0.22), 0.22, 0.01, 5.0)
+            rsi = _clamp_num(payload.get("rsi", 54.0), 54.0, 0.0, 100.0)
+            trend = _clamp_num(payload.get("trendSlope", 1.8), 1.8, -50.0, 50.0)
 
             engine = MonteCarloProjectionEngine()
             result = engine.run_simulation(
@@ -2725,9 +2714,9 @@ class QuantLabFullPythonHandler(BaseHTTPRequestHandler):
 
         # 2. Options Black-Scholes Pricing
         if path in ["/api/options/pricing", "/api/options"]:
-            spot = float(payload.get("spot", 225.0))
-            days = int(payload.get("daysToExpiry", 30))
-            vol = float(payload.get("volatility", 0.25))
+            spot = _clamp_num(payload.get("spot", 225.0), 225.0, 0.01, 1_000_000.0)
+            days = _clamp_int(payload.get("daysToExpiry", 30), 30, 1, 1825)
+            vol = _clamp_num(payload.get("volatility", 0.25), 0.25, 0.01, 5.0)
 
             engine = BlackScholesEngine()
             chain = engine.generate_option_chain(spot=spot, days_to_expiry=days, base_vol=vol)
@@ -2735,9 +2724,9 @@ class QuantLabFullPythonHandler(BaseHTTPRequestHandler):
 
         # 3. Strategy Backtesting (Real historical bars prioritized)
         if path in ["/api/backtest/run", "/api/backtest"]:
-            capital = float(payload.get("capital", 100000.0))
-            strat = payload.get("strategy", "momentum_crossover")
-            ticker = str(payload.get("ticker", "SPY")).strip().upper() or "SPY"
+            capital = _clamp_num(payload.get("capital", 100000.0), 100000.0, 100.0, 100_000_000.0)
+            strat = str(payload.get("strategy", "momentum_crossover"))[:64]
+            ticker = str(payload.get("ticker", "SPY")).strip().upper()[:16] or "SPY"
 
             engine = BacktestEngine(initial_capital=capital)
             real_bars = fetch_historical_bars(ticker, "6mo")
@@ -2746,7 +2735,8 @@ class QuantLabFullPythonHandler(BaseHTTPRequestHandler):
                 bars = real_bars
             else:
                 is_sim = True
-                bars = engine.generate_synthetic_bars(ticker=ticker, start_price=payload.get("startPrice", 220.0))
+                start_px = _clamp_num(payload.get("startPrice", 220.0), 220.0, 0.01, 1_000_000.0)
+                bars = engine.generate_synthetic_bars(ticker=ticker, start_price=start_px)
             res = engine.run_strategy(bars, strategy_type=strat)
             res["ticker"] = ticker
             res["isSimulatedBars"] = is_sim
@@ -2935,7 +2925,9 @@ class QuantLabFullPythonHandler(BaseHTTPRequestHandler):
 
         # 7c. Event-Driven Bot Trader Control Endpoints
         if path == "/api/bot/start":
-            return self._send_json(bot_trader_engine.start())
+            return self._send_json(bot_trader_engine.start(reset_kill_switch=bool((payload or {}).get("resetKillSwitch", False))))
+        if path == "/api/bot/reset-kill-switch":
+            return self._send_json(bot_trader_engine.reset_kill_switch())
         if path == "/api/bot/stop":
             return self._send_json(bot_trader_engine.stop())
         if path == "/api/bot/tick":
@@ -3037,27 +3029,37 @@ class QuantLabFullPythonHandler(BaseHTTPRequestHandler):
             script = payload.get("script", "main.py")
             args = payload.get("args", [])
 
-            # Security: Sanitize script name to prevent path traversal
-            clean_name = os.path.basename(str(script))
+            raw_script = str(script)
+            if "/" in raw_script or "\\" in raw_script or ".." in raw_script:
+                return self._send_json({"success": False, "error": "Invalid script filename"}, status=400)
+
+            clean_name = os.path.basename(raw_script)
             if not re.match(r"^[a-zA-Z0-9_\-]+\.py$", clean_name):
-                return self._send_json({"success": False, "error": "Security Alert: Invalid script filename"}, status=400)
+                return self._send_json({"success": False, "error": "Invalid script filename"}, status=400)
 
-            target = os.path.realpath(os.path.join(PYTHON_DIR, clean_name))
+            if clean_name not in ALLOWED_SANDBOX_SCRIPTS:
+                return self._send_json({"success": False, "error": f"Script '{clean_name}' is not permitted in the runner"}, status=403)
+
             real_python_dir = os.path.realpath(PYTHON_DIR)
-            if not target.startswith(real_python_dir):
-                return self._send_json({"success": False, "error": "Security Alert: Directory traversal detected"}, status=403)
+            target = os.path.realpath(os.path.join(real_python_dir, clean_name))
+            if not target.startswith(real_python_dir + os.sep):
+                return self._send_json({"success": False, "error": "Access denied"}, status=403)
 
-            if not os.path.exists(target):
+            if not os.path.isfile(target):
                 return self._send_json({"success": False, "error": f"Script {clean_name} not found in sandbox"}, status=404)
 
-            # Security: Sanitize arguments (reject shell metacharacters and dangerous flags)
+            if not isinstance(args, list):
+                return self._send_json({"success": False, "error": "Arguments must be a list"}, status=400)
+            if len(args) > MAX_SANDBOX_ARGS:
+                return self._send_json({"success": False, "error": f"Too many arguments (max {MAX_SANDBOX_ARGS})"}, status=400)
+
             sanitized_args = []
             for a in args:
                 s = str(a)
-                if any(bad in s for bad in [";", "&", "|", "`", "$", "\n", "\r", "--command", "-c"]):
-                    return self._send_json({"success": False, "error": "Security Alert: Illegal argument characters detected"}, status=400)
+                if any(bad in s for bad in [";", "&", "|", "`", "$", "\n", "\r", "\x00", "--command", "-c"]):
+                    return self._send_json({"success": False, "error": "Invalid argument characters"}, status=400)
                 if len(s) > 120:
-                    return self._send_json({"success": False, "error": "Security Alert: Argument length ceiling exceeded"}, status=400)
+                    return self._send_json({"success": False, "error": "Argument length limit exceeded"}, status=400)
                 sanitized_args.append(s)
 
             cmd = [sys.executable, target] + sanitized_args
@@ -3065,12 +3067,12 @@ class QuantLabFullPythonHandler(BaseHTTPRequestHandler):
             safe_env = {
                 "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
                 "PYTHONUNBUFFERED": "1",
-                "PYTHONPATH": PYTHON_DIR
+                "PYTHONPATH": real_python_dir
             }
             try:
                 proc = subprocess.run(
                     cmd,
-                    cwd=PYTHON_DIR,
+                    cwd=real_python_dir,
                     env=safe_env,
                     stdout=subprocess.PIPE,
                     stderr=subprocess.PIPE,
@@ -3088,8 +3090,11 @@ class QuantLabFullPythonHandler(BaseHTTPRequestHandler):
                 })
             except subprocess.TimeoutExpired:
                 return self._send_json({"success": False, "error": "Execution ceiling reached: timed out after 15s"}, status=504)
-            except Exception as e:
-                return self._send_json({"success": False, "error": f"Execution failure: {str(e)}"}, status=500)
+            except Exception as exc:
+                with _STDERR_LOCK:
+                    sys.stderr.write(f"[Sandbox Runner Error] {clean_name}: {exc}\n")
+                    sys.stderr.flush()
+                return self._send_json({"success": False, "error": "Script execution failed"}, status=500)
 
         # 9. Institutional Security Vault - Key Verification Proxy
         if path in ["/api/security/vault/verify-key"]:

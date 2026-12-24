@@ -91,6 +91,9 @@ import { IntradaySuggestiveTradeView } from './IntradaySuggestiveTradeView';
 import { detectAutomatedPatterns } from '../../utils/patternRecognition';
 import { computeHighFrequencyAnalysis, HighFrequencyMetrics } from '../../services/api/signalProcessing';
 import { findNearestRelevantMatch } from '../../utils/intelligentSearch';
+import { searchTicker } from '../../services/api/marketService';
+import { resolveTickerSymbol } from '../../services/api/symbols';
+import { fetchIntelligentSearch } from '../../utils/searchCache';
 
 interface TradingTerminalViewProps {
   selectedTicker: string;
@@ -282,13 +285,28 @@ export const TradingTerminalView: React.FC<TradingTerminalViewProps> = ({
     };
   }, [selectedTicker]);
 
-  // Continuous Data Correction Fetcher
+  const liveFeedReqRef = useRef<number>(0);
+  const correctionReqRef = useRef<number>(0);
+  const activeTickerRef = useRef<string>(selectedTicker.toUpperCase());
+
+  useEffect(() => {
+    activeTickerRef.current = selectedTicker.toUpperCase();
+  }, [selectedTicker]);
+
+  // Continuous Data Correction Fetcher (sequence-guarded against stale responses)
   const loadContinuousCorrection = useCallback(async (ticker: string) => {
+    const cleanTarget = ticker.trim().toUpperCase();
+    const reqId = ++correctionReqRef.current;
     setIsCorrectingLive(true);
     try {
-      const rep = await fetchContinuousCorrection(ticker);
-      if (rep && rep.success) {
-        setCorrectionReport(rep);
+      const rep = await fetchContinuousCorrection(cleanTarget);
+      if (reqId !== correctionReqRef.current) return;
+      const resolvedSym = (rep?.ticker || cleanTarget).toUpperCase();
+      if (rep && rep.success && Number(rep.correctedPrice) > 0) {
+        if (resolvedSym !== cleanTarget && cleanTarget === activeTickerRef.current) {
+          onSelectTicker(resolvedSym);
+        }
+        setCorrectionReport({ ...rep, ticker: resolvedSym });
         setLastLiveSyncTime(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }));
         setCorrectionHistory(prev => {
           const item = {
@@ -305,45 +323,70 @@ export const TradingTerminalView: React.FC<TradingTerminalViewProps> = ({
     } catch (e) {
       console.warn('Continuous correction error:', e);
     } finally {
-      setIsCorrectingLive(false);
+      if (reqId === correctionReqRef.current) {
+        setIsCorrectingLive(false);
+      }
     }
-  }, []);
+  }, [onSelectTicker]);
 
-  // Fetch real-time live market quote, historical candles, and live news wires
+  // Fetch real-time live market quote, historical candles, and live news wires (sequence-guarded)
   const loadLiveFeed = useCallback(async (ticker: string) => {
+    const cleanTarget = ticker.trim().toUpperCase();
+    const reqId = ++liveFeedReqRef.current;
     setIsLoadingLive(true);
     try {
-      // 1. Fetch real live candles & spot quote from Yahoo Finance API
-      const assetData = await fetchLiveAssetData(ticker);
+      // 1. Fetch real live candles & spot quote from backend
+      const assetData = await fetchLiveAssetData(cleanTarget);
+      if (reqId !== liveFeedReqRef.current) return;
       if (assetData) {
-        setLiveAssetData(assetData);
+        const resolvedSym = (assetData.ticker || assetData.quote?.ticker || cleanTarget).toUpperCase();
+        setLiveAssetData({ ...assetData, ticker: resolvedSym });
+        if (resolvedSym !== cleanTarget && cleanTarget === activeTickerRef.current) {
+          onSelectTicker(resolvedSym);
+        }
         setLastLiveSyncTime(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }));
       }
 
       // 2. Fetch real live news headlines for ticker from live RSS wires
-      const newsData = await fetchLiveMarketNews(ticker);
-      if (newsData && newsData.length > 0) {
-        setLiveNews(newsData);
-      }
+      const newsData = await fetchLiveMarketNews(cleanTarget);
+      if (reqId !== liveFeedReqRef.current) return;
+      setLiveNews(Array.isArray(newsData) ? newsData : []);
 
       // 3. Fetch global live quotes map for the global commodities radar
       const quotesData = await fetchGlobalLiveQuotes();
+      if (reqId !== liveFeedReqRef.current) return;
       if (quotesData && Object.keys(quotesData).length > 0) {
-        setLiveQuotesMap(quotesData);
+        setLiveQuotesMap(prev => ({ ...prev, ...quotesData }));
       }
     } catch (e) {
       console.warn('Error loading live market data:', e);
     } finally {
-      setIsLoadingLive(false);
+      if (reqId === liveFeedReqRef.current) {
+        setIsLoadingLive(false);
+      }
     }
-  }, []);
+  }, [onSelectTicker]);
 
-  // Trigger both on ticker change
+  // Clear previous ticker state immediately & fetch fresh data on ticker change
   useEffect(() => {
-    loadLiveFeed(selectedTicker);
-    loadContinuousCorrection(selectedTicker);
+    const cleanSym = selectedTicker.trim().toUpperCase();
+    const resolved = resolveTickerSymbol(cleanSym);
+    if (resolved && resolved !== cleanSym && !/\s/.test(resolved)) {
+      onSelectTicker(resolved);
+      return;
+    }
+
+    setLiveAssetData(prev => (prev?.ticker?.toUpperCase() === cleanSym ? prev : null));
+    setCorrectionReport(prev => (prev?.ticker?.toUpperCase() === cleanSym ? prev : null));
+    setStreamingPriceTick(prev => (prev?.ticker?.toUpperCase() === cleanSym ? prev : null));
+    setCorrectionHistory([]);
+    setLiveNews([]);
+    setLastLiveSyncTime('Syncing…');
     setPendingBrokerSide(null);
-  }, [selectedTicker, loadLiveFeed, loadContinuousCorrection]);
+
+    loadLiveFeed(cleanSym);
+    loadContinuousCorrection(cleanSym);
+  }, [selectedTicker, loadLiveFeed, loadContinuousCorrection, onSelectTicker]);
 
   // Sync live brokerage state & switch venue automatically when eligible
   useEffect(() => {
@@ -395,32 +438,68 @@ export const TradingTerminalView: React.FC<TradingTerminalViewProps> = ({
     return quantTraderBrain.getGlobalMarketUniverse();
   }, []);
 
-  // Resolve current active stock/asset metadata, prioritizing continuous corrected live quote & Alpaca snapshot
+  // Resolve current active stock/asset metadata strictly scoped to selectedTicker (zero cross-ticker bleed)
   const stockMeta = useMemo(() => {
-    const liveQ = liveAssetData?.quote;
-    const cleanSym = selectedTicker.toUpperCase();
+    const cleanSym = selectedTicker.trim().toUpperCase();
+    const matchingAssetData = liveAssetData?.ticker?.toUpperCase() === cleanSym ? liveAssetData : null;
+    const matchingCorrection = correctionReport?.ticker?.toUpperCase() === cleanSym ? correctionReport : null;
+    const matchingTick = streamingPriceTick?.ticker?.toUpperCase() === cleanSym ? streamingPriceTick : null;
+    const liveQ = matchingAssetData?.quote;
 
-    // Check Global Universe for sector/name
+    // Check Global Universe for sector/name metadata
     const glob = globalUniverse.find(g => g.ticker.toUpperCase() === cleanSym);
     const exp = EXPANDED_STOCK_DATABASE.find(s => s.ticker.toUpperCase() === cleanSym);
     const fin = FINVIZ_STOCKS.find(s => s.ticker.toUpperCase() === cleanSym);
     const vaultQuote = offlineMarketVaultService.getQuote(cleanSym);
-
     const mapQuote = liveQuotesMap[cleanSym];
-    const name = correctionReport?.companyName || liveQ?.companyName || mapQuote?.name || vaultQuote?.name || glob?.name || exp?.name || fin?.name || `${cleanSym} Asset`;
+
+    const name = matchingCorrection?.companyName || liveQ?.companyName || mapQuote?.name || vaultQuote?.name || glob?.name || exp?.name || fin?.name || cleanSym;
     const sector = glob?.assetType || exp?.sector || fin?.sector || (cleanSym.includes('=F') || cleanSym.includes('XAU') ? 'Commodity Futures' : 'Global Security');
-    const price = (streamingPriceTick?.ticker.toUpperCase() === cleanSym ? streamingPriceTick.price : null) || correctionReport?.correctedPrice || liveQ?.currentPrice || mapQuote?.currentPrice || mapQuote?.price || vaultQuote?.price || glob?.price || exp?.price || fin?.price || 150.0;
-    const change = (streamingPriceTick?.ticker.toUpperCase() === cleanSym ? streamingPriceTick.change : null) ?? correctionReport?.change ?? liveQ?.change ?? mapQuote?.change ?? vaultQuote?.change ?? glob?.change ?? exp?.change ?? fin?.change ?? 0;
-    const changePercent = (streamingPriceTick?.ticker.toUpperCase() === cleanSym ? streamingPriceTick.changePercent : null) ?? correctionReport?.changePercent ?? liveQ?.changePercent ?? mapQuote?.changePercent ?? vaultQuote?.changePercent ?? glob?.changePercent ?? exp?.changePercent ?? fin?.change ?? 0;
-    const bid = (streamingPriceTick?.ticker.toUpperCase() === cleanSym ? streamingPriceTick.bid : undefined) || correctionReport?.brokerBid || liveQ?.bid || 0;
-    const ask = (streamingPriceTick?.ticker.toUpperCase() === cleanSym ? streamingPriceTick.ask : undefined) || correctionReport?.brokerAsk || liveQ?.ask || 0;
-    const spreadBps = (streamingPriceTick?.ticker.toUpperCase() === cleanSym ? streamingPriceTick.spreadBps : undefined) || correctionReport?.brokerSpreadBps || liveQ?.spreadBps || 0;
-    const vwap = (streamingPriceTick?.ticker.toUpperCase() === cleanSym ? streamingPriceTick.vwap : undefined) || correctionReport?.brokerVwap || liveQ?.vwap || 0;
+    const livePriceCandidate =
+      (matchingTick && matchingTick.price > 0 ? matchingTick.price : 0) ||
+      (matchingCorrection && matchingCorrection.correctedPrice > 0 ? matchingCorrection.correctedPrice : 0) ||
+      (liveQ && Number(liveQ.currentPrice) > 0 ? Number(liveQ.currentPrice) : 0) ||
+      (mapQuote && Number(mapQuote.currentPrice ?? mapQuote.price) > 0 ? Number(mapQuote.currentPrice ?? mapQuote.price) : 0) ||
+      (vaultQuote && Number(vaultQuote.price) > 0 ? Number(vaultQuote.price) : 0);
+    const price = livePriceCandidate > 0 ? livePriceCandidate : 0;
+
+    const change =
+      matchingTick?.change ??
+      matchingCorrection?.change ??
+      liveQ?.change ??
+      mapQuote?.change ??
+      vaultQuote?.change ??
+      0;
+    const changePercent =
+      matchingTick?.changePercent ??
+      matchingCorrection?.changePercent ??
+      liveQ?.changePercent ??
+      mapQuote?.changePercent ??
+      vaultQuote?.changePercent ??
+      0;
+    const bid = matchingTick?.bid || matchingCorrection?.brokerBid || liveQ?.bid || 0;
+    const ask = matchingTick?.ask || matchingCorrection?.brokerAsk || liveQ?.ask || 0;
+    const spreadBps = matchingTick?.spreadBps || matchingCorrection?.brokerSpreadBps || liveQ?.spreadBps || 0;
+    const vwap = matchingTick?.vwap || matchingCorrection?.brokerVwap || liveQ?.vwap || 0;
     const brokerBacked = Boolean(
-      (streamingPriceTick?.ticker.toUpperCase() === cleanSym && streamingPriceTick.source?.includes('Alpaca')) ||
-      correctionReport?.brokerBacked ||
-      liveAssetData?.brokerBacked
+      (matchingTick && matchingTick.source?.includes('Alpaca')) ||
+      matchingCorrection?.brokerBacked ||
+      matchingAssetData?.brokerBacked
     );
+
+    const rawHigh = Math.max(
+      matchingTick?.high || 0,
+      matchingCorrection?.high || 0,
+      liveQ?.high || 0,
+      vaultQuote?.high || 0
+    );
+    const lowCandidates = [
+      matchingTick?.low || 0,
+      matchingCorrection?.low || 0,
+      liveQ?.low || 0,
+      vaultQuote?.low || 0,
+    ].filter(v => v > 0);
+    const rawLow = lowCandidates.length > 0 ? Math.min(...lowCandidates) : price;
 
     return {
       ticker: cleanSym,
@@ -434,10 +513,10 @@ export const TradingTerminalView: React.FC<TradingTerminalViewProps> = ({
       spreadBps,
       vwap,
       brokerBacked,
-      high: Math.max(streamingPriceTick?.high || 0, correctionReport?.high || liveQ?.high || vaultQuote?.high || price * 1.015),
-      low: Math.min(streamingPriceTick?.low || 999999, correctionReport?.low || liveQ?.low || vaultQuote?.low || price * 0.985),
-      volume: streamingPriceTick?.volume || correctionReport?.volume || liveQ?.volume || vaultQuote?.volume || 15000000,
-      isLive: liveAssetData?.isLiveMarketData ?? true,
+      high: rawHigh > 0 ? rawHigh : price,
+      low: rawLow > 0 ? rawLow : price,
+      volume: matchingTick?.volume || matchingCorrection?.volume || liveQ?.volume || vaultQuote?.volume || 0,
+      isLive: Boolean(price > 0 && (matchingTick || matchingCorrection || matchingAssetData?.isLiveMarketData)),
       category: glob?.category || 'global_stock'
     };
   }, [selectedTicker, liveAssetData, correctionReport, globalUniverse, streamingPriceTick, liveQuotesMap]);
@@ -454,51 +533,77 @@ export const TradingTerminalView: React.FC<TradingTerminalViewProps> = ({
     return '$';
   }, []);
 
-  // Regional quick-switch ticker universe
+  // Expanded regional quick-switch ticker universe
   const regionTickers = useMemo(() => {
     const all = [
-      // US Markets
+      // US Markets (Mega-cap, Defense, Finance, Consumer, Healthcare, Energy)
       { ticker: 'NVDA', name: 'NVIDIA', region: 'US' },
       { ticker: 'AAPL', name: 'Apple', region: 'US' },
       { ticker: 'MSFT', name: 'Microsoft', region: 'US' },
+      { ticker: 'AMZN', name: 'Amazon', region: 'US' },
+      { ticker: 'GOOGL', name: 'Alphabet', region: 'US' },
+      { ticker: 'META', name: 'Meta', region: 'US' },
       { ticker: 'TSLA', name: 'Tesla', region: 'US' },
-      { ticker: 'SPY', name: 'S&P 500', region: 'US' },
-      { ticker: 'QQQ', name: 'Nasdaq 100', region: 'US' },
+      { ticker: 'BA', name: 'Boeing', region: 'US' },
+      { ticker: 'LMT', name: 'Lockheed Martin', region: 'US' },
+      { ticker: 'RTX', name: 'RTX Corp', region: 'US' },
+      { ticker: 'GE', name: 'GE Aerospace', region: 'US' },
+      { ticker: 'JPM', name: 'JPMorgan', region: 'US' },
+      { ticker: 'V', name: 'Visa', region: 'US' },
+      { ticker: 'WMT', name: 'Walmart', region: 'US' },
+      { ticker: 'COST', name: 'Costco', region: 'US' },
+      { ticker: 'DIS', name: 'Disney', region: 'US' },
+      { ticker: 'KO', name: 'Coca-Cola', region: 'US' },
+      { ticker: 'LLY', name: 'Eli Lilly', region: 'US' },
+      { ticker: 'XOM', name: 'ExxonMobil', region: 'US' },
+      { ticker: 'AVGO', name: 'Broadcom', region: 'US' },
+      { ticker: 'NFLX', name: 'Netflix', region: 'US' },
       { ticker: 'PLTR', name: 'Palantir', region: 'US' },
       { ticker: 'AMD', name: 'AMD', region: 'US' },
+      { ticker: 'COIN', name: 'Coinbase', region: 'US' },
+      { ticker: 'SPY', name: 'S&P 500', region: 'US' },
+      { ticker: 'QQQ', name: 'Nasdaq 100', region: 'US' },
       // Canadian TSX
       { ticker: 'SHOP.TO', name: 'Shopify', region: 'TSX' },
       { ticker: 'RY.TO', name: 'Royal Bank', region: 'TSX' },
       { ticker: 'TD.TO', name: 'TD Bank', region: 'TSX' },
       { ticker: 'ENB.TO', name: 'Enbridge', region: 'TSX' },
       { ticker: 'CNR.TO', name: 'CN Rail', region: 'TSX' },
+      { ticker: 'CP.TO', name: 'CPKC Rail', region: 'TSX' },
       { ticker: 'BMO.TO', name: 'BMO', region: 'TSX' },
+      { ticker: 'BNS.TO', name: 'Scotiabank', region: 'TSX' },
+      { ticker: 'SU.TO', name: 'Suncor', region: 'TSX' },
+      { ticker: 'CNQ.TO', name: 'Canadian Natural', region: 'TSX' },
       { ticker: 'XIU.TO', name: 'TSX 60', region: 'TSX' },
       // European Markets
       { ticker: 'SHEL.L', name: 'Shell (LSE)', region: 'EUROPE' },
+      { ticker: 'AZN.L', name: 'AstraZeneca (LSE)', region: 'EUROPE' },
       { ticker: 'ASML.AS', name: 'ASML (AMS)', region: 'EUROPE' },
       { ticker: 'MC.PA', name: 'LVMH (PAR)', region: 'EUROPE' },
+      { ticker: 'AIR.PA', name: 'Airbus (PAR)', region: 'EUROPE' },
       { ticker: 'SAP.DE', name: 'SAP (XETRA)', region: 'EUROPE' },
       { ticker: 'SIE.DE', name: 'Siemens (XETRA)', region: 'EUROPE' },
       // Asia-Pacific Markets
       { ticker: '7203.T', name: 'Toyota (TSE)', region: 'ASIA' },
+      { ticker: '6758.T', name: 'Sony (TSE)', region: 'ASIA' },
       { ticker: '0700.HK', name: 'Tencent (HKEX)', region: 'ASIA' },
       { ticker: '9988.HK', name: 'Alibaba (HKEX)', region: 'ASIA' },
       { ticker: 'BHP.AX', name: 'BHP (ASX)', region: 'ASIA' },
       { ticker: 'CBA.AX', name: 'CommBank (ASX)', region: 'ASIA' },
       // Penny Stocks & Micro-Caps
-      { ticker: 'PLUG', name: 'Plug Power ($1.40)', region: 'PENNY' },
-      { ticker: 'SNDL', name: 'SNDL ($1.30)', region: 'PENNY' },
-      { ticker: 'SOFI', name: 'SoFi ($8.85)', region: 'PENNY' },
-      { ticker: 'MARA', name: 'MARA ($16.20)', region: 'PENNY' },
-      { ticker: 'DNA', name: 'Ginkgo ($6.40)', region: 'PENNY' },
-      { ticker: 'LCID', name: 'Lucid ($3.42)', region: 'PENNY' },
-      { ticker: 'RIOT', name: 'Riot ($8.95)', region: 'PENNY' },
-      { ticker: 'CLOV', name: 'Clover ($2.75)', region: 'PENNY' },
-      { ticker: 'OPEN', name: 'Opendoor ($1.85)', region: 'PENNY' },
+      { ticker: 'PLUG', name: 'Plug Power', region: 'PENNY' },
+      { ticker: 'SNDL', name: 'SNDL', region: 'PENNY' },
+      { ticker: 'SOFI', name: 'SoFi', region: 'PENNY' },
+      { ticker: 'MARA', name: 'MARA', region: 'PENNY' },
+      { ticker: 'DNA', name: 'Ginkgo', region: 'PENNY' },
+      { ticker: 'LCID', name: 'Lucid', region: 'PENNY' },
+      { ticker: 'RIOT', name: 'Riot', region: 'PENNY' },
+      { ticker: 'CLOV', name: 'Clover', region: 'PENNY' },
+      { ticker: 'OPEN', name: 'Opendoor', region: 'PENNY' },
       // Commodities & Crypto
       { ticker: 'BTC-USD', name: 'Bitcoin', region: 'CRYPTO_COMMODITY' },
       { ticker: 'ETH-USD', name: 'Ethereum', region: 'CRYPTO_COMMODITY' },
+      { ticker: 'SOL-USD', name: 'Solana', region: 'CRYPTO_COMMODITY' },
       { ticker: 'GC=F', name: 'Gold Futures', region: 'CRYPTO_COMMODITY' },
       { ticker: 'SI=F', name: 'Silver Futures', region: 'CRYPTO_COMMODITY' },
       { ticker: 'CL=F', name: 'Crude Oil', region: 'CRYPTO_COMMODITY' }
@@ -507,6 +612,9 @@ export const TradingTerminalView: React.FC<TradingTerminalViewProps> = ({
     if (activeMarketRegion === 'ALL') {
       return [
         { ticker: 'NVDA', name: 'NVIDIA' },
+        { ticker: 'AAPL', name: 'Apple' },
+        { ticker: 'BA', name: 'Boeing' },
+        { ticker: 'TSLA', name: 'Tesla' },
         { ticker: 'SPY', name: 'S&P 500' },
         { ticker: 'SHOP.TO', name: 'Shopify (TSX)' },
         { ticker: 'SHEL.L', name: 'Shell (LSE)' },
@@ -514,7 +622,6 @@ export const TradingTerminalView: React.FC<TradingTerminalViewProps> = ({
         { ticker: '7203.T', name: 'Toyota (TSE)' },
         { ticker: '0700.HK', name: 'Tencent (HKEX)' },
         { ticker: 'PLUG', name: 'Plug Power' },
-        { ticker: 'SNDL', name: 'SNDL' },
         { ticker: 'BTC-USD', name: 'Bitcoin' },
         { ticker: 'GC=F', name: 'Gold' }
       ];
@@ -522,6 +629,14 @@ export const TradingTerminalView: React.FC<TradingTerminalViewProps> = ({
 
     return all.filter(a => a.region === activeMarketRegion);
   }, [activeMarketRegion]);
+
+  // Subscribe live quotes for active region chips so users see live prices on every expanded ticker
+  useEffect(() => {
+    const syms = regionTickers.map(t => t.ticker);
+    if (syms.length > 0) {
+      livePriceStreamService.addTickers(syms);
+    }
+  }, [regionTickers]);
 
   // Debounced live global equity search across all markets with live multi-source quote hydration
   useEffect(() => {
@@ -559,46 +674,49 @@ export const TradingTerminalView: React.FC<TradingTerminalViewProps> = ({
       setRemoteSearchResults(localMatches);
     }
 
+    const controller = new AbortController();
     const timer = setTimeout(async () => {
       try {
         setIsSearchingRemote(true);
-        const res = await fetch(`/api/stock/search?q=${encodeURIComponent(q)}`);
-        if (cancelled) return;
+        const json = await fetchIntelligentSearch(searchQuery.trim(), {
+          limit: 14,
+          live: true,
+          signal: controller.signal,
+        });
+        if (cancelled || controller.signal.aborted) return;
 
         let merged: any[] = [...localMatches];
-        if (res.ok) {
-          const json = await res.json();
-          const items = json.quotes || json.results || [];
-          if (Array.isArray(items) && items.length > 0) {
-            const quotePatch: Record<string, any> = {};
-            const seen = new Set<string>();
-            const nextMerged: any[] = [];
-            [...items, ...localMatches].forEach(item => {
-              const sym = (item.symbol || item.ticker || '').toUpperCase();
-              const p = Number(item.currentPrice ?? item.price);
-              if (sym && p > 0) {
-                quotePatch[sym] = {
-                  ticker: sym,
-                  name: item.shortname || item.longname || item.name || sym,
-                  currentPrice: p,
-                  price: p,
-                  change: item.change ?? 0,
-                  changePercent: item.changePercent ?? 0,
-                  currency: item.currency,
-                  exchange: item.exchange
-                };
-              }
-              if (sym && !seen.has(sym)) {
-                seen.add(sym);
-                nextMerged.push(item);
-              }
-            });
-            if (Object.keys(quotePatch).length > 0) {
-              setLiveQuotesMap(prev => ({ ...prev, ...quotePatch }));
+        const items = json.quotes || json.results || [];
+        if (Array.isArray(items) && items.length > 0) {
+          const quotePatch: Record<string, any> = {};
+          const seen = new Set<string>();
+          const nextMerged: any[] = [];
+          const combinedItems: any[] = [...items, ...localMatches];
+          combinedItems.forEach((item: any) => {
+            const sym = String(item.symbol || item.ticker || '').toUpperCase();
+            const p = Number(item.currentPrice ?? item.price);
+            if (sym && p > 0) {
+              quotePatch[sym] = {
+                ticker: sym,
+                name: item.shortname || item.longname || item.name || sym,
+                currentPrice: p,
+                price: p,
+                change: item.change ?? 0,
+                changePercent: item.changePercent ?? 0,
+                currency: item.currency,
+                exchange: item.exchange
+              };
             }
-            merged = nextMerged.slice(0, 10);
-            setRemoteSearchResults(merged);
+            if (sym && !seen.has(sym)) {
+              seen.add(sym);
+              nextMerged.push(item);
+            }
+          });
+          if (Object.keys(quotePatch).length > 0) {
+            setLiveQuotesMap(prev => ({ ...prev, ...quotePatch }));
           }
+          merged = nextMerged.slice(0, 12);
+          setRemoteSearchResults(merged);
         }
 
         // Hydrate any search matches still missing live exchange quotes
@@ -609,7 +727,9 @@ export const TradingTerminalView: React.FC<TradingTerminalViewProps> = ({
           .slice(0, 10);
 
         if (missingSyms.length > 0) {
-          const qRes = await fetch(`/api/market/quotes?tickers=${encodeURIComponent(missingSyms.join(','))}`);
+          const qRes = await fetch(`/api/market/quotes?tickers=${encodeURIComponent(missingSyms.join(','))}`, {
+            signal: controller.signal,
+          });
           if (!cancelled && qRes.ok) {
             const qJson = await qRes.json();
             const quotesObj = qJson?.quotes || {};
@@ -634,15 +754,16 @@ export const TradingTerminalView: React.FC<TradingTerminalViewProps> = ({
           }
         }
       } catch {
-        // ignore
+        // ignore abort/transient errors
       } finally {
         if (!cancelled) {
           setIsSearchingRemote(false);
         }
       }
-    }, 120);
+    }, 150);
     return () => {
       cancelled = true;
+      controller.abort();
       clearTimeout(timer);
     };
   }, [searchQuery]);
@@ -1274,23 +1395,49 @@ export const TradingTerminalView: React.FC<TradingTerminalViewProps> = ({
                 setIsSearchOpen(true);
               }}
               onFocus={() => setIsSearchOpen(true)}
-              onKeyDown={(e) => {
+              onKeyDown={async (e) => {
                 if (e.key === 'Enter' && searchQuery.trim()) {
-                  const sym = (intelligentSearchResult?.resolvedTicker || searchQuery.trim()).toUpperCase();
-                  onSelectTicker(sym);
+                  const raw = searchQuery.trim();
+                  const upper = raw.toUpperCase();
+                  const preferredRemote = remoteSearchResults.find((it) =>
+                    ['EQUITY', 'ETF', 'INDEX', 'CRYPTOCURRENCY'].includes(String(it?.quoteType || 'EQUITY').toUpperCase())
+                  ) || remoteSearchResults[0];
+                  const localResolved = resolveTickerSymbol(raw);
+                  let target = (preferredRemote?.symbol || preferredRemote?.ticker || '').toUpperCase();
+                  if (!target && localResolved !== upper) {
+                    target = localResolved;
+                  }
+                  if (!target) {
+                    target = (await searchTicker(raw)) || localResolved || upper;
+                  }
+                  onSelectTicker(target);
+                  livePriceStreamService.setPrimaryTicker(target);
                   setActiveSubTab('projection');
                   setIsSearchOpen(false);
                   setSearchQuery('');
                 }
               }}
-              placeholder="Search ticker (NVDA, SHOP.TO)…"
+              placeholder="Search any stock or name (BA, Boeing, SHOP.TO)…"
               className="w-full min-h-[38px] bg-zinc-950 border border-zinc-800 rounded-xl pl-9 pr-20 py-1.5 text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-emerald-500 transition-colors font-mono"
             />
             <button
-              onClick={() => {
+              onClick={async () => {
                 if (searchQuery.trim()) {
-                  const sym = (intelligentSearchResult?.resolvedTicker || searchQuery.trim()).toUpperCase();
-                  onSelectTicker(sym);
+                  const raw = searchQuery.trim();
+                  const upper = raw.toUpperCase();
+                  const preferredRemote = remoteSearchResults.find((it) =>
+                    ['EQUITY', 'ETF', 'INDEX', 'CRYPTOCURRENCY'].includes(String(it?.quoteType || 'EQUITY').toUpperCase())
+                  ) || remoteSearchResults[0];
+                  const localResolved = resolveTickerSymbol(raw);
+                  let target = (preferredRemote?.symbol || preferredRemote?.ticker || '').toUpperCase();
+                  if (!target && localResolved !== upper) {
+                    target = localResolved;
+                  }
+                  if (!target) {
+                    target = (await searchTicker(raw)) || localResolved || upper;
+                  }
+                  onSelectTicker(target);
+                  livePriceStreamService.setPrimaryTicker(target);
                   setActiveSubTab('projection');
                   setIsSearchOpen(false);
                   setSearchQuery('');
@@ -1390,9 +1537,21 @@ export const TradingTerminalView: React.FC<TradingTerminalViewProps> = ({
               })}
               
               <div 
-                onClick={() => {
-                  const sym = searchQuery.trim().toUpperCase();
-                  onSelectTicker(sym);
+                onClick={async () => {
+                  const raw = searchQuery.trim();
+                  const upper = raw.toUpperCase();
+                  const preferredRemote = remoteSearchResults.find((it) =>
+                    ['EQUITY', 'ETF', 'INDEX', 'CRYPTOCURRENCY'].includes(String(it?.quoteType || 'EQUITY').toUpperCase())
+                  ) || remoteSearchResults[0];
+                  const localResolved = resolveTickerSymbol(raw);
+                  const target =
+                    (preferredRemote?.symbol || preferredRemote?.ticker || '').toUpperCase() ||
+                    (localResolved !== upper ? localResolved : '') ||
+                    (await searchTicker(raw)) ||
+                    localResolved ||
+                    upper;
+                  onSelectTicker(target);
+                  livePriceStreamService.setPrimaryTicker(target);
                   setActiveSubTab('projection');
                   setIsSearchOpen(false);
                   setSearchQuery('');
@@ -1503,12 +1662,16 @@ export const TradingTerminalView: React.FC<TradingTerminalViewProps> = ({
               priceFlash === 'UP' ? 'bg-emerald-500/20' : priceFlash === 'DOWN' ? 'bg-rose-500/20' : ''
             }`}>
               <span className="text-xl font-bold text-white">
-                {getCurrencySymbol(stockMeta.ticker)}{currentPrice.toFixed(currentPrice < 5 ? 3 : 2)}
+                {currentPrice > 0
+                  ? `${getCurrencySymbol(stockMeta.ticker)}${currentPrice.toFixed(currentPrice < 5 ? 3 : 2)}`
+                  : 'Syncing…'}
               </span>
-              <span className={`text-xs font-semibold flex items-center gap-0.5 ${stockMeta.change >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
-                {stockMeta.change >= 0 ? <ArrowUpRight className="w-3.5 h-3.5" /> : <ArrowDownRight className="w-3.5 h-3.5" />}
-                {stockMeta.change >= 0 ? '+' : ''}{stockMeta.change.toFixed(currentPrice < 5 ? 3 : 2)} ({stockMeta.changePercent >= 0 ? '+' : ''}{stockMeta.changePercent.toFixed(2)}%)
-              </span>
+              {currentPrice > 0 && (
+                <span className={`text-xs font-semibold flex items-center gap-0.5 ${stockMeta.change >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+                  {stockMeta.change >= 0 ? <ArrowUpRight className="w-3.5 h-3.5" /> : <ArrowDownRight className="w-3.5 h-3.5" />}
+                  {stockMeta.change >= 0 ? '+' : ''}{stockMeta.change.toFixed(currentPrice < 5 ? 3 : 2)} ({stockMeta.changePercent >= 0 ? '+' : ''}{stockMeta.changePercent.toFixed(2)}%)
+                </span>
+              )}
             </div>
           </div>
 

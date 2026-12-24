@@ -14,12 +14,14 @@ import os
 import threading
 import time
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 try:
     import intraday_microstructure as micro
+    from common_utils import safe_float as _safe_float, utc_now_iso as _utc_now_iso
 except ImportError:
     from python import intraday_microstructure as micro  # type: ignore
+    from python.common_utils import safe_float as _safe_float, utc_now_iso as _utc_now_iso  # type: ignore
 
 DATA_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data")
 OUTCOMES_FILE = os.path.join(DATA_DIR, "scan_outcomes.json")
@@ -31,20 +33,6 @@ _LOCK = threading.Lock()
 
 def _utc_now() -> datetime:
     return datetime.now(timezone.utc)
-
-
-def _utc_now_iso() -> str:
-    return _utc_now().replace(microsecond=0).isoformat().replace("+00:00", "Z")
-
-
-def _safe_float(val: Any, default: float = 0.0) -> float:
-    try:
-        if val is None:
-            return default
-        num = float(val)
-        return num if math.isfinite(num) else default
-    except (TypeError, ValueError):
-        return default
 
 
 def _load_records_unlocked() -> List[Dict[str, Any]]:
@@ -146,12 +134,18 @@ def _compute_stats(records: List[Dict[str, Any]]) -> Dict[str, Any]:
                 "winRatePct": None,
                 "tp1HitRatePct": None,
                 "avgReturnPct": None,
+                "avgWinPct": None,
+                "avgLossPct": None,
+                "profitFactor": None,
                 "avgPredictedEvPct": None,
+                "expectancyGapPct": None,
                 "brierScore": None,
             }
         wins = 0
         tp1_hits = 0
         ret_sum = 0.0
+        win_rets: List[float] = []
+        loss_rets: List[float] = []
         ev_sum = 0.0
         brier_sum = 0.0
         for r in bucket:
@@ -159,6 +153,9 @@ def _compute_stats(records: List[Dict[str, Any]]) -> Dict[str, Any]:
             is_win = ret > 0.0 or r.get("status") in ("TP1_HIT", "TP2_HIT")
             if is_win:
                 wins += 1
+                win_rets.append(max(0.0, ret))
+            else:
+                loss_rets.append(min(0.0, ret))
             if r.get("tp1Hit") or r.get("status") in ("TP1_HIT", "TP2_HIT"):
                 tp1_hits += 1
             ret_sum += ret
@@ -166,27 +163,55 @@ def _compute_stats(records: List[Dict[str, Any]]) -> Dict[str, Any]:
             p_pred = max(0.01, min(0.99, _safe_float(r.get("predictedWinProbPct"), 50.0) / 100.0))
             y_obs = 1.0 if is_win else 0.0
             brier_sum += (p_pred - y_obs) ** 2
+        avg_ret = ret_sum / n
+        avg_ev = ev_sum / n
+        gross_win = sum(win_rets)
+        gross_loss = abs(sum(loss_rets))
+        pf = round(gross_win / gross_loss, 2) if gross_loss > 1e-6 else (round(gross_win, 2) if gross_win > 0 else 0.0)
         return {
             "samples": n,
             "wins": wins,
             "losses": n - wins,
             "winRatePct": round((wins / n) * 100.0, 1),
             "tp1HitRatePct": round((tp1_hits / n) * 100.0, 1),
-            "avgReturnPct": round(ret_sum / n, 2),
-            "avgPredictedEvPct": round(ev_sum / n, 2),
+            "avgReturnPct": round(avg_ret, 2),
+            "avgWinPct": round(sum(win_rets) / len(win_rets), 2) if win_rets else 0.0,
+            "avgLossPct": round(sum(loss_rets) / len(loss_rets), 2) if loss_rets else 0.0,
+            "profitFactor": pf,
+            "avgPredictedEvPct": round(avg_ev, 2),
+            "expectancyGapPct": round(avg_ret - avg_ev, 2),
             "brierScore": round(brier_sum / n, 3),
         }
 
     by_setup: Dict[str, List[Dict[str, Any]]] = {}
+    by_regime: Dict[str, List[Dict[str, Any]]] = {}
+    by_cap: Dict[str, List[Dict[str, Any]]] = {}
     for r in resolved:
         by_setup.setdefault(str(r.get("setupType") or "OTHER"), []).append(r)
+        by_regime.setdefault(str(r.get("regimeAtScan") or "NEUTRAL"), []).append(r)
+        by_cap.setdefault(str(r.get("capTier") or "MID_CAP"), []).append(r)
+
+    setup_agg = {k: _agg(v) for k, v in sorted(by_setup.items())}
+    ranked_setups = [
+        (k, st) for k, st in setup_agg.items()
+        if st["samples"] >= 2 and st["avgReturnPct"] is not None
+    ]
+    ranked_setups.sort(key=lambda item: float(item[1]["avgReturnPct"] or 0.0), reverse=True)
+    best_setup = (
+        {"setupType": ranked_setups[0][0], **ranked_setups[0][1]}
+        if ranked_setups
+        else None
+    )
 
     return {
         "totalLogged": len(records),
         "openCount": open_cnt,
         "resolvedCount": len(resolved),
         "overall": _agg(resolved),
-        "bySetup": {k: _agg(v) for k, v in sorted(by_setup.items())},
+        "bestSetup": best_setup,
+        "bySetup": setup_agg,
+        "byRegime": {k: _agg(v) for k, v in sorted(by_regime.items())},
+        "byCapTier": {k: _agg(v) for k, v in sorted(by_cap.items())},
         "recentOutcomes": list(reversed(records[-15:])),
     }
 

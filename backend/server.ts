@@ -6,7 +6,17 @@ import { spawn, ChildProcess } from "child_process";
 import cors from "cors";
 import helmet from "helmet";
 
-import { PORT, IS_PRODUCTION, corsConfig, generalLimiter, vaultLimiter, aiLimiter } from "./config/appConfig";
+import {
+  PORT,
+  IS_PRODUCTION,
+  MAX_REQUEST_BODY_SIZE,
+  corsConfig,
+  generalLimiter,
+  vaultLimiter,
+  aiLimiter,
+  pythonRunLimiter,
+  botMutationLimiter,
+} from "./config/appConfig";
 import { validateJsonPayload } from "./middleware/validation";
 import { errorHandler } from "./middleware/errorHandler";
 import { WebSocketManager } from "./services/webSocketManager";
@@ -39,7 +49,11 @@ import { registerMarketComplementRoutes } from "./services/marketComplementRoute
 console.log("🚀 QuantLab Initializing Full Python Backend Infrastructure...");
 
 const PYTHON_PORT = 5050;
+const MAX_UPSTREAM_RESPONSE_BYTES = 10 * 1024 * 1024;
 let pythonProcess: ChildProcess | null = null;
+let isShuttingDown = false;
+let pythonRestartAttempts = 0;
+let pythonRestartTimer: NodeJS.Timeout | null = null;
 
 function callPythonJson(method: string, targetPath: string, payload?: unknown, timeoutMs: number = 20000): Promise<{ status: number; data: any }> {
   return new Promise((resolve, reject) => {
@@ -64,13 +78,26 @@ function callPythonJson(method: string, targetPath: string, payload?: unknown, t
       },
       (proxyRes) => {
         const chunks: Buffer[] = [];
-        proxyRes.on("data", (c) => chunks.push(Buffer.isBuffer(c) ? c : Buffer.from(c)));
+        let receivedBytes = 0;
+        let overflowed = false;
+        proxyRes.on("data", (c) => {
+          if (overflowed) return;
+          const buf = Buffer.isBuffer(c) ? c : Buffer.from(c);
+          receivedBytes += buf.length;
+          if (receivedBytes > MAX_UPSTREAM_RESPONSE_BYTES) {
+            overflowed = true;
+            req.destroy(new Error("Upstream response exceeded size limit"));
+            return;
+          }
+          chunks.push(buf);
+        });
         proxyRes.on("end", () => {
+          if (overflowed) return;
           const text = Buffer.concat(chunks).toString("utf-8");
           try {
             resolve({ status: proxyRes.statusCode || 200, data: JSON.parse(text) });
           } catch {
-            resolve({ status: proxyRes.statusCode || 500, data: { success: false, error: text || "Invalid backend response" } });
+            resolve({ status: proxyRes.statusCode || 500, data: { success: false, error: "Invalid backend response" } });
           }
         });
       }
@@ -87,29 +114,42 @@ function callPythonJson(method: string, targetPath: string, payload?: unknown, t
 }
 
 function startPythonBackend() {
+  if (isShuttingDown) return;
   const pythonScript = path.join(process.cwd(), "backend", "server.py");
   console.log(`🐍 Spawning QuantLab Pure Python Backend on port ${PYTHON_PORT}...`);
 
-  pythonProcess = spawn("python3", [pythonScript, "--port", String(PYTHON_PORT)], {
+  const proc = spawn("python3", [pythonScript, "--port", String(PYTHON_PORT)], {
     stdio: ["ignore", "pipe", "pipe"],
     env: { ...process.env, PYTHONUNBUFFERED: "1" }
   });
+  pythonProcess = proc;
 
-  pythonProcess.stdout?.on("data", (data) => {
+  const healthyTimer = setTimeout(() => {
+    if (pythonProcess === proc && !isShuttingDown) {
+      pythonRestartAttempts = 0;
+    }
+  }, 15000);
+
+  proc.stdout?.on("data", (data) => {
     const text = data.toString().trim();
     if (text) console.log(`[Python Core] ${text}`);
   });
 
-  pythonProcess.stderr?.on("data", (data) => {
+  proc.stderr?.on("data", (data) => {
     const text = data.toString().trim();
     if (text) console.log(`[Python Core] ${text}`);
   });
 
-  pythonProcess.on("exit", (code, signal) => {
-    console.warn(`[Python Core] Process exited with code ${code}, signal ${signal}. Respawning in 800ms...`);
-    setTimeout(() => {
+  proc.on("exit", (code, signal) => {
+    clearTimeout(healthyTimer);
+    if (isShuttingDown) return;
+    pythonRestartAttempts += 1;
+    const delayMs = Math.min(15000, 800 * Math.pow(2, Math.min(pythonRestartAttempts - 1, 5)));
+    console.warn(`[Python Core] Process exited with code ${code}, signal ${signal}. Respawning in ${delayMs}ms (attempt ${pythonRestartAttempts})...`);
+    if (pythonRestartTimer) clearTimeout(pythonRestartTimer);
+    pythonRestartTimer = setTimeout(() => {
       startPythonBackend();
-    }, 800);
+    }, delayMs);
   });
 }
 
@@ -196,6 +236,7 @@ async function startServer() {
 
   // Trust proxy for accurate IP determination behind load balancers / Cloud Run
   app.set("trust proxy", 1);
+  app.disable("x-powered-by");
 
   // Security Middlewares & Hardened Cyber Defense
   app.use(helmet({
@@ -223,7 +264,7 @@ async function startServer() {
     xssFilter: true
   }));
 
-  // Additional OWASP Defense Headers
+  // Additional Defense Headers
   app.use((req, res, next) => {
     res.setHeader("X-Content-Type-Options", "nosniff");
     res.setHeader("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=()");
@@ -232,12 +273,19 @@ async function startServer() {
   });
 
   app.use(cors(corsConfig));
-  app.use(express.json({ limit: "10mb" }));
-  app.use(express.urlencoded({ extended: true, limit: "10mb" }));
+  app.use(express.json({ limit: MAX_REQUEST_BODY_SIZE }));
+  app.use(express.urlencoded({ extended: true, limit: MAX_REQUEST_BODY_SIZE }));
   app.use(validateJsonPayload);
 
-  // General rate limiting & specialized vault brute-force protection
+  // Route-scoped rate limiting & brute-force protection
   app.use("/api/security/vault", vaultLimiter);
+  app.use("/api/python/run", pythonRunLimiter);
+  app.use("/api/bot", (req, res, next) => {
+    if (req.method === "GET" || req.method === "HEAD" || req.method === "OPTIONS") {
+      return next();
+    }
+    return botMutationLimiter(req, res, next);
+  });
   app.use("/api/analyst", aiLimiter);
   app.use("/api", generalLimiter);
 
@@ -407,9 +455,15 @@ async function startServer() {
     console.log(`🐍 All /api requests routed 100% to Python Backend at 127.0.0.1:${PYTHON_PORT}`);
   });
 
-  // Graceful shutdown handling
+  // Graceful shutdown & process-level crash guards
   const shutdown = () => {
+    if (isShuttingDown) return;
+    isShuttingDown = true;
     console.log("Shutting down QuantLab Server and Python backend...");
+    if (pythonRestartTimer) {
+      clearTimeout(pythonRestartTimer);
+      pythonRestartTimer = null;
+    }
     if (pythonProcess) {
       pythonProcess.kill("SIGTERM");
     }
@@ -417,9 +471,16 @@ async function startServer() {
     httpServer.close(() => {
       process.exit(0);
     });
+    setTimeout(() => process.exit(0), 5000).unref();
   };
   process.on("SIGINT", shutdown);
   process.on("SIGTERM", shutdown);
+  process.on("unhandledRejection", (reason) => {
+    console.error("[Process Guard] Unhandled promise rejection:", reason instanceof Error ? reason.message : String(reason));
+  });
+  process.on("uncaughtException", (err) => {
+    console.error("[Process Guard] Uncaught exception:", err.message);
+  });
 }
 
 startServer().catch(err => {

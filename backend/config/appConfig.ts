@@ -4,17 +4,40 @@ import rateLimit from "express-rate-limit";
 export const PORT = Number(process.env.PORT) || 3000;
 export const IS_PRODUCTION = process.env.NODE_ENV === "production";
 
+export const MAX_REQUEST_BODY_SIZE = "2mb";
+
+function isTrustedOrigin(origin?: string): boolean {
+  if (!origin) return true; // Allow same-origin / server-to-server / health checks
+  try {
+    const parsed = new URL(origin);
+    const host = parsed.hostname.toLowerCase();
+    if (host === "localhost" || host === "127.0.0.1" || host === "::1") {
+      return parsed.protocol === "http:" || parsed.protocol === "https:";
+    }
+    if (parsed.protocol !== "https:") return false;
+    return host.endsWith(".run.app") || host.endsWith(".google.com") || host === "google.com";
+  } catch {
+    return false;
+  }
+}
+
 export const corsConfig: CorsOptions = {
-  origin: true,
+  origin: (origin, callback) => {
+    if (isTrustedOrigin(origin)) {
+      callback(null, true);
+    } else {
+      callback(null, false);
+    }
+  },
   credentials: true,
   methods: ["GET", "POST", "PUT", "DELETE", "OPTIONS"],
   allowedHeaders: ["Content-Type", "Authorization", "X-Requested-With", "X-Broker-Session"]
 };
 
-// Rate limiter for general public API endpoints with generous capacity for real-time quant streaming
+// Active rate limiter for general public API endpoints
 export const generalLimiter = rateLimit({
   windowMs: 60 * 1000,
-  max: 100000,
+  max: 600,
   standardHeaders: true,
   legacyHeaders: false,
   skip: (req) => {
@@ -24,13 +47,31 @@ export const generalLimiter = rateLimit({
   message: { error: "Too many requests, please try again shortly." }
 });
 
+// Strict limiter for sandboxed script execution
+export const pythonRunLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: 15,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: "Script execution rate limit reached. Please wait a minute before retrying." }
+});
+
+// Rate limiter for bot state mutations (orders, start/stop, config changes)
+export const botMutationLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: 60,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: "Too many bot control requests. Please slow down and try again shortly." }
+});
+
 // Stricter rate limiter for expensive AI endpoints
 export const aiLimiter = rateLimit({
   windowMs: 60 * 1000,
   max: 45,
   standardHeaders: true,
   legacyHeaders: false,
-  message: { error: "AI query rate limit exceeded, falling back to neural synthesized memory." }
+  message: { error: "AI query rate limit exceeded, please retry shortly." }
 });
 
 // Anti-brute force limiter for security vault and enclave operations
@@ -39,6 +80,6 @@ export const vaultLimiter = rateLimit({
   max: 40,
   standardHeaders: true,
   legacyHeaders: false,
-  message: { error: "Security Enclave: Rate limit exceeded. Throttled to prevent credential attacks." }
+  message: { error: "Rate limit exceeded for sensitive credential operations." }
 });
 

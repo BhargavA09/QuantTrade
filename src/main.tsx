@@ -5,7 +5,21 @@ import App from './App.tsx';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import './index.css';
 
-const queryClient = new QueryClient();
+if (typeof window !== 'undefined') {
+  window.addEventListener('unhandledrejection', (event) => {
+    event.preventDefault();
+    console.warn('[Runtime Guard] Handled async error:', event.reason?.message || 'Unexpected network or runtime issue');
+  });
+}
+
+const queryClient = new QueryClient({
+  defaultOptions: {
+    queries: {
+      retry: 1,
+      refetchOnWindowFocus: false,
+    },
+  },
+});
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

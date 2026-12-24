@@ -28,6 +28,19 @@ from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
 from zoneinfo import ZoneInfo
 
+try:
+    from common_utils import (
+        clamp as _clamp,
+        http_get_json as _http_get_json,
+        safe_float as _safe_float,
+    )
+except ImportError:
+    from python.common_utils import (  # type: ignore
+        clamp as _clamp,
+        http_get_json as _http_get_json,
+        safe_float as _safe_float,
+    )
+
 ET_TZ = ZoneInfo("America/New_York")
 USER_AGENT = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
@@ -96,35 +109,6 @@ BULLISH_CATALYSTS: List[Tuple[str, float, str]] = [
     ("acquisition", 6.0, "M&A"),
 ]
 
-
-def _safe_float(val: Any, default: float = 0.0) -> float:
-    try:
-        if val is None:
-            return default
-        num = float(val)
-        return num if math.isfinite(num) else default
-    except (TypeError, ValueError):
-        return default
-
-
-def _clamp(val: float, lo: float, hi: float) -> float:
-    return max(lo, min(hi, val))
-
-
-def _http_get_json(url: str, timeout: float = 5.5) -> Optional[Dict[str, Any]]:
-    req = urllib.request.Request(
-        url,
-        headers={
-            "Accept": "application/json",
-            "User-Agent": USER_AGENT,
-        },
-        method="GET",
-    )
-    try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            return json.loads(resp.read().decode("utf-8", errors="ignore"))
-    except Exception:
-        return None
 
 
 def get_market_session_status(now_utc: Optional[datetime] = None) -> Dict[str, Any]:

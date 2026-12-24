@@ -121,6 +121,18 @@ export default defineConfig(({ mode }) => {
     },
     build: {
       rollupOptions: {
+        output: {
+          manualChunks(id) {
+            if (!id.includes('node_modules')) return;
+            if (id.includes('three')) return 'vendor-three';
+            if (id.includes('leaflet')) return 'vendor-maps';
+            if (id.includes('recharts') || id.includes('d3')) return 'vendor-charts';
+            if (id.includes('lightweight-charts')) return 'vendor-tv';
+            if (id.includes('mathjs')) return 'vendor-math';
+            if (id.includes('motion') || id.includes('framer-motion')) return 'vendor-motion';
+            if (id.includes('lucide-react')) return 'vendor-icons';
+          },
+        },
         onwarn(warning, defaultHandler) {
           if (
             warning.code === 'MODULE_LEVEL_DIRECTIVE' &&

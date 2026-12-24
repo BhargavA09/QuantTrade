@@ -7,6 +7,11 @@ function clamp(v: number, lo: number, hi: number): number {
   return Math.max(lo, Math.min(hi, v));
 }
 
+function safeSymbol(raw: unknown, fallback: string = "NVDA"): string {
+  const s = String(raw || fallback).trim().toUpperCase().slice(0, 16);
+  return /^[A-Z0-9.\-=^]{1,16}$/.test(s) ? s : fallback;
+}
+
 function getRating(score: number): string {
   if (score < 25) return "Extreme Fear";
   if (score < 45) return "Fear";
@@ -76,8 +81,8 @@ export function registerMarketComplementRoutes(app: Express, callPythonJson: Cal
           { name: "Credit & Junk Spread", score: creditScore, rating: getRating(creditScore), detail: "High-yield risk appetite gauge" },
         ],
       });
-    } catch (err: any) {
-      return res.status(502).json({ error: err?.message || "Failed to compute Fear & Greed index." });
+    } catch {
+      return res.status(502).json({ error: "Failed to compute Fear & Greed index." });
     }
   });
 
@@ -117,7 +122,7 @@ export function registerMarketComplementRoutes(app: Express, callPythonJson: Cal
 
   // 4. Data Validity & Provenance Audit for single ticker
   app.get("/api/market/validate-source/:symbol", async (req, res) => {
-    const sym = String(req.params.symbol || "NVDA").trim().toUpperCase().slice(0, 16);
+    const sym = safeSymbol(req.params.symbol, "NVDA");
     const start = Date.now();
     try {
       const [brokerSnap, pyRes] = await Promise.all([
@@ -147,8 +152,8 @@ export function registerMarketComplementRoutes(app: Express, callPythonJson: Cal
           { name: "Cross-feed tolerance (<1.5%)", passed: discrepancyPct < 1.5, detail: ok ? `${discrepancyPct}% variance` : "Pending feed" },
         ],
       });
-    } catch (err: any) {
-      return res.status(502).json({ ticker: sym, isValid: false, error: err?.message });
+    } catch {
+      return res.status(502).json({ ticker: sym, isValid: false, error: "Source validation unavailable." });
     }
   });
 
@@ -192,7 +197,7 @@ export function registerMarketComplementRoutes(app: Express, callPythonJson: Cal
 
   // 6. Micro-calibration snapshot
   app.get("/api/market/micro-calibration-snapshot/:symbol", async (req, res) => {
-    const sym = String(req.params.symbol || "NVDA").trim().toUpperCase().slice(0, 16);
+    const sym = safeSymbol(req.params.symbol, "NVDA");
     const start = Date.now();
     try {
       const brokerSnap = await fetchBrokerSnapshotData(req, sym).catch(() => null);
@@ -225,14 +230,14 @@ export function registerMarketComplementRoutes(app: Express, callPythonJson: Cal
         timestamp: new Date().toISOString(),
         source: q.data?.source || "Python Multi-Source Consensus",
       });
-    } catch (err: any) {
-      return res.status(502).json({ ticker: sym, error: err?.message });
+    } catch {
+      return res.status(502).json({ ticker: sym, error: "Calibration snapshot unavailable." });
     }
   });
 
   // 7. Data Engineering Medallion Pipeline report
   app.get("/api/market/pipeline/:symbol", async (req, res) => {
-    const sym = String(req.params.symbol || "NVDA").trim().toUpperCase().slice(0, 16);
+    const sym = safeSymbol(req.params.symbol, "NVDA");
     const [brokerSnap, pyRes] = await Promise.all([
       fetchBrokerSnapshotData(req, sym).catch(() => null),
       callPythonJson("GET", `/api/stock/quote/${encodeURIComponent(sym)}`).catch(() => ({ status: 500, data: null })),

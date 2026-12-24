@@ -34,3 +34,6 @@ export * from "./economicsService";
 
 // Portfolio & Performance Attribution
 export * from "./portfolioService";
+
+// Market-Wide Intraday Scanner & Outcome Telemetry
+export * from "./marketWideScannerService";

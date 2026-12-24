@@ -121,10 +121,9 @@ export interface CreateOrderInput {
   stopPrice?: number;
 }
 
-const SESSION_STORAGE_KEY = 'qt_broker_session_id';
-
 class BrokerClientService {
   private listeners = new Set<(status: BrokerStatus) => void>();
+  private inMemorySessionId: string | null = null;
   private status: BrokerStatus = {
     connected: false,
     provider: 'alpaca',
@@ -133,21 +132,11 @@ class BrokerClientService {
   };
 
   private getSessionId(): string | null {
-    try {
-      return typeof window !== 'undefined' ? sessionStorage.getItem(SESSION_STORAGE_KEY) : null;
-    } catch {
-      return null;
-    }
+    return this.inMemorySessionId;
   }
 
   private setSessionId(id: string | null) {
-    try {
-      if (typeof window === 'undefined') return;
-      if (id) sessionStorage.setItem(SESSION_STORAGE_KEY, id);
-      else sessionStorage.removeItem(SESSION_STORAGE_KEY);
-    } catch {
-      // ignore storage errors
-    }
+    this.inMemorySessionId = id && id.trim() ? id.trim() : null;
   }
 
   private headers(extra?: Record<string, string>): Record<string, string> {

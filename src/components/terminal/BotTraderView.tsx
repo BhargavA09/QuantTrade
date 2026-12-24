@@ -40,6 +40,7 @@ import {
   flattenBotPositions,
   getBotHistory,
   getBotStatus,
+  resetBotKillSwitch,
   resetBotPaperAccount,
   runBotBacktest,
   runBotTick,
@@ -48,6 +49,7 @@ import {
   submitBotOrder,
   updateBotConfig,
 } from '../../services/botTraderService';
+import { BotSafetyStatusBar } from './bot/BotSafetyStatusBar';
 
 interface BotTraderViewProps {
   selectedTicker?: string;
@@ -289,6 +291,25 @@ export const BotTraderView: React.FC<BotTraderViewProps> = ({
       }
     } catch (err) {
       setBanner({ kind: 'error', text: err instanceof Error ? err.message : 'Action failed.' });
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleResetKillSwitch = async () => {
+    setBusyAction('unlock-kill-switch');
+    setBanner(null);
+    try {
+      const res = await resetBotKillSwitch();
+      if (!res.success) {
+        setBanner({ kind: 'error', text: res.error || 'Failed to reset daily loss lock.' });
+      } else {
+        if (res.status) setStatus(res.status);
+        else await loadStatus({ silent: true });
+        setBanner({ kind: 'ok', text: 'Daily loss kill switch reset. Review risk limits before restarting.' });
+      }
+    } catch (err) {
+      setBanner({ kind: 'error', text: err instanceof Error ? err.message : 'Failed to reset kill switch.' });
     } finally {
       setBusyAction(null);
     }
@@ -824,13 +845,29 @@ export const BotTraderView: React.FC<BotTraderViewProps> = ({
         )}
 
         {status?.killSwitchTriggered && (
-          <div className="border border-rose-500/50 bg-rose-950/40 rounded px-3 py-2 text-xs text-rose-200 flex items-center gap-2">
-            <ShieldAlert className="w-4 h-4 shrink-0 text-rose-400" />
-            <span>
-              <strong>Daily Loss Kill-Switch Triggered:</strong> {status.killSwitchReason || 'Trading halted for risk protection.'}
-            </span>
+          <div className="border border-rose-500/50 bg-rose-950/40 rounded px-3 py-2 text-xs text-rose-200 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <ShieldAlert className="w-4 h-4 shrink-0 text-rose-400" />
+              <span>
+                <strong>Daily Loss Kill-Switch Locked:</strong> {status.killSwitchReason || 'Trading halted for risk protection.'}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={handleResetKillSwitch}
+              disabled={busyAction === 'unlock-kill-switch'}
+              className="px-2.5 py-1 rounded text-[11px] font-medium bg-rose-600 hover:bg-rose-500 text-white shrink-0 disabled:opacity-60"
+            >
+              {busyAction === 'unlock-kill-switch' ? 'Unlocking…' : 'Explicit Reset'}
+            </button>
           </div>
         )}
+
+        <BotSafetyStatusBar
+          status={status}
+          resettingKillSwitch={busyAction === 'unlock-kill-switch'}
+          onResetKillSwitch={handleResetKillSwitch}
+        />
 
         {status?.lastError && (
           <div className="border border-amber-500/40 bg-amber-950/20 rounded px-3 py-2 text-xs text-amber-300">

@@ -21,6 +21,7 @@ import {
   Lock
 } from 'lucide-react';
 import { findNearestRelevantMatch } from '../../utils/intelligentSearch';
+import { fetchIntelligentSearch, IntelligentQuoteResult } from '../../utils/searchCache';
 
 interface QuickCommandPaletteProps {
   isOpen: boolean;
@@ -64,15 +65,61 @@ export const QuickCommandPalette: React.FC<QuickCommandPaletteProps> = ({
 }) => {
   const [query, setQuery] = useState('');
   const [selectedIndex, setSelectedIndex] = useState(0);
+  const [liveResults, setLiveResults] = useState<IntelligentQuoteResult[]>([]);
+  const [isSearchingLive, setIsSearchingLive] = useState(false);
+  const [correctedHint, setCorrectedHint] = useState<string | null>(null);
+  const [detectedThemes, setDetectedThemes] = useState<string[]>([]);
   const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (isOpen) {
       setQuery('');
       setSelectedIndex(0);
+      setLiveResults([]);
+      setCorrectedHint(null);
+      setDetectedThemes([]);
       setTimeout(() => inputRef.current?.focus(), 50);
     }
   }, [isOpen]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const trimmed = query.trim();
+    if (!trimmed) {
+      setLiveResults([]);
+      setCorrectedHint(null);
+      setDetectedThemes([]);
+      setIsSearchingLive(false);
+      return;
+    }
+
+    const controller = new AbortController();
+    setIsSearchingLive(true);
+    const timer = window.setTimeout(async () => {
+      try {
+        const res = await fetchIntelligentSearch(trimmed, {
+          limit: 12,
+          live: true,
+          signal: controller.signal,
+        });
+        if (!controller.signal.aborted) {
+          setLiveResults(res.results || []);
+          setCorrectedHint(res.correctedQuery || null);
+          setDetectedThemes(res.detectedThemes || []);
+          setIsSearchingLive(false);
+        }
+      } catch {
+        if (!controller.signal.aborted) {
+          setIsSearchingLive(false);
+        }
+      }
+    }, 180);
+
+    return () => {
+      controller.abort();
+      window.clearTimeout(timer);
+    };
+  }, [query, isOpen]);
 
   // Global Keyboard listener for Cmd+K / Ctrl+K
   useEffect(() => {
@@ -232,32 +279,60 @@ export const QuickCommandPalette: React.FC<QuickCommandPaletteProps> = ({
     }
   ], [onNavigateTab, onOpenVault, onOpenTearSheet, onSelectTerminalSubTab, onClose]);
 
-  // Filtered commands and stock matches
+  // Filtered commands and universal live + fuzzy stock matches
   const filteredItems = useMemo(() => {
     const q = query.trim().toLowerCase();
     if (!q) {
       return baseCommands;
     }
 
-    const matchedCommands = baseCommands.filter(c => 
-      c.title.toLowerCase().includes(q) || 
+    const matchedCommands = baseCommands.filter(c =>
+      c.title.toLowerCase().includes(q) ||
       c.subtitle.toLowerCase().includes(q)
     );
 
-    // Intelligent stock search
-    const fuzzy = findNearestRelevantMatch(query.trim(), 5);
     const tickerMatches: CommandItem[] = [];
+    const seenSymbols = new Set<string>();
 
-    // Add best exact/fuzzy match first
-    if (fuzzy && fuzzy.resolvedTicker) {
+    // 1. Live global intelligent search results (covers any equity, ETF, ADR, crypto, typo, or theme)
+    liveResults.forEach((item) => {
+      const sym = String(item.symbol || item.ticker || '').toUpperCase();
+      if (!sym || seenSymbols.has(sym)) return;
+      seenSymbols.add(sym);
+      const priceVal = typeof item.currentPrice === 'number' ? item.currentPrice : item.price;
+      const pct = typeof item.changePercent === 'number' ? item.changePercent : null;
+      const priceLabel = priceVal && priceVal > 0
+        ? ` · $${priceVal.toFixed(priceVal < 1 ? 4 : 2)}${pct !== null ? ` (${pct >= 0 ? '+' : ''}${pct.toFixed(2)}%)` : ''}`
+        : '';
+      const exchLabel = item.exchange ? `${item.exchange} · ` : '';
+      const reason = item.matchReason || `${item.quoteType || 'EQUITY'} live lookup`;
+      tickerMatches.push({
+        id: `live-${sym}`,
+        category: 'TICKER',
+        title: `${sym} · ${item.name || sym}${priceLabel}`,
+        subtitle: `${exchLabel}${reason}`,
+        icon: <TrendingUp className="w-4 h-4 text-emerald-400" />,
+        action: () => {
+          onSelectTicker(sym);
+          onNavigateTab('terminal');
+          onClose();
+        }
+      });
+    });
+
+    // 2. Instant local fuzzy matches while live global results load (fixed 0–100% score scale)
+    const fuzzy = findNearestRelevantMatch(query.trim(), 5);
+    if (fuzzy && fuzzy.resolvedTicker && !seenSymbols.has(fuzzy.resolvedTicker)) {
       const matchName = fuzzy.exactMatch?.name || fuzzy.didYouMean?.name || fuzzy.nearestMatches[0]?.item.name || fuzzy.resolvedTicker;
-      const simScore = fuzzy.nearestMatches[0]?.similarityScore != null ? Math.round(fuzzy.nearestMatches[0].similarityScore * 100) : 100;
+      const rawScore = fuzzy.nearestMatches[0]?.similarityScore;
+      const simScore = rawScore != null ? Math.min(100, Math.round(rawScore)) : 100;
+      seenSymbols.add(fuzzy.resolvedTicker);
       tickerMatches.push({
         id: `ticker-${fuzzy.resolvedTicker}`,
         category: 'TICKER',
         title: `${fuzzy.resolvedTicker} · ${matchName}`,
-        subtitle: `Switch active chart & analysis to ${fuzzy.resolvedTicker} (${simScore}% match)`,
-        icon: <TrendingUp className="w-4 h-4 text-emerald-400" />,
+        subtitle: `Open live chart & projections (${simScore}% match)`,
+        icon: <TrendingUp className="w-4 h-4 text-cyan-400" />,
         action: () => {
           onSelectTicker(fuzzy.resolvedTicker);
           onNavigateTab('terminal');
@@ -266,12 +341,13 @@ export const QuickCommandPalette: React.FC<QuickCommandPaletteProps> = ({
       });
     }
 
-    // Add popular tickers matching query
+    // 3. Matching quick popular tickers
     POPULAR_TICKERS.forEach(t => {
       if (
         (t.symbol.toLowerCase().includes(q) || t.name.toLowerCase().includes(q)) &&
-        (!fuzzy || fuzzy.resolvedTicker !== t.symbol)
+        !seenSymbols.has(t.symbol)
       ) {
+        seenSymbols.add(t.symbol);
         tickerMatches.push({
           id: `ticker-${t.symbol}`,
           category: 'TICKER',
@@ -287,8 +363,25 @@ export const QuickCommandPalette: React.FC<QuickCommandPaletteProps> = ({
       }
     });
 
+    // 4. Direct live ticker lookup passthrough for any brand-new or obscure symbol
+    const upperDirect = query.trim().toUpperCase();
+    if (/^[A-Z0-9.\-=^]{1,8}$/.test(upperDirect) && !seenSymbols.has(upperDirect)) {
+      tickerMatches.push({
+        id: `direct-${upperDirect}`,
+        category: 'TICKER',
+        title: `Open "${upperDirect}" live`,
+        subtitle: `Query live quotes & projections for ${upperDirect}`,
+        icon: <Sparkles className="w-4 h-4 text-emerald-400" />,
+        action: () => {
+          onSelectTicker(upperDirect);
+          onNavigateTab('terminal');
+          onClose();
+        }
+      });
+    }
+
     return [...tickerMatches, ...matchedCommands];
-  }, [query, baseCommands, onSelectTicker, onNavigateTab, onClose]);
+  }, [query, liveResults, baseCommands, onSelectTicker, onNavigateTab, onClose]);
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === 'ArrowDown') {
@@ -325,7 +418,7 @@ export const QuickCommandPalette: React.FC<QuickCommandPaletteProps> = ({
               setSelectedIndex(0);
             }}
             onKeyDown={handleKeyDown}
-            placeholder="Type a stock ticker (e.g. NVDA, SHOP.TO) or tool name..."
+            placeholder="Search any stock, company, typo, or theme (e.g. boing, electric cars, RKLB)..."
             className="w-full bg-transparent text-sm sm:text-base text-white placeholder-zinc-500 focus:outline-none font-mono"
           />
           <div className="flex items-center gap-1.5 shrink-0">
@@ -338,6 +431,22 @@ export const QuickCommandPalette: React.FC<QuickCommandPaletteProps> = ({
             </button>
           </div>
         </div>
+
+        {(isSearchingLive || correctedHint || detectedThemes.length > 0) && (
+          <div className="px-4 py-1.5 bg-zinc-900/80 border-b border-zinc-800/80 flex flex-wrap items-center gap-2 text-[11px] font-mono">
+            {isSearchingLive && (
+              <span className="text-cyan-400">Searching global live equities…</span>
+            )}
+            {correctedHint && (
+              <span className="text-emerald-300">Auto-matched: {correctedHint}</span>
+            )}
+            {detectedThemes.map((theme) => (
+              <span key={theme} className="px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
+                Theme: {theme}
+              </span>
+            ))}
+          </div>
+        )}
 
         {/* Results List */}
         <div className="max-h-[60vh] overflow-y-auto p-2 space-y-1">

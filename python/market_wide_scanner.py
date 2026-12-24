@@ -32,11 +32,27 @@ try:
     from continuous_learning_engine import continuous_learning_engine
     import intraday_microstructure as micro
     import scan_outcome_tracker as outcome_tracker
+    from common_utils import (
+        clamp as _clamp,
+        http_get_json as _http_get_json,
+        http_post_json as _http_post_json,
+        price_decimals as _price_decimals,
+        safe_float as _safe_float,
+        utc_now_iso as _utc_now_iso,
+    )
 except ImportError:
     from python import quant_brain_diagnostics as qbd  # type: ignore
     from python.continuous_learning_engine import continuous_learning_engine  # type: ignore
     from python import intraday_microstructure as micro  # type: ignore
     from python import scan_outcome_tracker as outcome_tracker  # type: ignore
+    from python.common_utils import (  # type: ignore
+        clamp as _clamp,
+        http_get_json as _http_get_json,
+        http_post_json as _http_post_json,
+        price_decimals as _price_decimals,
+        safe_float as _safe_float,
+        utc_now_iso as _utc_now_iso,
+    )
 
 
 TRADINGVIEW_SCAN_URL = "https://scanner.tradingview.com/america/scan"
@@ -88,31 +104,6 @@ _CACHE_LOCK = threading.Lock()
 _SCAN_CACHE: Dict[str, Tuple[float, Dict[str, Any]]] = {}
 
 
-def _utc_now_iso() -> str:
-    return datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
-
-
-def _safe_float(val: Any, default: float = 0.0) -> float:
-    try:
-        if val is None:
-            return default
-        num = float(val)
-        return num if math.isfinite(num) else default
-    except (TypeError, ValueError):
-        return default
-
-
-def _clamp(val: float, lo: float, hi: float) -> float:
-    return max(lo, min(hi, val))
-
-
-def _price_decimals(price: float) -> int:
-    if price > 0 and price < 1.0:
-        return 4
-    if price > 0 and price < 5.0:
-        return 3
-    return 2
-
 
 def _cap_tier(market_cap: float, price: float) -> str:
     if price > 0 and price < 5.0:
@@ -145,42 +136,6 @@ def _clean_symbol(raw: Any) -> str:
         return ""
     return cleaned
 
-
-def _http_post_json(url: str, payload: Dict[str, Any], timeout: float = 8.0) -> Optional[Dict[str, Any]]:
-    body = json.dumps(payload).encode("utf-8")
-    req = urllib.request.Request(
-        url,
-        data=body,
-        headers={
-            "Content-Type": "application/json",
-            "Accept": "application/json",
-            "User-Agent": USER_AGENT,
-        },
-        method="POST",
-    )
-    try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            raw = resp.read().decode("utf-8", errors="ignore")
-            return json.loads(raw)
-    except Exception:
-        return None
-
-
-def _http_get_json(url: str, timeout: float = 7.0) -> Optional[Dict[str, Any]]:
-    req = urllib.request.Request(
-        url,
-        headers={
-            "Accept": "application/json",
-            "User-Agent": USER_AGENT,
-        },
-        method="GET",
-    )
-    try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            raw = resp.read().decode("utf-8", errors="ignore")
-            return json.loads(raw)
-    except Exception:
-        return None
 
 
 def _build_tv_sleeves(min_price: float, max_price: float, min_dollar_vol: float) -> List[Tuple[str, Dict[str, Any]]]:

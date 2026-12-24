@@ -491,40 +491,70 @@ export async function handleBrokerFirstProjection(
   res: Response,
   callPythonJson: CallPythonFn
 ) {
-  const ticker = String(req.params.ticker || req.query.ticker || "NVDA")
+  const rawTicker = String(req.params.ticker || req.query.ticker || "NVDA")
     .trim()
     .toUpperCase()
-    .slice(0, 16);
+    .slice(0, 40);
 
+  let ticker = rawTicker;
   const { creds } = resolveBrokerCredentials(req);
 
-  const [brokerSnap, brokerBars, brokerPos, pyHistory, pyQuote, pyInsider, pyNews] = await Promise.all([
-    fetchBrokerSnapshotData(req, ticker).catch(() => null),
-    fetchBrokerBarsData(req, ticker, "1Day", 120).catch(() => null),
-    fetchBrokerPositionForSymbol(req, ticker).catch(() => null),
-    callPythonJson("GET", `/api/stock/history/${encodeURIComponent(ticker)}?range=6mo`, undefined, 6500).catch(() => ({
-      status: 502,
-      data: null,
-    })),
-    callPythonJson("GET", `/api/stock/quote/${encodeURIComponent(ticker)}`, undefined, 6500).catch(() => ({
-      status: 502,
-      data: null,
-    })),
-    callPythonJson("GET", `/api/stock/insider/${encodeURIComponent(ticker)}`, undefined, 3000).catch(() => ({
-      status: 502,
-      data: null,
-    })),
-    callPythonJson("GET", `/api/news?ticker=${encodeURIComponent(ticker)}`, undefined, 3000).catch(() => ({
-      status: 502,
-      data: null,
-    })),
-  ]);
+  const loadForTicker = async (sym: string) =>
+    Promise.all([
+      fetchBrokerSnapshotData(req, sym).catch(() => null),
+      fetchBrokerBarsData(req, sym, "1Day", 120).catch(() => null),
+      fetchBrokerPositionForSymbol(req, sym).catch(() => null),
+      callPythonJson("GET", `/api/stock/history/${encodeURIComponent(sym)}?range=6mo`, undefined, 6500).catch(() => ({
+        status: 502,
+        data: null,
+      })),
+      callPythonJson("GET", `/api/stock/quote/${encodeURIComponent(sym)}`, undefined, 6500).catch(() => ({
+        status: 502,
+        data: null,
+      })),
+      callPythonJson("GET", `/api/stock/insider/${encodeURIComponent(sym)}`, undefined, 3000).catch(() => ({
+        status: 502,
+        data: null,
+      })),
+      callPythonJson("GET", `/api/news?ticker=${encodeURIComponent(sym)}`, undefined, 3000).catch(() => ({
+        status: 502,
+        data: null,
+      })),
+    ]);
 
-  const pyQData = pyQuote.status < 400 ? pyQuote.data : {};
-  const spot =
+  let [brokerSnap, brokerBars, brokerPos, pyHistory, pyQuote, pyInsider, pyNews] = await loadForTicker(ticker);
+
+  let pyQData = pyQuote.status < 400 ? pyQuote.data : {};
+  let spot =
     brokerSnap?.price && brokerSnap.price > 0
       ? brokerSnap.price
       : Number(pyQData?.currentPrice || pyQData?.price || 0);
+
+  // If query looks like a company name or returned no live price, auto-resolve to primary equity symbol
+  if (!(spot > 0)) {
+    const searchRes = await callPythonJson("GET", `/api/stock/search?q=${encodeURIComponent(rawTicker)}`, undefined, 4500).catch(() => ({
+      status: 502,
+      data: null,
+    }));
+    const list: any[] = Array.isArray(searchRes.data?.results)
+      ? searchRes.data.results
+      : Array.isArray(searchRes.data?.quotes)
+        ? searchRes.data.quotes
+        : [];
+    const equityMatch = list.find((it) => ["EQUITY", "ETF", "INDEX", "CRYPTOCURRENCY"].includes(String(it?.quoteType || "EQUITY").toUpperCase()));
+    const bestSym = String((equityMatch || list[0])?.symbol || (equityMatch || list[0])?.ticker || "").trim().toUpperCase();
+    if (bestSym && bestSym !== ticker) {
+      ticker = bestSym;
+      [brokerSnap, brokerBars, brokerPos, pyHistory, pyQuote, pyInsider, pyNews] = await loadForTicker(ticker);
+      pyQData = pyQuote.status < 400 ? pyQuote.data : {};
+      spot =
+        brokerSnap?.price && brokerSnap.price > 0
+          ? brokerSnap.price
+          : Number(pyQData?.currentPrice || pyQData?.price || 0);
+    }
+  } else if (pyQData?.ticker && String(pyQData.ticker).toUpperCase() !== ticker) {
+    ticker = String(pyQData.ticker).toUpperCase();
+  }
 
   if (!(spot > 0)) {
     return res.status(502).json({

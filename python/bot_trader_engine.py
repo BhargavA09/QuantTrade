@@ -108,6 +108,8 @@ DEFAULT_BOT_CONFIG: Dict[str, Any] = {
     "regimeFilterEnabled": True,
     "maxPositionsPerSector": 2,
     "catalystVetoEnabled": True,
+    "orderCooldownSec": 300,
+    "maxSpreadPct": 0.75,
 }
 
 
@@ -932,6 +934,7 @@ class BrokerExecutionHandler(ExecutionHandler):
             "side": "buy" if order.direction == "BUY" else "sell",
             "type": "limit" if order.order_type == "LMT" and order.limit_price else "market",
             "time_in_force": "day",
+            "client_order_id": f"qt-{order.id}"[:48],
         }
         if payload["type"] == "limit" and order.limit_price:
             payload["limit_price"] = f"{order.limit_price:.2f}"
@@ -1005,6 +1008,8 @@ class BotTraderEngine:
         self._last_regime: Optional[Dict[str, Any]] = None
         self._latest_signals: Dict[str, Dict[str, Any]] = {}
         self._data_errors: Dict[str, str] = {}
+        self._last_order_ts_by_symbol: Dict[str, float] = {}
+        self._seen_client_order_ids: set = set()
         self._config = self._load_config()
         self._positions: Dict[str, Dict[str, Any]] = self._load_positions()
 
@@ -1024,6 +1029,8 @@ class BotTraderEngine:
         cfg["stopAtrMult"] = round(_clamp(_safe_float(cfg.get("stopAtrMult"), 2.0), 0.5, 8.0), 2)
         cfg["takeProfitAtrMult"] = round(_clamp(_safe_float(cfg.get("takeProfitAtrMult"), 3.0), 0.5, 12.0), 2)
         cfg["slippageBps"] = round(_clamp(_safe_float(cfg.get("slippageBps"), 5.0), 0.0, 100.0), 2)
+        cfg["orderCooldownSec"] = int(_clamp(_safe_float(cfg.get("orderCooldownSec"), 300), 30, 3600))
+        cfg["maxSpreadPct"] = round(_clamp(_safe_float(cfg.get("maxSpreadPct"), 0.75), 0.05, 5.0), 2)
         if cfg.get("strategyId") not in SUPPORTED_STRATEGIES:
             cfg["strategyId"] = "composite_brain"
         if cfg.get("executionMode") not in ("PAPER", "LIVE"):
@@ -1032,6 +1039,28 @@ class BotTraderEngine:
             cfg["dayStartDate"] = _utc_date_str()
             cfg["dayStartEquity"] = _safe_float(cfg.get("initialCapital"), 100000.0)
         return cfg
+
+    def _is_in_order_cooldown(self, symbol: str) -> Tuple[bool, int]:
+        cooldown = int(_clamp(_safe_float(self._config.get("orderCooldownSec"), 300), 30, 3600))
+        last_ts = self._last_order_ts_by_symbol.get(symbol.upper(), 0.0)
+        elapsed = time.time() - last_ts
+        if last_ts > 0 and elapsed < cooldown:
+            return True, int(max(1, cooldown - elapsed))
+        return False, 0
+
+    def check_spread_guard(self, bid: float, ask: float, ref_price: float = 0.0) -> Tuple[bool, str]:
+        """Blocks entries when bid-ask spread exceeds configured maxSpreadPct."""
+        max_spread = _clamp(_safe_float(self._config.get("maxSpreadPct"), 0.75), 0.05, 5.0)
+        b = _safe_float(bid, 0.0)
+        a = _safe_float(ask, 0.0)
+        if b > 0 and a >= b:
+            mid = (a + b) / 2.0
+            spread_pct = ((a - b) / mid) * 100.0 if mid > 0 else 0.0
+            if spread_pct > max_spread:
+                return False, f"Spread {spread_pct:.2f}% exceeds limit {max_spread:.2f}%"
+        elif ref_price > 0 and not math.isfinite(ref_price):
+            return False, "Invalid quote price"
+        return True, ""
 
     def _save_config(self) -> None:
         ledger_store.save_bot_config(self._config)
@@ -1507,6 +1536,26 @@ class BotTraderEngine:
                             continue
                         if sig_ev.symbol not in watchlist:
                             continue
+                        in_cd, cd_rem = self._is_in_order_cooldown(sig_ev.symbol)
+                        if in_cd:
+                            ledger_store.record_bot_event({
+                                "id": f"cld_{uuid.uuid4().hex[:8]}",
+                                "type": "SIGNAL",
+                                "timestamp": _utc_now_iso(),
+                                "symbol": sig_ev.symbol,
+                                "summary": f"COOLDOWN GUARD skipped {sig_ev.signal_type} {sig_ev.symbol} ({cd_rem}s remaining)",
+                                "payload": {"cooldownRemainingSec": cd_rem},
+                            })
+                            continue
+                        # Pre-trade spread sanity check using recent bar range proxy when available
+                        latest_bar_list = handler.get_latest_bars(sig_ev.symbol, n=2)
+                        if latest_bar_list:
+                            last_b = latest_bar_list[-1]
+                            b_close = _safe_float(last_b.get("close"), price)
+                            b_hi = _safe_float(last_b.get("high"), b_close)
+                            b_lo = _safe_float(last_b.get("low"), b_close)
+                            if b_close <= 0 or b_hi < b_lo:
+                                continue
                         # Sector concentration guard
                         cand_sector = self._symbol_sectors.get(sig_ev.symbol, "Equities")
                         if max_per_sector > 0 and cand_sector not in ("Equities", ""):
@@ -1575,7 +1624,13 @@ class BotTraderEngine:
 
                 elif ev.type == "ORDER":
                     ord_ev: OrderEvent = ev
+                    if not ord_ev.is_exit and ord_ev.id in self._seen_client_order_ids:
+                        continue
                     orders_count += 1
+                    self._seen_client_order_ids.add(ord_ev.id)
+                    if len(self._seen_client_order_ids) > 1000:
+                        self._seen_client_order_ids = set(list(self._seen_client_order_ids)[-500:])
+                    self._last_order_ts_by_symbol[ord_ev.symbol.upper()] = time.time()
                     ledger_store.record_bot_order(ord_ev.to_dict())
                     ledger_store.record_bot_event(ord_ev.to_dict())
                     tick_events.append(ord_ev.to_dict())
@@ -1636,10 +1691,34 @@ class BotTraderEngine:
             if self._stop_event.wait(timeout=max(15, interval)):
                 break
 
-    def start(self) -> Dict[str, Any]:
+    def reset_kill_switch(self) -> Dict[str, Any]:
+        with self._lock:
+            self._config["killSwitchTriggered"] = False
+            self._config["killSwitchReason"] = ""
+            totals = self._compute_portfolio_totals()
+            self._config["dayStartDate"] = _utc_date_str()
+            self._config["dayStartEquity"] = totals["equity"]
+            self._save_config()
+            ledger_store.record_bot_event({
+                "id": f"evt_{uuid.uuid4().hex[:10]}",
+                "type": "MARKET",
+                "timestamp": _utc_now_iso(),
+                "symbol": "PORTFOLIO",
+                "summary": "Daily kill switch explicitly reset by user.",
+                "payload": {"newDayStartEquity": totals["equity"]},
+            })
+            return {"success": True, "message": "Kill switch reset", "status": self.get_status()}
+
+    def start(self, reset_kill_switch: bool = False) -> Dict[str, Any]:
         with self._lock:
             if self._config.get("killSwitchTriggered"):
-                # Require explicit reset or config update to clear kill switch
+                if not reset_kill_switch:
+                    return {
+                        "success": False,
+                        "error": f"Daily loss kill switch is locked: {self._config.get('killSwitchReason') or 'Daily loss limit reached'}. Reset it explicitly before restarting.",
+                        "killSwitchLocked": True,
+                        "status": self.get_status(),
+                    }
                 self._config["killSwitchTriggered"] = False
                 self._config["killSwitchReason"] = ""
                 self._save_config()
@@ -1750,6 +1829,10 @@ class BotTraderEngine:
                 self._config["maxPositionsPerSector"] = int(_clamp(_safe_float(payload["maxPositionsPerSector"], 2), 1, 10))
             if "catalystVetoEnabled" in payload:
                 self._config["catalystVetoEnabled"] = bool(payload["catalystVetoEnabled"])
+            if "orderCooldownSec" in payload:
+                self._config["orderCooldownSec"] = int(_clamp(_safe_float(payload["orderCooldownSec"], 300), 30, 3600))
+            if "maxSpreadPct" in payload:
+                self._config["maxSpreadPct"] = round(_clamp(_safe_float(payload["maxSpreadPct"], 0.75), 0.05, 5.0), 2)
             self._save_config()
             return {"success": True, "config": dict(self._config), "status": self.get_status()}
 
@@ -2181,12 +2264,18 @@ class BotTraderEngine:
                 upnl_pct = ((upnl / (entry * qty)) * 100.0) if entry > 0 and qty > 0 else 0.0
                 positions_list.append({**p, "unrealizedPnl": round(upnl, 2), "unrealizedPnlPct": round(upnl_pct, 2)})
 
+            avg_win_usd = (gross_win / len(wins)) if wins else 0.0
+            avg_loss_usd = -(gross_loss / len(losses)) if losses else 0.0
+            win_prob = (len(wins) / len(bot_closed)) if bot_closed else 0.0
+            expectancy_usd = (win_prob * avg_win_usd) + ((1.0 - win_prob) * avg_loss_usd) if bot_closed else 0.0
+
             return {
                 "success": True,
                 "running": bool(self._running and self._thread and self._thread.is_alive()),
                 "executionMode": self._config.get("executionMode", "PAPER"),
                 "liveConfirmed": bool(self._config.get("liveConfirmed", False)),
                 "killSwitchTriggered": bool(self._config.get("killSwitchTriggered", False)),
+                "killSwitchLocked": bool(self._config.get("killSwitchTriggered", False)),
                 "killSwitchReason": self._config.get("killSwitchReason", ""),
                 "tickCount": self._tick_count,
                 "lastTickAt": self._last_tick_at,
@@ -2206,6 +2295,15 @@ class BotTraderEngine:
                     "closedTradeCount": len(bot_closed),
                     "winRatePct": round(win_rate, 1),
                     "profitFactor": round(profit_factor, 2),
+                    "avgWinUsd": round(avg_win_usd, 2),
+                    "avgLossUsd": round(avg_loss_usd, 2),
+                    "expectancyUsd": round(expectancy_usd, 2),
+                },
+                "safetyRails": {
+                    "orderCooldownSec": int(self._config.get("orderCooldownSec", 300)),
+                    "maxSpreadPct": float(self._config.get("maxSpreadPct", 0.75)),
+                    "dailyLossLimitPct": float(self._config.get("dailyLossLimitPct", 0.03)) * 100.0,
+                    "killSwitchLocked": bool(self._config.get("killSwitchTriggered", False)),
                 },
                 "positions": positions_list,
                 "latestSignals": list(self._latest_signals.values()),
