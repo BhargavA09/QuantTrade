@@ -286,6 +286,13 @@ export interface LiveAssetDataResponse {
     bbLower?: number;
   }>;
   brokerBacked?: boolean;
+  dataMode?: 'LIVE' | 'CACHED' | 'UNAVAILABLE' | string;
+  isCached?: boolean;
+  cacheAgeSec?: number;
+  isStale?: boolean;
+  staleReason?: string | null;
+  marketState?: string;
+  exchangeTimezone?: string;
   isLiveMarketData: boolean;
   exchangeTimestamp: string;
 }
@@ -300,17 +307,44 @@ export const fetchLiveAssetData = async (ticker: string): Promise<LiveAssetDataR
     const res = await defaultApiClient.fetchWithRetry<LiveAssetDataResponse>(
       `/api/stock/live-data/${cleanTicker}`
     );
-    if (res && res.quote && res.quote.currentPrice) {
+    if (res && res.quote && Number(res.quote.currentPrice) > 0 && res.dataMode !== 'UNAVAILABLE') {
       // Save to local vault for immediate offline & minimal bandwidth availability
       offlineMarketVaultService.saveLiveAssetData(cleanTicker, res);
       return res;
     }
-    // If response was invalid, fallback to vault
+    // If live response was invalid/unavailable, mark any cached fallback strictly as CACHED & STALE (never LIVE)
     const fallback = offlineMarketVaultService.getLiveAssetDataFallback(cleanTicker);
-    return fallback;
+    if (fallback) {
+      const ts = fallback.exchangeTimestamp ? Date.parse(fallback.exchangeTimestamp) : NaN;
+      const ageSec = Number.isFinite(ts) ? Math.max(0, Math.round((Date.now() - ts) / 1000)) : 0;
+      return {
+        ...fallback,
+        dataMode: 'CACHED',
+        isLiveMarketData: false,
+        isCached: true,
+        cacheAgeSec: ageSec,
+        isStale: true,
+        staleReason: 'Live feed unavailable; showing locally cached snapshot',
+      };
+    }
+    return null;
   } catch (err) {
     console.warn("fetchLiveAssetData fallback from offline vault:", err);
-    return offlineMarketVaultService.getLiveAssetDataFallback(cleanTicker);
+    const fallback = offlineMarketVaultService.getLiveAssetDataFallback(cleanTicker);
+    if (fallback) {
+      const ts = fallback.exchangeTimestamp ? Date.parse(fallback.exchangeTimestamp) : NaN;
+      const ageSec = Number.isFinite(ts) ? Math.max(0, Math.round((Date.now() - ts) / 1000)) : 0;
+      return {
+        ...fallback,
+        dataMode: 'CACHED',
+        isLiveMarketData: false,
+        isCached: true,
+        cacheAgeSec: ageSec,
+        isStale: true,
+        staleReason: 'Network error; showing locally cached snapshot',
+      };
+    }
+    return null;
   }
 };
 
@@ -602,26 +636,53 @@ export interface ContinuousCorrectionReport {
   correctionEngine: string;
   executionTimeMs: number;
   timestamp: string;
+  dataMode?: 'LIVE' | 'CACHED' | 'UNAVAILABLE' | string;
+  isLive?: boolean;
+  isCached?: boolean;
+  cacheAgeSec?: number;
+  isStale?: boolean;
+  staleReason?: string | null;
+  marketState?: string;
+  exchangeTimezone?: string;
+  quoteTimestampUtc?: string | null;
+  currency?: string;
+  exchange?: string;
+  adjustedLabel?: string;
+  source?: string;
 }
 
 /**
  * Fetches real-time multi-source continuous correction telemetry from independent live market APIs.
- * Caches and serves from the Offline Market Vault when network drops or is restricted.
+ * Caches and serves from the Offline Market Vault (strictly marked CACHED/STALE) when network drops.
  */
 export const fetchContinuousCorrection = async (ticker: string): Promise<ContinuousCorrectionReport | null> => {
   const cleanTicker = resolveTickerSymbol(ticker);
+  const tagCached = (cached: ContinuousCorrectionReport | null): ContinuousCorrectionReport | null => {
+    if (!cached) return null;
+    const ts = cached.timestamp ? Date.parse(cached.timestamp) : NaN;
+    const ageSec = Number.isFinite(ts) ? Math.max(0, Math.round((Date.now() - ts) / 1000)) : 0;
+    return {
+      ...cached,
+      dataMode: 'CACHED',
+      isLive: false,
+      isCached: true,
+      cacheAgeSec: ageSec,
+      isStale: true,
+      staleReason: 'Live feed unavailable; showing locally cached snapshot',
+    };
+  };
   try {
     const res = await defaultApiClient.fetchWithRetry<ContinuousCorrectionReport>(
       `/api/stock/continuous-correction/${encodeURIComponent(cleanTicker)}`
     );
-    if (res && res.success) {
+    if (res && res.success && Number(res.correctedPrice) > 0 && res.dataMode !== 'UNAVAILABLE') {
       offlineMarketVaultService.saveCorrectionReport(cleanTicker, res);
       return res;
     }
-    return offlineMarketVaultService.getCorrectionReport(cleanTicker);
+    return tagCached(offlineMarketVaultService.getCorrectionReport(cleanTicker));
   } catch (err) {
     console.warn("fetchContinuousCorrection fallback from vault:", err);
-    return offlineMarketVaultService.getCorrectionReport(cleanTicker);
+    return tagCached(offlineMarketVaultService.getCorrectionReport(cleanTicker));
   }
 };
 

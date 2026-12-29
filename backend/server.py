@@ -100,6 +100,7 @@ try:
     import intraday_microstructure
     import scan_outcome_tracker
     from intelligent_search_engine import search_equities_intelligent
+    import data_quality_and_math as dqm
 except ImportError:
     # If run directly from backend folder
     sys.path.insert(0, os.path.join(BASE_DIR, "python"))
@@ -124,6 +125,7 @@ except ImportError:
     import intraday_microstructure
     import scan_outcome_tracker
     from intelligent_search_engine import search_equities_intelligent
+    import data_quality_and_math as dqm
 
 # Fallback Market Reference Prices (used strictly as offline emergency prior if ALL live feeds fail)
 BASELINE_MARKET_PRICES = {
@@ -373,16 +375,38 @@ class ContinuousDataCorrectionEngine:
                 'Accept': 'application/json'
             })
             with urllib.request.urlopen(req, timeout=2.8) as r:
-                d = json.loads(r.read().decode('utf-8'))
+                d = json.loads(r.read(2 * 1024 * 1024).decode('utf-8', errors='replace'))
                 meta = d['chart']['result'][0]['meta']
                 p = float(meta.get('regularMarketPrice') or meta.get('chartPreviousClose') or 0.0)
-                if p <= 0:
+                if not dqm.is_valid_positive_price(p):
+                    dqm.record_source_event(source_id, False, (time.time() - t_start) * 1000, 'non-positive price', clean_ticker)
                     return None
                 prev_close = float(meta.get('chartPreviousClose') or meta.get('previousClose') or p)
-                vol = int(meta.get('regularMarketVolume') or 15000000)
+                vol = int(meta.get('regularMarketVolume') or 0)
                 h = float(meta.get('regularMarketDayHigh') or p)
                 l = float(meta.get('regularMarketDayLow') or p)
                 name = meta.get('shortName') or meta.get('longName') or f"{clean_ticker}"
+                lat_ms = round((time.time() - t_start) * 1000, 1)
+                mkt_time = meta.get('regularMarketTime')
+                mkt_state = meta.get('marketState')
+                if not mkt_state:
+                    ctp = meta.get('currentTradingPeriod') or {}
+                    now_ep = time.time()
+                    def _in_win(win):
+                        try:
+                            return win and float(win['start']) <= now_ep <= float(win['end'])
+                        except Exception:
+                            return False
+                    if _in_win(ctp.get('regular')):
+                        mkt_state = 'REGULAR'
+                    elif _in_win(ctp.get('pre')):
+                        mkt_state = 'PRE'
+                    elif _in_win(ctp.get('post')):
+                        mkt_state = 'POST'
+                    elif ctp.get('regular'):
+                        mkt_state = 'CLOSED'
+                exch_tz = meta.get('exchangeTimezoneName') or 'UTC'
+                dqm.record_source_event(source_id, True, lat_ms, symbol=clean_ticker)
                 return {
                     'source_id': source_id,
                     'name': label,
@@ -395,14 +419,27 @@ class ContinuousDataCorrectionEngine:
                     'companyName': name,
                     'currency': meta.get('currency') or 'USD',
                     'exchange': meta.get('exchangeName') or '',
-                    'latency_ms': round((time.time() - t_start) * 1000, 1),
+                    'market_time': mkt_time,
+                    'market_state': mkt_state,
+                    'exchange_tz': exch_tz,
+                    'latency_ms': lat_ms,
                     'status': 'HEALTHY'
                 }
 
         # 2. CNBC Live Quote REST Feed
         def fetch_cnbc_node():
-            batch = fetch_cnbc_batch_quotes([clean_ticker])
-            return batch.get(clean_ticker)
+            t_start = time.time()
+            try:
+                batch = fetch_cnbc_batch_quotes([clean_ticker])
+                res = batch.get(clean_ticker)
+                if res and dqm.is_valid_positive_price(res.get('price')):
+                    dqm.record_source_event('cnbc_quote_rest', True, (time.time() - t_start) * 1000, symbol=clean_ticker)
+                    return res
+                dqm.record_source_event('cnbc_quote_rest', False, (time.time() - t_start) * 1000, 'no quote', clean_ticker)
+                return None
+            except Exception as exc:
+                dqm.record_source_event('cnbc_quote_rest', False, (time.time() - t_start) * 1000, str(exc), clean_ticker)
+                return None
 
         # 3. Nasdaq Official Public API (for US stocks / ETFs without dot/caret/equals)
         def fetch_nasdaq_node():
@@ -417,14 +454,16 @@ class ContinuousDataCorrectionEngine:
                         'Accept': 'application/json'
                     })
                     with urllib.request.urlopen(req, timeout=2.5) as r:
-                        d = json.loads(r.read().decode('utf-8'))
+                        d = json.loads(r.read(512 * 1024).decode('utf-8', errors='replace'))
                         pdata = (d.get('data') or {}).get('primaryData') or {}
                         p = _clean_float(pdata.get('lastSalePrice'), 0.0)
-                        if p <= 0:
+                        if not dqm.is_valid_positive_price(p):
                             continue
                         chg = _clean_float(pdata.get('netChange'), 0.0)
                         prev_close = p - chg if chg != 0 else p
-                        vol = int(_clean_float(pdata.get('volume'), 15000000))
+                        vol = int(_clean_float(pdata.get('volume'), 0.0))
+                        lat_ms = round((time.time() - t_start) * 1000, 1)
+                        dqm.record_source_event('nasdaq_public_api', True, lat_ms, symbol=clean_ticker)
                         return {
                             'source_id': 'nasdaq_official_api',
                             'name': 'Nasdaq Official Market Feed',
@@ -435,11 +474,12 @@ class ContinuousDataCorrectionEngine:
                             'high': p,
                             'low': p,
                             'companyName': (d.get('data') or {}).get('companyName') or clean_ticker,
-                            'latency_ms': round((time.time() - t_start) * 1000, 1),
+                            'latency_ms': lat_ms,
                             'status': 'HEALTHY'
                         }
                 except Exception:
                     continue
+            dqm.record_source_event('nasdaq_public_api', False, (time.time() - t_start) * 1000, 'unavailable', clean_ticker)
             return None
 
         # 4. Coinbase Spot Exchange Feed for crypto
@@ -450,24 +490,35 @@ class ContinuousDataCorrectionEngine:
             pair = clean_ticker if '-' in clean_ticker else f"{clean_ticker}-USD"
             url = f"https://api.coinbase.com/v2/prices/{pair}/spot"
             req = urllib.request.Request(url, headers={'User-Agent': 'Mozilla/5.0'})
-            with urllib.request.urlopen(req, timeout=2.5) as r:
-                d = json.loads(r.read().decode('utf-8'))
-                p = float(d['data']['amount'])
-                return {
-                    'source_id': 'coinbase_exchange_spot',
-                    'name': 'Coinbase Spot Exchange Feed',
-                    'type': 'Direct Order Book Spot',
-                    'price': p,
-                    'latency_ms': round((time.time() - t_start) * 1000, 1),
-                    'status': 'HEALTHY'
-                }
+            try:
+                with urllib.request.urlopen(req, timeout=2.5) as r:
+                    d = json.loads(r.read(128 * 1024).decode('utf-8', errors='replace'))
+                    p = float(d['data']['amount'])
+                    if not dqm.is_valid_positive_price(p):
+                        return None
+                    lat_ms = round((time.time() - t_start) * 1000, 1)
+                    dqm.record_source_event('coinbase_spot', True, lat_ms, symbol=clean_ticker)
+                    return {
+                        'source_id': 'coinbase_exchange_spot',
+                        'name': 'Coinbase Spot Exchange Feed',
+                        'type': 'Direct Order Book Spot',
+                        'price': p,
+                        'market_state': 'OPEN',
+                        'currency': 'USD',
+                        'exchange': 'COINBASE',
+                        'latency_ms': lat_ms,
+                        'status': 'HEALTHY'
+                    }
+            except Exception as exc:
+                dqm.record_source_event('coinbase_spot', False, (time.time() - t_start) * 1000, str(exc), clean_ticker)
+                return None
 
         # Run multiple independent free live feeds concurrently
         sources = []
         tasks = [
             lambda: fetch_yahoo_v8_node('query1.finance.yahoo.com', 'yahoo_v8_primary', 'Yahoo Finance v8 Cluster 1'),
             lambda: fetch_cnbc_node(),
-            lambda: fetch_yahoo_v8_node('query2.finance.yahoo.com', 'yahoo_cluster2_cross', 'Yahoo Finance v8 Cluster 2'),
+            lambda: fetch_yahoo_v8_node('query2.finance.yahoo.com', 'yahoo_v8_query2', 'Yahoo Finance v8 Cluster 2'),
         ]
         if clean_ticker.endswith('-USD') or clean_ticker in ('BTC', 'ETH', 'SOL'):
             tasks.append(fetch_coinbase_crypto)
@@ -479,30 +530,52 @@ class ContinuousDataCorrectionEngine:
             for f in futs:
                 try:
                     res = f.result()
-                    if res and res.get('price', 0) > 0:
+                    if res and dqm.is_valid_positive_price(res.get('price')):
                         sources.append(res)
                 except Exception:
                     pass
 
-        # Emergency fallback only if all live internet feeds unreachable
+        # Optional free-tier server-side key connectors ONLY if primary feeds returned nothing
         if not sources:
-            base = BASELINE_MARKET_PRICES.get(clean_ticker)
-            fallback_price = base['price'] if base else 0.0
-            fallback_prev = (fallback_price - base.get('change', 0.0)) if base else 0.0
-            fallback_name = base['name'] if base else clean_ticker
-            sources = [{
-                'source_id': 'offline_reference_fallback',
-                'name': 'Offline Reference Consensus',
-                'type': 'Fallback Reference Prior',
-                'price': fallback_price,
-                'prev_close': fallback_prev,
-                'volume': base.get('volume', 15000000) if base else 0,
-                'high': base.get('high', fallback_price) if base else 0,
-                'low': base.get('low', fallback_price) if base else 0,
-                'companyName': fallback_name,
-                'latency_ms': 5.0,
-                'status': 'FALLBACK'
-            }]
+            for opt_fn in (dqm.fetch_twelve_data_quote_optional, dqm.fetch_alpha_vantage_quote_optional):
+                opt_res = opt_fn(clean_ticker)
+                if opt_res and dqm.is_valid_positive_price(opt_res.get('price')):
+                    sources.append(opt_res)
+
+        # Strict no-mock-as-live policy: if ALL free live feeds fail, report UNAVAILABLE honestly
+        if not sources:
+            return {
+                'ticker': clean_ticker,
+                'currentPrice': 0.0,
+                'correctedPrice': 0.0,
+                'previousClose': 0.0,
+                'prev_close': 0.0,
+                'change': 0.0,
+                'changePercent': 0.0,
+                'companyName': clean_ticker,
+                'volume': 0,
+                'high': 0.0,
+                'low': 0.0,
+                'sourcesCount': 0,
+                'outliersDetected': 0,
+                'activeSources': [],
+                'streamHealth': 'UNAVAILABLE',
+                'dataMode': 'UNAVAILABLE',
+                'source': 'Unavailable',
+                'isContinuouslyCorrected': False,
+                'isLive': False,
+                'isStale': True,
+                'staleReason': 'All free live market data feeds failed or returned no data for this symbol.',
+                'isCached': False,
+                'cacheAgeSec': 0.0,
+                'marketState': 'UNKNOWN',
+                'exchangeTimezone': 'UTC',
+                'quoteTimestampUtc': datetime.now(timezone.utc).isoformat(),
+                'adjustedLabel': 'UNADJUSTED_SPOT',
+                'error': f'Live market data unavailable for {clean_ticker}.',
+                'executionTimeMs': round((time.time() - t0) * 1000, 1),
+                'timestamp': datetime.now(timezone.utc).isoformat(),
+            }
 
         # Normalize Yahoo priority anchor so pence vs pounds (e.g. .L) never mix scales
         yahoo_sources = [s for s in sources if s['source_id'].startswith('yahoo')]
@@ -592,10 +665,18 @@ class ContinuousDataCorrectionEngine:
         change = round(final_price - prev_close, decimals)
         change_pct = round((change / prev_close) * 100, 2) if prev_close > 0 else 0.0
 
-        vol_val = max((int(s.get('volume') or 0) for s in valid_sources), default=15000000)
+        vol_val = max((int(s.get('volume') or 0) for s in valid_sources), default=0)
         high_val = max((float(s.get('high') or final_price) for s in valid_sources), default=final_price)
         low_candidates = [float(s.get('low')) for s in valid_sources if s.get('low') and float(s.get('low')) > 0]
         low_val = min(low_candidates) if low_candidates else final_price
+
+        freshness = dqm.classify_quote_freshness(
+            market_time_epoch=meta_source.get('market_time'),
+            market_state_raw=meta_source.get('market_state'),
+            now_epoch=now,
+            is_cached=False,
+            cache_age_sec=0.0,
+        )
 
         telemetry = {
             'ticker': clean_ticker,
@@ -619,11 +700,25 @@ class ContinuousDataCorrectionEngine:
             'activeSources': sources,
             'streamHealth': 'OPTIMAL' if reconciliation_score >= 98.0 else 'CALIBRATING',
             'companyName': meta_source.get('companyName', clean_ticker),
+            'currency': meta_source.get('currency') or 'USD',
+            'exchange': meta_source.get('exchange') or '',
+            'exchangeTimezone': meta_source.get('exchange_tz') or 'UTC',
+            'marketState': freshness['marketState'],
+            'quoteTimestampUtc': freshness['quoteTimestampUtc'],
+            'hasExchangeTimestamp': freshness['hasExchangeTimestamp'],
+            'dataAgeSec': freshness['dataAgeSec'],
+            'isCached': False,
+            'cacheAgeSec': 0.0,
+            'isStale': freshness['isStale'],
+            'staleReason': freshness['staleReason'],
+            'dataMode': 'LIVE',
+            'adjustedLabel': 'UNADJUSTED_SPOT',
+            'source': meta_source.get('name') or 'Free Multi-Source Consensus',
             'volume': vol_val,
             'high': round(max(high_val, final_price), decimals),
             'low': round(min(low_val, final_price), decimals),
             'isContinuouslyCorrected': True,
-            'isLive': meta_source.get('status') != 'FALLBACK',
+            'isLive': True,
             'correctionEngine': 'FreeMultiSourceConsensus_v4',
             'executionTimeMs': round((time.time() - t0) * 1000, 1),
             'timestamp': datetime.now(timezone.utc).isoformat()
@@ -753,15 +848,28 @@ def _resolve_company_to_ticker(raw_query: str) -> str:
         ]
         pick_list = preferred if preferred else items
         if pick_list:
-            sym = str(pick_list[0].get("symbol") or "").strip().upper()
-            if sym:
-                with _COMPANY_RESOLVE_LOCK:
-                    _COMPANY_RESOLVE_CACHE[cache_key] = (sym, now_t)
-                return sym
+            q_upper = clean_q.upper()
+            q_tokens = [tok for tok in re.split(r"[^A-Z0-9]+", q_upper) if len(tok) >= 3]
+            for cand in pick_list:
+                sym = str(cand.get("symbol") or "").strip().upper()
+                name_u = str(cand.get("name") or "").strip().upper()
+                m_type = str(cand.get("matchType") or "").upper()
+                m_score = float(cand.get("matchScore") or 0)
+                if not sym:
+                    continue
+                is_strong_alias = m_type in ("TYPO_FIX", "EXACT_ALIAS", "EXACT_SYMBOL") and m_score >= 90
+                is_exact_sym = sym == q_upper or sym.split(".")[0] == q_upper
+                is_name_match = bool(q_tokens) and all(tok in name_u or tok in sym for tok in q_tokens)
+                if is_strong_alias or is_exact_sym or is_name_match:
+                    with _COMPANY_RESOLVE_LOCK:
+                        _COMPANY_RESOLVE_CACHE[cache_key] = (sym, now_t)
+                    return sym
     except Exception:
         pass
 
-    return cache_key
+    with _COMPANY_RESOLVE_LOCK:
+        _COMPANY_RESOLVE_CACHE[cache_key] = ("", now_t)
+    return ""
 
 
 def fetch_live_yahoo_quote(ticker: str) -> dict:
@@ -783,41 +891,37 @@ def fetch_live_yahoo_quote(ticker: str) -> dict:
             'low': report['low'],
             'source': f"FreeMultiAPI_({report['sourcesCount']}_Sources)",
             'timestamp': report['timestamp'],
-            'isContinuouslyCorrected': True,
-            'isLive': report.get('isLive', True),
-            'correctionDelta': report['correctionDelta'],
-            'correctionDeltaPercent': report['correctionDeltaPercent'],
-            'kalmanGain': report['kalmanGain'],
-            'confidenceInterval95': report['confidenceInterval95'],
-            'spreadAcrossApis': report['spreadAcrossApis'],
-            'reconciliationScore': report['reconciliationScore'],
-            'sourcesCount': report['sourcesCount'],
-            'activeSources': report['activeSources'],
-            'streamHealth': report['streamHealth']
+            'isContinuouslyCorrected': bool(report.get('isContinuouslyCorrected')),
+            'isLive': bool(report.get('isLive')),
+            'dataMode': report.get('dataMode', 'LIVE' if report.get('isLive') else 'UNAVAILABLE'),
+            'source': report.get('source', 'Free Multi-Source Consensus'),
+            'marketState': report.get('marketState', 'UNKNOWN'),
+            'exchangeTimezone': report.get('exchangeTimezone', 'UTC'),
+            'quoteTimestampUtc': report.get('quoteTimestampUtc', report['timestamp']),
+            'hasExchangeTimestamp': report.get('hasExchangeTimestamp', False),
+            'dataAgeSec': report.get('dataAgeSec', 0.0),
+            'isCached': report.get('isCached', False),
+            'cacheAgeSec': report.get('cacheAgeSec', 0.0),
+            'isStale': report.get('isStale', False),
+            'staleReason': report.get('staleReason'),
+            'adjustedLabel': report.get('adjustedLabel', 'UNADJUSTED_SPOT'),
+            'currency': report.get('currency', 'USD'),
+            'exchange': report.get('exchange', ''),
+            'error': report.get('error'),
+            'correctionDelta': report.get('correctionDelta', 0.0),
+            'correctionDeltaPercent': report.get('correctionDeltaPercent', 0.0),
+            'kalmanGain': report.get('kalmanGain', 0.0),
+            'confidenceInterval95': report.get('confidenceInterval95', [0.0, 0.0]),
+            'spreadAcrossApis': report.get('spreadAcrossApis', 0.0),
+            'reconciliationScore': report.get('reconciliationScore', 0.0),
+            'sourcesCount': report.get('sourcesCount', 0),
+            'activeSources': report.get('activeSources', []),
+            'streamHealth': report.get('streamHealth', 'UNAVAILABLE')
         }
     except Exception:
         pass
 
-    base = BASELINE_MARKET_PRICES.get(clean_ticker)
-    if base:
-        return {
-            'ticker': clean_ticker,
-            'currentPrice': base['price'],
-            'price': base['price'],
-            'previousClose': round(base['price'] - base['change'], 4),
-            'prev_close': round(base['price'] - base['change'], 4),
-            'change': base['change'],
-            'changePercent': base['changePercent'],
-            'companyName': base['name'],
-            'volume': base.get('volume', 25000000),
-            'high': base.get('high', base['price'] * 1.01),
-            'low': base.get('low', base['price'] * 0.99),
-            'source': 'OfflineFallbackPrior',
-            'timestamp': datetime.now(timezone.utc).isoformat(),
-            'isContinuouslyCorrected': False,
-            'isLive': False
-        }
-
+    # Strict no-mock-as-live policy: never substitute BASELINE_MARKET_PRICES as a live quote
     return {
         'ticker': clean_ticker,
         'currentPrice': 0.0,
@@ -831,6 +935,16 @@ def fetch_live_yahoo_quote(ticker: str) -> dict:
         'high': 0.0,
         'low': 0.0,
         'source': 'Unavailable',
+        'dataMode': 'UNAVAILABLE',
+        'marketState': 'UNKNOWN',
+        'exchangeTimezone': 'UTC',
+        'quoteTimestampUtc': datetime.now(timezone.utc).isoformat(),
+        'dataAgeSec': 0.0,
+        'isCached': False,
+        'isStale': True,
+        'staleReason': 'All free live market data feeds failed or returned no data.',
+        'adjustedLabel': 'UNADJUSTED_SPOT',
+        'error': f'Live quote unavailable for {clean_ticker}.',
         'timestamp': datetime.now(timezone.utc).isoformat(),
         'isContinuouslyCorrected': False,
         'isLive': False
@@ -853,9 +967,13 @@ def fetch_historical_bars(ticker: str, range_str: str = "1mo") -> list:
 
     for cand in candidates:
         encoded = urllib.parse.quote(cand, safe="")
-        for host in ("query1.finance.yahoo.com", "query2.finance.yahoo.com"):
+        for host, src_id in (
+            ("query1.finance.yahoo.com", "yahoo_v8_primary"),
+            ("query2.finance.yahoo.com", "yahoo_v8_query2"),
+        ):
             url = f"https://{host}/v8/finance/chart/{encoded}?interval=1d&range={safe_range}"
             req = urllib.request.Request(url, headers={'User-Agent': 'Mozilla/5.0', 'Accept': 'application/json'})
+            t0 = time.time()
             try:
                 with urllib.request.urlopen(req, timeout=5.0) as resp:
                     raw = resp.read(2 * 1024 * 1024)
@@ -889,11 +1007,15 @@ def fetch_historical_bars(ticker: str, range_str: str = "1mo") -> list:
                             'volume': int(volumes[i] or 0)
                         })
                     if len(bars) >= 5:
+                        dqm.record_source_event(src_id, True, (time.time() - t0) * 1000, None, cand)
                         return bars
-            except Exception:
+                    dqm.record_source_event(src_id, False, (time.time() - t0) * 1000, f"Insufficient bars ({len(bars)})", cand)
+            except Exception as exc:
+                dqm.record_source_event(src_id, False, (time.time() - t0) * 1000, str(exc), cand)
                 continue
 
     # Free Stooq daily CSV fallback
+    t0 = time.time()
     try:
         stooq_res = quant_brain_diagnostics._fetch_stooq_daily_bars(clean_ticker, safe_range)
         s_bars = []
@@ -910,9 +1032,11 @@ def fetch_historical_bars(ticker: str, range_str: str = "1mo") -> list:
                 'volume': int(b.get('volume') or 0)
             })
         if len(s_bars) >= 5:
+            dqm.record_source_event("stooq_free_csv", True, (time.time() - t0) * 1000, None, clean_ticker)
             return s_bars
-    except Exception:
-        pass
+        dqm.record_source_event("stooq_free_csv", False, (time.time() - t0) * 1000, f"Insufficient bars ({len(s_bars)})", clean_ticker)
+    except Exception as exc:
+        dqm.record_source_event("stooq_free_csv", False, (time.time() - t0) * 1000, str(exc), clean_ticker)
 
     # No synthetic fallback: return empty list when live historical candles are unavailable
     return []
@@ -1984,15 +2108,20 @@ class QuantLabFullPythonHandler(BaseHTTPRequestHandler):
                 batch_corrections[t] = continuous_correction_engine.correct_ticker_data(t)
             return self._send_json({"success": True, "corrections": batch_corrections})
 
-        # 2. Stock Quote (Live with Continuous Correction)
+        # 2. Stock Quote (Live with Continuous Correction — 503 if unavailable, never fake/mock)
         if path.startswith("/api/stock/quote/"):
             raw_ticker = urllib.parse.unquote(path.split("/")[-1]).strip().upper()
             quote = fetch_live_yahoo_quote(raw_ticker)
-            if float(quote.get("currentPrice") or 0) <= 0:
+            if float(quote.get("currentPrice") or 0) <= 0 or not quote.get("isLive", False):
                 resolved = _resolve_company_to_ticker(raw_ticker)
                 if resolved and resolved != raw_ticker:
                     quote = fetch_live_yahoo_quote(resolved)
-            return self._send_json({"type": "PRICE_UPDATE", **quote})
+            if float(quote.get("currentPrice") or 0) <= 0 or not quote.get("isLive", False):
+                return self._send_json(
+                    {"success": False, "type": "PRICE_UNAVAILABLE", **quote},
+                    status=503,
+                )
+            return self._send_json({"success": True, "type": "PRICE_UPDATE", **quote})
 
         # 2b. Full Live Asset Package (Live Spot Quote + Real Historical Daily Candles + EMAs)
         if path.startswith("/api/stock/live-data/"):
@@ -2099,7 +2228,7 @@ class QuantLabFullPythonHandler(BaseHTTPRequestHandler):
                             "changePercent": round(pct, 2),
                             "high": round(max(float(quote.get("high") or p_clean), p_clean), decimals),
                             "low": round(min(float(quote.get("low") or p_clean), p_clean), decimals),
-                            "volume": int(quote.get("volume") or 15000000),
+                            "volume": int(quote.get("volume") or 0),
                             "currency": curr,
                             "exchange": exch,
                             "latencyMs": int(quote.get("executionTimeMs") or 35),
@@ -2641,6 +2770,13 @@ class QuantLabFullPythonHandler(BaseHTTPRequestHandler):
             return self._send_json(continuous_learning_engine.get_state())
 
         # 21. Quantitative Brain Profile & Diagnostics
+        # 21. In-App Data Validation & Math Self-Check Endpoints
+        if path in ["/api/validation/health"]:
+            return self._send_json(dqm.get_source_health_report())
+
+        if path in ["/api/validation/checks"]:
+            return self._send_json(dqm.run_validation_self_checks())
+
         if path in ["/api/brain/profile"]:
             return self._send_json(continuous_learning_engine.get_brain_profile())
 
@@ -2778,25 +2914,37 @@ class QuantLabFullPythonHandler(BaseHTTPRequestHandler):
             chain = engine.generate_option_chain(spot=spot, days_to_expiry=days, base_vol=vol)
             return self._send_json({"success": True, "spot": spot, "chain": chain})
 
-        # 3. Strategy Backtesting (Real historical bars prioritized)
+        # 3. Strategy Backtesting (Real historical bars ONLY unless allowSimulation=True)
         if path in ["/api/backtest/run", "/api/backtest"]:
             capital = _clamp_num(payload.get("capital", 100000.0), 100000.0, 100.0, 100_000_000.0)
             strat = str(payload.get("strategy", "momentum_crossover"))[:64]
             ticker = str(payload.get("ticker", "SPY")).strip().upper()[:16] or "SPY"
+            allow_sim = bool(payload.get("allowSimulation", False))
 
             engine = BacktestEngine(initial_capital=capital)
             real_bars = fetch_historical_bars(ticker, "6mo")
             is_sim = False
             if real_bars and len(real_bars) >= 35:
                 bars = real_bars
-            else:
+            elif allow_sim:
                 is_sim = True
                 start_px = _clamp_num(payload.get("startPrice", 220.0), 220.0, 0.01, 1_000_000.0)
                 bars = engine.generate_synthetic_bars(ticker=ticker, start_price=start_px)
+            else:
+                return self._send_json(
+                    {
+                        "success": False,
+                        "ticker": ticker,
+                        "dataMode": "UNAVAILABLE",
+                        "error": f"Insufficient real historical bars for {ticker}. Retry later or explicitly enable simulation mode.",
+                    },
+                    status=502,
+                )
             res = engine.run_strategy(bars, strategy_type=strat)
             res["ticker"] = ticker
             res["isSimulatedBars"] = is_sim
-            res["dataSource"] = "Simulated Model Bars" if is_sim else "Yahoo Finance Historical OHLCV (6mo)"
+            res["dataMode"] = "SIMULATION" if is_sim else "BACKTEST"
+            res["dataSource"] = "Simulated Model Bars (Explicit)" if is_sim else "Yahoo Finance / Stooq Free Daily OHLCV (6mo)"
             return self._send_json(res)
 
         # 3b. SQLite Trade Ledger Endpoints

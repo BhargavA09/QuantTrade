@@ -179,7 +179,8 @@ export const TradingTerminalView: React.FC<TradingTerminalViewProps> = ({
   const [liveQuotesMap, setLiveQuotesMap] = useState<Record<string, any>>({});
   const [liveNews, setLiveNews] = useState<LiveNewsEvent[]>([]);
   const [isLoadingLive, setIsLoadingLive] = useState(false);
-  const [lastLiveSyncTime, setLastLiveSyncTime] = useState<string>('Live Connected');
+  const [liveLoadError, setLiveLoadError] = useState<string | null>(null);
+  const [lastLiveSyncTime, setLastLiveSyncTime] = useState<string>('Syncing…');
 
   // Continuous Data Correction Engine State
   const [correctionReport, setCorrectionReport] = useState<ContinuousCorrectionReport | null>(null);
@@ -334,17 +335,22 @@ export const TradingTerminalView: React.FC<TradingTerminalViewProps> = ({
     const cleanTarget = ticker.trim().toUpperCase();
     const reqId = ++liveFeedReqRef.current;
     setIsLoadingLive(true);
+    setLiveLoadError(null);
     try {
       // 1. Fetch real live candles & spot quote from backend
       const assetData = await fetchLiveAssetData(cleanTarget);
       if (reqId !== liveFeedReqRef.current) return;
-      if (assetData) {
+      if (assetData && Number(assetData.quote?.currentPrice) > 0 && assetData.dataMode !== 'UNAVAILABLE') {
         const resolvedSym = (assetData.ticker || assetData.quote?.ticker || cleanTarget).toUpperCase();
         setLiveAssetData({ ...assetData, ticker: resolvedSym });
         if (resolvedSym !== cleanTarget && cleanTarget === activeTickerRef.current) {
           onSelectTicker(resolvedSym);
         }
         setLastLiveSyncTime(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }));
+      } else {
+        setLiveAssetData(null);
+        setLiveLoadError(`Live price feed unavailable for ${cleanTarget}. No mock or previous-ticker price was substituted.`);
+        setLastLiveSyncTime('Unavailable');
       }
 
       // 2. Fetch real live news headlines for ticker from live RSS wires
@@ -358,8 +364,12 @@ export const TradingTerminalView: React.FC<TradingTerminalViewProps> = ({
       if (quotesData && Object.keys(quotesData).length > 0) {
         setLiveQuotesMap(prev => ({ ...prev, ...quotesData }));
       }
-    } catch (e) {
+    } catch (e: any) {
       console.warn('Error loading live market data:', e);
+      if (reqId === liveFeedReqRef.current) {
+        setLiveLoadError(e?.message || `Live price feed unavailable for ${cleanTarget}.`);
+        setLastLiveSyncTime('Unavailable');
+      }
     } finally {
       if (reqId === liveFeedReqRef.current) {
         setIsLoadingLive(false);
@@ -379,6 +389,7 @@ export const TradingTerminalView: React.FC<TradingTerminalViewProps> = ({
     setLiveAssetData(prev => (prev?.ticker?.toUpperCase() === cleanSym ? prev : null));
     setCorrectionReport(prev => (prev?.ticker?.toUpperCase() === cleanSym ? prev : null));
     setStreamingPriceTick(prev => (prev?.ticker?.toUpperCase() === cleanSym ? prev : null));
+    setLiveLoadError(null);
     setCorrectionHistory([]);
     setLiveNews([]);
     setLastLiveSyncTime('Syncing…');
@@ -501,6 +512,61 @@ export const TradingTerminalView: React.FC<TradingTerminalViewProps> = ({
     ].filter(v => v > 0);
     const rawLow = lowCandidates.length > 0 ? Math.min(...lowCandidates) : price;
 
+    const isCached = Boolean(
+      matchingAssetData?.isCached ||
+      matchingCorrection?.isCached ||
+      (!matchingTick && !matchingCorrection && !matchingAssetData && vaultQuote)
+    );
+    const cacheAgeSec = Number(matchingCorrection?.cacheAgeSec || matchingAssetData?.cacheAgeSec || 0);
+    const isStale = Boolean(
+      isCached ||
+      matchingCorrection?.isStale ||
+      matchingAssetData?.isStale ||
+      !networkHealth.isOnline
+    );
+    const staleReason =
+      matchingCorrection?.staleReason ||
+      matchingAssetData?.staleReason ||
+      (isCached ? 'Showing locally cached snapshot' : null);
+    const marketState =
+      matchingCorrection?.marketState ||
+      matchingAssetData?.marketState ||
+      (matchingAssetData?.quote as any)?.marketState ||
+      'UNKNOWN';
+    const exchangeTimezone =
+      matchingCorrection?.exchangeTimezone ||
+      matchingAssetData?.exchangeTimezone ||
+      (matchingAssetData?.quote as any)?.exchangeTimezone ||
+      'UTC';
+    const quoteTimestampUtc =
+      matchingTick?.timestamp ||
+      matchingCorrection?.quoteTimestampUtc ||
+      matchingCorrection?.timestamp ||
+      (matchingAssetData?.quote as any)?.quoteTimestampUtc ||
+      matchingAssetData?.exchangeTimestamp ||
+      null;
+    const sourceLabel = matchingTick?.source
+      ? matchingTick.source
+      : matchingCorrection?.brokerBacked || matchingAssetData?.brokerBacked
+        ? 'Alpaca IEX Live'
+        : matchingCorrection?.source || matchingAssetData?.quote?.source || (isCached ? 'Local Vault Cache' : 'Free Multi-Source Feed');
+    const dataMode: 'LIVE' | 'CACHED' | 'STALE' | 'UNAVAILABLE' =
+      price <= 0
+        ? 'UNAVAILABLE'
+        : isCached
+          ? 'CACHED'
+          : isStale
+            ? 'STALE'
+            : 'LIVE';
+    const currency =
+      matchingCorrection?.currency ||
+      (matchingAssetData?.quote as any)?.currency ||
+      'USD';
+    const exchange =
+      matchingCorrection?.exchange ||
+      (matchingAssetData?.quote as any)?.exchange ||
+      '';
+
     return {
       ticker: cleanSym,
       name,
@@ -516,10 +582,22 @@ export const TradingTerminalView: React.FC<TradingTerminalViewProps> = ({
       high: rawHigh > 0 ? rawHigh : price,
       low: rawLow > 0 ? rawLow : price,
       volume: matchingTick?.volume || matchingCorrection?.volume || liveQ?.volume || vaultQuote?.volume || 0,
-      isLive: Boolean(price > 0 && (matchingTick || matchingCorrection || matchingAssetData?.isLiveMarketData)),
+      isLive: Boolean(price > 0 && !isCached && (matchingTick || matchingCorrection?.isLive !== false || matchingAssetData?.isLiveMarketData)),
+      dataMode,
+      isCached,
+      cacheAgeSec,
+      isStale,
+      staleReason,
+      marketState,
+      exchangeTimezone,
+      quoteTimestampUtc,
+      sourceLabel,
+      currency,
+      exchange,
+      adjustedLabel: 'UNADJUSTED_SPOT',
       category: glob?.category || 'global_stock'
     };
-  }, [selectedTicker, liveAssetData, correctionReport, globalUniverse, streamingPriceTick, liveQuotesMap]);
+  }, [selectedTicker, liveAssetData, correctionReport, globalUniverse, streamingPriceTick, liveQuotesMap, networkHealth.isOnline]);
 
   // Currency symbol resolution based on international exchange ticker notation
   const getCurrencySymbol = useCallback((ticker: string): string => {
@@ -1664,7 +1742,9 @@ export const TradingTerminalView: React.FC<TradingTerminalViewProps> = ({
               <span className="text-xl font-bold text-white">
                 {currentPrice > 0
                   ? `${getCurrencySymbol(stockMeta.ticker)}${currentPrice.toFixed(currentPrice < 5 ? 3 : 2)}`
-                  : 'Syncing…'}
+                  : isLoadingLive
+                    ? 'Syncing…'
+                    : 'Unavailable'}
               </span>
               {currentPrice > 0 && (
                 <span className={`text-xs font-semibold flex items-center gap-0.5 ${stockMeta.change >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
@@ -1673,6 +1753,49 @@ export const TradingTerminalView: React.FC<TradingTerminalViewProps> = ({
                 </span>
               )}
             </div>
+          </div>
+
+          <div className="flex items-center gap-2.5 flex-wrap text-xs text-zinc-400 min-w-0 font-mono tabular-nums">
+            <span className={`px-1.5 py-0.5 rounded border text-[10px] font-bold ${
+              stockMeta.dataMode === 'LIVE'
+                ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
+                : stockMeta.dataMode === 'CACHED'
+                  ? 'bg-amber-500/15 border-amber-500/40 text-amber-300'
+                  : stockMeta.dataMode === 'STALE'
+                    ? 'bg-amber-500/15 border-amber-500/40 text-amber-300'
+                    : 'bg-rose-500/15 border-rose-500/40 text-rose-300'
+            }`}>
+              {stockMeta.dataMode === 'CACHED'
+                ? `CACHED (${stockMeta.cacheAgeSec}s ago)`
+                : stockMeta.dataMode === 'STALE'
+                  ? 'STALE'
+                  : stockMeta.dataMode}
+            </span>
+            <span className="text-zinc-300">{stockMeta.sourceLabel}</span>
+            <span aria-hidden="true">·</span>
+            <span className="text-zinc-400">Market: {stockMeta.marketState.replace(/_/g, ' ')}</span>
+            {stockMeta.exchange && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span className="text-zinc-400">{stockMeta.exchange} ({stockMeta.currency})</span>
+              </>
+            )}
+            <span aria-hidden="true">·</span>
+            <span className="text-zinc-500">Unadjusted Spot</span>
+            {stockMeta.quoteTimestampUtc && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span className="text-zinc-400">
+                  {(() => {
+                    const d = new Date(stockMeta.quoteTimestampUtc);
+                    return Number.isNaN(d.getTime())
+                      ? stockMeta.quoteTimestampUtc
+                      : `${d.toISOString().replace('T', ' ').slice(0, 19)} UTC`;
+                  })()}
+                  {stockMeta.exchangeTimezone && stockMeta.exchangeTimezone !== 'UTC' ? ` (${stockMeta.exchangeTimezone})` : ''}
+                </span>
+              </>
+            )}
           </div>
 
           <div className="flex items-center gap-3 flex-wrap text-xs text-zinc-400 min-w-0 font-mono tabular-nums">
@@ -1687,7 +1810,7 @@ export const TradingTerminalView: React.FC<TradingTerminalViewProps> = ({
                 className="hover:text-teal-300 transition-colors"
                 title="Open Multi-API Calibration view"
               >
-                {correctionReport ? `${correctionReport.sourcesCount} APIs reconciled` : 'Multi-API sync'} · {autoSyncSec > 0 ? `${syncCountdown}s` : 'Paused'}
+                {correctionReport ? `${correctionReport.sourcesCount} APIs reconciled` : 'Free multi-API sync'} · {autoSyncSec > 0 ? `${syncCountdown}s` : 'Paused'}
               </button>
             )}
             {stockMeta.bid > 0 && stockMeta.ask > 0 && (
@@ -1708,10 +1831,26 @@ export const TradingTerminalView: React.FC<TradingTerminalViewProps> = ({
               </>
             )}
             <span aria-hidden="true">·</span>
-            <span className={!networkHealth.isOnline ? 'text-amber-400' : 'text-emerald-400'}>
-              {!networkHealth.isOnline ? 'Offline Vault' : `Synced ${lastLiveSyncTime}`}
+            <span className={stockMeta.isStale ? 'text-amber-400' : 'text-emerald-400'}>
+              {!networkHealth.isOnline ? 'Offline Vault (Cached)' : stockMeta.staleReason ? stockMeta.staleReason : `Synced ${lastLiveSyncTime}`}
             </span>
           </div>
+
+          {liveLoadError && currentPrice <= 0 && !isLoadingLive && (
+            <div className="mt-2 p-3 rounded-xl bg-rose-950/40 border border-rose-500/40 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-rose-200">
+              <span>{liveLoadError}</span>
+              <button
+                type="button"
+                onClick={() => {
+                  loadLiveFeed(selectedTicker);
+                  loadContinuousCorrection(selectedTicker);
+                }}
+                className="px-3 py-1 rounded-lg bg-rose-600/80 hover:bg-rose-500 text-white font-semibold shrink-0 self-start sm:self-auto"
+              >
+                Retry Live Fetch
+              </button>
+            </div>
+          )}
         </div>
 
         {/* Live Refresh, Auto-Sync Interval & Popular Tickers */}

@@ -479,9 +479,9 @@ export const QuantAnalysisWorkspace: React.FC<QuantAnalysisWorkspaceProps> = ({
                     tone: 'text-white',
                   },
                   {
-                    label: 'Sharpe Ratio',
+                    label: `Sharpe (Rf ${(rfRate * 100).toFixed(2)}%, 252D)`,
                     value: fmtNum(diagData.performance.sharpeRatio),
-                    sub: `Omega ${fmtNum(diagData.performance.omegaRatio)}`,
+                    sub: `Omega ${fmtNum(diagData.performance.omegaRatio)} · Historical`,
                     tone: diagData.performance.sharpeRatio >= 1 ? 'text-emerald-400' : 'text-zinc-100',
                   },
                   {
@@ -672,7 +672,10 @@ export const QuantAnalysisWorkspace: React.FC<QuantAnalysisWorkspaceProps> = ({
                 {/* Tail Risk Moments & Histogram */}
                 <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-4 sm:p-5 flex flex-col justify-between">
                   <div>
-                    <h3 className="text-sm font-semibold text-white mb-3">Tail Risk & Return Distribution</h3>
+                    <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+                      <h3 className="text-sm font-semibold text-white">Tail Risk &amp; Return Distribution</h3>
+                      <span className="text-[10px] font-mono text-zinc-400">1D Horizon · Historical &amp; CF-Parametric</span>
+                    </div>
                     <div className="grid grid-cols-2 gap-x-4 gap-y-2 text-xs font-mono tabular-nums mb-4 pb-3 border-b border-zinc-800">
                       <div className="flex justify-between">
                         <span className="text-zinc-400 font-sans">Hist VaR 95%</span>
@@ -825,11 +828,19 @@ export const QuantAnalysisWorkspace: React.FC<QuantAnalysisWorkspaceProps> = ({
               </div>
 
               <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-4 sm:p-5">
-                <div className="flex items-center justify-between mb-3">
-                  <div>
-                    <h2 className="text-sm font-semibold text-white">Cumulative Equity Curve vs SPY ($100,000 Initial)</h2>
+                <div className="flex flex-wrap items-start justify-between gap-2 mb-3">
+                  <div className="space-y-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-500/40 text-amber-300 text-[10px] font-mono font-bold">
+                        BACKTEST (NOT LIVE)
+                      </span>
+                      <h2 className="text-sm font-semibold text-white">Cumulative Equity Curve vs SPY ($100,000 Initial)</h2>
+                    </div>
                     <p className="text-xs text-zinc-400 font-mono">
-                      {btData.dataSource} · {btData.barsAnalyzed} sessions · Friction {btCommissionBps} bps
+                      {btData.dataSource} · {btData.barsAnalyzed} sessions · Friction {(btData as any).commissionBps ?? btCommissionBps} bps fee + {(btData as any).slippageBps ?? 5} bps slippage · Rf {(rfRate * 100).toFixed(2)}% (252D)
+                    </p>
+                    <p className="text-[11px] text-zinc-500">
+                      Signals evaluate on bar t−1 close and execute at bar t open to prevent same-bar look-ahead bias. Single-ticker backtests remain subject to survivorship bias and overfitting risk — past simulated results do not guarantee future performance.
                     </p>
                   </div>
                 </div>
@@ -974,7 +985,12 @@ export const QuantAnalysisWorkspace: React.FC<QuantAnalysisWorkspaceProps> = ({
           <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-4 sm:p-5 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
-                <h2 className="text-sm font-semibold text-white">Merton Jump-Diffusion Tail Simulator ({selectedTicker})</h2>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="px-1.5 py-0.5 rounded bg-indigo-500/20 border border-indigo-500/40 text-indigo-300 text-[10px] font-mono font-bold">
+                    SIMULATION
+                  </span>
+                  <h2 className="text-sm font-semibold text-white">Merton Jump-Diffusion Tail Simulator ({selectedTicker})</h2>
+                </div>
                 <p className="text-xs text-zinc-400">
                   {mcData?.calibratedParams
                     ? `Calibrated from 1Y returns: σ ${(mcData.calibratedParams.annualVol * 100).toFixed(1)}% · μ ${(mcData.calibratedParams.annualDrift * 100).toFixed(1)}% · λ ${mcData.calibratedParams.jumpLambda}/yr`

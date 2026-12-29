@@ -28,6 +28,22 @@ import urllib.parse
 import urllib.request
 from typing import Any, Dict, List, Optional, Tuple
 
+try:
+    from python import data_quality_and_math as _dqm
+except Exception:
+    try:
+        import data_quality_and_math as _dqm  # type: ignore
+    except Exception:
+        _dqm = None
+
+
+def _record_dqm_event(source_id: str, ok: bool, latency_ms: float = 0.0, error_msg: Optional[str] = None, symbol: Optional[str] = None) -> None:
+    if _dqm is not None:
+        try:
+            _dqm.record_source_event(source_id, ok, latency_ms, error_msg, symbol)
+        except Exception:
+            pass
+
 TICKER_RE = re.compile(r"^[A-Z0-9][A-Z0-9.\-^=]{0,11}$")
 DEFAULT_CACHE_TTL_SEC = 120.0
 DEFAULT_HTTP_TIMEOUT_SEC = 6.0
@@ -271,6 +287,8 @@ def _parse_stooq_csv(csv_text: str, range_str: str = "1y") -> List[Dict[str, Any
 
 
 def _fetch_yahoo_bars(sym: str, rng: str, host: str, source_label: str) -> Dict[str, Any]:
+    src_id = "yahoo_v8_query2" if "query2" in host else "yahoo_v8_primary"
+    t0 = time.time()
     encoded_sym = urllib.parse.quote(sym, safe="")
     url = f"https://{host}/v8/finance/chart/{encoded_sym}?interval=1d&range={rng}"
     req = urllib.request.Request(
@@ -284,17 +302,21 @@ def _fetch_yahoo_bars(sym: str, rng: str, host: str, source_label: str) -> Dict[
         with urllib.request.urlopen(req, timeout=DEFAULT_HTTP_TIMEOUT_SEC) as resp:
             raw = _read_bounded_utf8(resp)
     except urllib.error.HTTPError as e:
+        _record_dqm_event(src_id, False, (time.time() - t0) * 1000, f"HTTP {e.code}", sym)
         raise RuntimeError(f"Yahoo chart API ({host}) HTTP {e.code} for {sym}") from e
     except Exception as e:
+        _record_dqm_event(src_id, False, (time.time() - t0) * 1000, str(e), sym)
         raise RuntimeError(f"Failed to fetch OHLCV bars from {host} for {sym}: {e}") from e
 
     payload = json.loads(raw)
     chart = payload.get("chart") or {}
     if chart.get("error"):
         err_msg = chart["error"].get("description") or str(chart["error"])
+        _record_dqm_event(src_id, False, (time.time() - t0) * 1000, err_msg, sym)
         raise RuntimeError(f"Yahoo chart error ({host}) for {sym}: {err_msg}")
     results = chart.get("result") or []
     if not results:
+        _record_dqm_event(src_id, False, (time.time() - t0) * 1000, "Empty result", sym)
         raise RuntimeError(f"No historical bar data returned from {host} for {sym}")
 
     r0 = results[0]
@@ -330,8 +352,10 @@ def _fetch_yahoo_bars(sym: str, rng: str, host: str, source_label: str) -> Dict[
     raw_bars = [by_date[d] for d in sorted(by_date.keys())]
     cleaned_bars, cleaned_count = _clean_bars(raw_bars)
     if len(cleaned_bars) < 20:
+        _record_dqm_event(src_id, False, (time.time() - t0) * 1000, f"Insufficient bars ({len(cleaned_bars)})", sym)
         raise RuntimeError(f"Insufficient valid daily bars from {host} for {sym} ({len(cleaned_bars)})")
 
+    _record_dqm_event(src_id, True, (time.time() - t0) * 1000, None, sym)
     meta = r0.get("meta") or {}
     live_price = _safe_float(meta.get("regularMarketPrice"))
     return {
@@ -349,6 +373,7 @@ def _fetch_yahoo_bars(sym: str, rng: str, host: str, source_label: str) -> Dict[
 
 
 def _fetch_stooq_daily_bars(sym: str, rng: str) -> Dict[str, Any]:
+    t0 = time.time()
     stooq_sym = _to_stooq_symbol(sym)
     if not stooq_sym:
         raise RuntimeError(f"Stooq fallback does not support symbol {sym}")
@@ -365,15 +390,19 @@ def _fetch_stooq_daily_bars(sym: str, rng: str) -> Dict[str, Any]:
         with urllib.request.urlopen(req, timeout=DEFAULT_HTTP_TIMEOUT_SEC) as resp:
             csv_text = _read_bounded_utf8(resp)
     except urllib.error.HTTPError as e:
+        _record_dqm_event("stooq_free_csv", False, (time.time() - t0) * 1000, f"HTTP {e.code}", sym)
         raise RuntimeError(f"Stooq CSV HTTP {e.code} for {sym}") from e
     except Exception as e:
+        _record_dqm_event("stooq_free_csv", False, (time.time() - t0) * 1000, str(e), sym)
         raise RuntimeError(f"Failed to fetch Stooq CSV for {sym}: {e}") from e
 
     raw_bars = _parse_stooq_csv(csv_text, rng)
     cleaned_bars, cleaned_count = _clean_bars(raw_bars)
     if len(cleaned_bars) < 20:
+        _record_dqm_event("stooq_free_csv", False, (time.time() - t0) * 1000, f"Insufficient bars ({len(cleaned_bars)})", sym)
         raise RuntimeError(f"Insufficient valid Stooq daily bars for {sym} ({len(cleaned_bars)})")
 
+    _record_dqm_event("stooq_free_csv", True, (time.time() - t0) * 1000, None, sym)
     return {
         "symbol": sym,
         "currency": "USD" if stooq_sym.endswith(".us") else "",
@@ -1031,27 +1060,46 @@ def compute_risk_metrics(
     ann_ex = mu_ex * periods_per_year
     calmar = (ann_ex / max_dd_dec) if max_dd_dec > 1e-6 else 0.0
 
-    # Continuous-time Kelly: f = mu_excess / sigma^2 (annualized units)
+    # Continuous-time Kelly: f = mu_excess / sigma^2 (annualized units), hard-capped & drawdown-guarded
     ann_var = max(sd_ex * sd_ex * periods_per_year, 1e-8)
     raw_kelly = ann_ex / ann_var
-    kelly_clamped = max(0.0, min(3.0, raw_kelly))
+    kelly_clamped = max(0.0, min(1.0, raw_kelly))
     half_kelly = kelly_clamped * 0.5
+    hard_cap = 0.20
+    cur_dd_pct = float(dd_stats["current_drawdown_pct"])
+    dd_guard_limit = 15.0
+    dd_scale = max(0.0, 1.0 - (cur_dd_pct / dd_guard_limit))
+    kelly_guarded = min(hard_cap, kelly_clamped * 0.25) * dd_scale
 
-    var95 = var_cov_var(portfolio_value, 0.95, mu_raw, sd_raw)
-    var99 = var_cov_var(portfolio_value, 0.99, mu_raw, sd_raw)
+    var95_param = var_cov_var(portfolio_value, 0.95, mu_raw, sd_raw)
+    var99_param = var_cov_var(portfolio_value, 0.99, mu_raw, sd_raw)
+    sorted_rets = sorted(returns)
+    q95_idx = max(0, int(math.floor(0.05 * (len(sorted_rets) - 1))))
+    q99_idx = max(0, int(math.floor(0.01 * (len(sorted_rets) - 1))))
+    var95_hist = max(0.0, -sorted_rets[q95_idx] * portfolio_value)
+    var99_hist = max(0.0, -sorted_rets[q99_idx] * portfolio_value)
 
     return {
         "annualized_return_pct": round(ann_ret * 100.0, 2),
         "annualized_vol_pct": round(ann_vol * 100.0, 2),
         "sharpe": round(sharpe, 3),
+        "sharpe_risk_free_rate_pct": round(annual_rf * 100.0, 2),
+        "sharpe_periods_per_year": periods_per_year,
         "sortino": round(sortino, 3),
         "calmar": round(calmar, 3),
         "kelly_fraction": round(kelly_clamped, 3),
         "half_kelly_fraction": round(half_kelly, 3),
-        "var_95_dollar": round(var95, 2),
-        "var_99_dollar": round(var99, 2),
-        "var_95_pct": round((var95 / portfolio_value) * 100.0, 2) if portfolio_value > 0 else 0.0,
-        "var_99_pct": round((var99 / portfolio_value) * 100.0, 2) if portfolio_value > 0 else 0.0,
+        "kelly_hard_cap": hard_cap,
+        "kelly_drawdown_guarded": round(kelly_guarded, 3),
+        "kelly_drawdown_guard_limit_pct": dd_guard_limit,
+        "var_method": "Parametric Normal (1D) + Historical Empirical Percentile (1D)",
+        "var_horizon_days": 1,
+        "var_95_dollar": round(var95_param, 2),
+        "var_99_dollar": round(var99_param, 2),
+        "var_95_hist_dollar": round(var95_hist, 2),
+        "var_99_hist_dollar": round(var99_hist, 2),
+        "var_95_pct": round((var95_param / portfolio_value) * 100.0, 2) if portfolio_value > 0 else 0.0,
+        "var_99_pct": round((var99_param / portfolio_value) * 100.0, 2) if portfolio_value > 0 else 0.0,
         "max_drawdown_pct": dd_stats["max_drawdown_pct"],
         "max_drawdown_duration": dd_stats["max_drawdown_duration"],
         "current_drawdown_pct": dd_stats["current_drawdown_pct"],
@@ -1104,6 +1152,8 @@ def analyze_ticker(
         "cleaned_count": data["cleaned_count"],
         "cached": data["cached"],
         "source": data["source"],
+        "data_mode": "BACKTEST",
+        "adjusted_label": "SPLIT_DIV_ADJUSTED" if "yahoo" in str(data["source"]) else "UNADJUSTED_EOD",
         "indicators": {
             "sma20": round(sma20, 4),
             "sma50": round(sma50, 4),
@@ -1116,4 +1166,5 @@ def analyze_ticker(
         "forecaster": forecaster,
         "risk": risk,
         "recommended_strategy": recommended_strategy,
+        "disclaimer": "Historical statistical diagnostic (not live performance or financial advice).",
     }

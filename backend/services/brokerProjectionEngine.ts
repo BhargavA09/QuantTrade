@@ -265,6 +265,15 @@ function runCalibratedMonteCarlo(params: {
   const profitCount = finalSorted.filter((p) => p > spot).length;
   const probProfitPct = Number(((profitCount / finalSorted.length) * 100).toFixed(1));
 
+  const probGain10Pct = Number(
+    ((finalSorted.filter((p) => p >= spot * 1.1).length / finalSorted.length) * 100).toFixed(1)
+  );
+  const probLoss10Pct = Number(
+    ((finalSorted.filter((p) => p <= spot * 0.9).length / finalSorted.length) * 100).toFixed(1)
+  );
+  const p25Final = roundPrice(quantile(finalSorted, 0.25), spot);
+  const p75Final = roundPrice(quantile(finalSorted, 0.75), spot);
+
   const returnPcts = finalSorted.map((p) => ((p - spot) / Math.max(0.0001, spot)) * 100);
   const tailCut = Math.max(1, Math.floor(returnPcts.length * 0.05));
   const var95Pct = Number(quantile(returnPcts, 0.05).toFixed(2));
@@ -273,14 +282,30 @@ function runCalibratedMonteCarlo(params: {
   );
 
   return {
+    dataMode: "SIMULATION",
+    mcSeed: seed >>> 0,
+    paths: numSimulations,
     daysAhead,
+    horizonDays: daysAhead,
     expectedPriceMedian: medianTarget,
     expectedReturnPct: Number((((medianTarget - spot) / Math.max(0.0001, spot)) * 100).toFixed(2)),
     probProfitPct,
+    probAboveSpot: probProfitPct,
+    probGain10Pct,
+    probLoss10Pct,
+    varConfidencePct: 95,
+    varMethod: "SIMULATED_TERMINAL_QUANTILE",
     var95Pct,
     cvar95Pct,
     targetHigh95: targetHigh,
     targetLow95: targetLow,
+    percentiles: {
+      p5: targetLow,
+      p25: p25Final,
+      p50: medianTarget,
+      p75: p75Final,
+      p95: targetHigh,
+    },
     timeline: Array.from({ length: daysAhead }, (_, i) => i + 1),
     percentileFan,
     samplePaths,
@@ -355,9 +380,14 @@ export async function handleBrokerFirstLiveData(
   }
 
   const enrichedBars = computeBarTechnicals(baseBars);
+  const liveDataAvailable = liveSpot > 0 && (Boolean(brokerSnap) || pyQuote.isLive !== false);
+  const dataMode = liveDataAvailable
+    ? (brokerSnap || pyQuote.dataMode === "LIVE" ? "LIVE" : (pyQuote.isCached ? "CACHED" : "LIVE"))
+    : "UNAVAILABLE";
 
   return res.json({
     ticker,
+    dataMode,
     quote: {
       ticker,
       currentPrice: liveSpot,
@@ -372,14 +402,27 @@ export async function handleBrokerFirstLiveData(
       ask: brokerSnap?.ask || 0,
       spreadBps: brokerSnap?.spreadBps || 0,
       vwap: brokerSnap?.vwap || liveSpot,
-      source: brokerSnap ? "Alpaca IEX Live" : pyQuote.source || "Multi-Source Consensus",
-      timestamp: brokerSnap?.timestamp || pyQuote.timestamp || new Date().toISOString(),
+      source: brokerSnap ? "Alpaca IEX Live" : pyQuote.source || "Free Multi-Source Consensus",
+      timestamp: brokerSnap?.timestamp || pyQuote.quoteTimestampUtc || pyQuote.timestamp || new Date().toISOString(),
+      quoteTimestampUtc: brokerSnap?.timestamp || pyQuote.quoteTimestampUtc || pyQuote.timestamp || null,
+      exchangeTimezone: brokerSnap ? "UTC" : (pyQuote.exchangeTimezone || "UTC"),
+      marketState: brokerSnap ? (pyQuote.marketState || "OPEN") : (pyQuote.marketState || "UNKNOWN"),
+      dataAgeSec: brokerSnap ? 0 : (typeof pyQuote.dataAgeSec === "number" ? pyQuote.dataAgeSec : null),
+      isCached: brokerSnap ? false : Boolean(pyQuote.isCached),
+      cacheAgeSec: brokerSnap ? 0 : Number(pyQuote.cacheAgeSec || 0),
+      isStale: brokerSnap ? false : Boolean(pyQuote.isStale),
+      staleReason: brokerSnap ? null : (pyQuote.staleReason || null),
+      adjustedLabel: pyQuote.adjustedLabel || "UNADJUSTED_SPOT",
+      currency: pyQuote.currency || "USD",
+      exchange: brokerSnap ? "IEX" : (pyQuote.exchange || ""),
+      isLive: liveDataAvailable,
+      dataMode,
     },
     bars: enrichedBars,
     brokerBacked: Boolean(brokerSnap),
     historyAvailable: enrichedBars.length > 0,
-    isLiveMarketData: liveSpot > 0 && enrichedBars.length > 0,
-    exchangeTimestamp: brokerSnap?.timestamp || pyData?.exchangeTimestamp || new Date().toISOString(),
+    isLiveMarketData: liveDataAvailable && enrichedBars.length > 0,
+    exchangeTimestamp: brokerSnap?.timestamp || pyQuote.quoteTimestampUtc || pyData?.exchangeTimestamp || new Date().toISOString(),
   });
 }
 
@@ -537,11 +580,25 @@ export async function handleBrokerFirstProjection(
       : Array.isArray(searchRes.data?.quotes)
         ? searchRes.data.quotes
         : [];
-    const equityMatch = list.find((it) =>
+    const qUpper = q.trim().toUpperCase();
+    const qTokens = qUpper.split(/[^A-Z0-9]+/).filter((t) => t.length >= 3);
+    const pool = list.filter((it) =>
       ["EQUITY", "ETF", "INDEX", "CRYPTOCURRENCY"].includes(String(it?.quoteType || "EQUITY").toUpperCase())
     );
-    const bestSym = String((equityMatch || list[0])?.symbol || (equityMatch || list[0])?.ticker || "").trim().toUpperCase();
-    return bestSym || null;
+    for (const it of pool.length > 0 ? pool : list) {
+      const sym = String(it?.symbol || it?.ticker || "").trim().toUpperCase();
+      const nameU = String(it?.name || it?.shortName || it?.longName || "").trim().toUpperCase();
+      const mType = String(it?.matchType || "").toUpperCase();
+      const mScore = Number(it?.matchScore || 0);
+      if (!sym) continue;
+      const isStrongAlias = ["TYPO_FIX", "EXACT_ALIAS", "EXACT_SYMBOL"].includes(mType) && mScore >= 90;
+      const isExactSym = sym === qUpper || sym.split(".")[0] === qUpper;
+      const isNameMatch = qTokens.length > 0 && qTokens.every((tok) => nameU.includes(tok) || sym.includes(tok));
+      if (isStrongAlias || isExactSym || isNameMatch) {
+        return sym;
+      }
+    }
+    return null;
   };
 
   // Pre-resolve probable company names / phrases / long typos before hitting quote/history APIs
@@ -554,11 +611,15 @@ export async function handleBrokerFirstProjection(
 
   let [brokerSnap, brokerBars, brokerPos, pyHistory, pyQuote, pyInsider, pyNews] = await loadForTicker(ticker);
 
+  const extractLiveSpot = (snap: any, qObj: any): number => {
+    if (snap?.price && Number.isFinite(snap.price) && snap.price > 0) return Number(snap.price);
+    if (!qObj || qObj.isLive === false || qObj.dataMode === "UNAVAILABLE") return 0;
+    const candidate = Number(qObj?.currentPrice || qObj?.price || 0);
+    return Number.isFinite(candidate) && candidate > 0 ? candidate : 0;
+  };
+
   let pyQData = pyQuote.status < 400 ? pyQuote.data : {};
-  let spot =
-    brokerSnap?.price && brokerSnap.price > 0
-      ? brokerSnap.price
-      : Number(pyQData?.currentPrice || pyQData?.price || 0);
+  let spot = extractLiveSpot(brokerSnap, pyQData);
 
   // If query returned no live price, auto-resolve to primary equity symbol via fast metadata search
   if (!(spot > 0)) {
@@ -567,20 +628,19 @@ export async function handleBrokerFirstProjection(
       ticker = bestSym;
       [brokerSnap, brokerBars, brokerPos, pyHistory, pyQuote, pyInsider, pyNews] = await loadForTicker(ticker);
       pyQData = pyQuote.status < 400 ? pyQuote.data : {};
-      spot =
-        brokerSnap?.price && brokerSnap.price > 0
-          ? brokerSnap.price
-          : Number(pyQData?.currentPrice || pyQData?.price || 0);
+      spot = extractLiveSpot(brokerSnap, pyQData);
     }
   } else if (pyQData?.ticker && String(pyQData.ticker).toUpperCase() !== ticker) {
     ticker = String(pyQData.ticker).toUpperCase();
   }
 
   if (!(spot > 0)) {
-    return res.status(502).json({
+    return res.status(503).json({
       success: false,
       ticker,
-      error: `Live price feed unavailable for ${ticker}.`,
+      dataMode: "UNAVAILABLE",
+      isLive: false,
+      error: `Live price feed unavailable for ${ticker}. No mock or previous-ticker price was substituted.`,
     });
   }
 
@@ -738,31 +798,52 @@ export async function handleBrokerFirstProjection(
       }
     : null;
 
+  // Illustrative recurring event categories only — never fabricate specific dates or volatility multipliers
   const catalysts = [
-    { event: "Quarterly Earnings & Guidance Release", timeframe: "Next 18-35 Days", impactRating: "HIGH", expectedVolExpansion: `+${Math.round(calibratedAnnualVol * 120)}%` },
-    { event: "Monthly Options Expiration (OpEx)", timeframe: "Third Friday", impactRating: "MEDIUM", expectedVolExpansion: `+${Math.round(metrics.atrPct * 6)}%` },
-    { event: "FOMC Rate & Macro Liquidity Print", timeframe: "Bi-Monthly Cycle", impactRating: "HIGH", expectedVolExpansion: "+22%" },
-    { event: "SEC Form 4 / 13F Disclosure Cycle", timeframe: "Rolling 48h Window", impactRating: "MEDIUM", expectedVolExpansion: "+11%" },
+    { event: "Quarterly Earnings & Guidance Cycle", timeframe: "Varies by issuer", impactRating: "HIGH", expectedVolExpansion: "Check options IV (illustrative)", isIllustrative: true },
+    { event: "Monthly Options Expiration (OpEx)", timeframe: "3rd Friday monthly", impactRating: "MEDIUM", expectedVolExpansion: "Event-dependent (illustrative)", isIllustrative: true },
+    { event: "Central Bank / Macro Rate Releases", timeframe: "Scheduled macro calendar", impactRating: "HIGH", expectedVolExpansion: "Regime-dependent (illustrative)", isIllustrative: true },
+    { event: "SEC Form 4 / 13F Disclosure Filings", timeframe: "Ongoing regulatory filings", impactRating: "MEDIUM", expectedVolExpansion: "Filing-dependent (illustrative)", isIllustrative: true },
   ];
+
+  const quoteMeta = {
+    source: brokerSnap ? "Alpaca Broker IEX Live" : pyQData?.source || "Free Multi-Source Consensus",
+    dataMode: brokerSnap ? "LIVE" : (pyQData?.dataMode || (pyQData?.isCached ? "CACHED" : "LIVE")),
+    timestampUtc: brokerSnap?.timestamp || pyQData?.quoteTimestampUtc || pyQData?.timestamp || new Date().toISOString(),
+    exchangeTimezone: brokerSnap ? "UTC" : (pyQData?.exchangeTimezone || "UTC"),
+    marketState: brokerSnap ? (pyQData?.marketState || "OPEN") : (pyQData?.marketState || "UNKNOWN"),
+    dataAgeSec: brokerSnap ? 0 : (typeof pyQData?.dataAgeSec === "number" ? pyQData.dataAgeSec : null),
+    isStale: brokerSnap ? false : Boolean(pyQData?.isStale),
+    staleReason: brokerSnap ? null : (pyQData?.staleReason || null),
+    isCached: brokerSnap ? false : Boolean(pyQData?.isCached),
+    cacheAgeSec: brokerSnap ? 0 : Number(pyQData?.cacheAgeSec || 0),
+    currency: pyQData?.currency || "USD",
+    exchange: brokerSnap ? "IEX" : (pyQData?.exchange || ""),
+    adjustedLabel: pyQData?.adjustedLabel || "UNADJUSTED_SPOT",
+  };
 
   return res.json({
     success: true,
+    dataMode: "SIMULATION",
     ticker,
-    companyName: pyQData?.companyName || `${ticker} Corp.`,
+    companyName: pyQData?.companyName || `${ticker}`,
     currentPrice: roundPrice(spot, spot),
     previousClose: brokerSnap?.previousClose || Number(pyQData?.previousClose || spot),
     change: brokerSnap?.change ?? Number(pyQData?.change || 0),
     changePercent: brokerSnap?.changePercent ?? Number(pyQData?.changePercent || 0),
+    quoteMeta,
     newsCount: newsEvents.length,
     newsEvents,
     insiderIntelligence: insiderData,
     monteCarloProjection: mcSim,
     scenarioOverview,
     catalysts,
+    probabilityNote: "Scenario percentages (Base/Bull/Bear) are heuristic regime weights, not calibrated probabilities. Empirical simulated tail frequencies (probAboveSpot, probGain10Pct, probLoss10Pct) come from the seeded 1,000-path distribution.",
+    disclaimer: "Educational and informational only — not financial advice. Projections are probabilistic estimates derived from historical volatility and seeded simulation, not guarantees of future returns.",
     calibration: {
       brokerConnected: Boolean(creds),
       brokerActiveForSymbol: Boolean(brokerSnap),
-      dataSource: brokerSnap ? "Alpaca Broker IEX Live" : pyQData?.source || "Multi-Source Consensus",
+      dataSource: quoteMeta.source,
       barsSource,
       historicalBarCount: metrics.barCount,
       realizedVolAnnualPct: Number((metrics.realizedVolAnnual * 100).toFixed(2)),
@@ -778,6 +859,8 @@ export async function handleBrokerFirstProjection(
       vwap: brokerSnap?.vwap || spot,
       reliabilityScore,
       simulationsCount: 1000,
+      mcSeed: mcSim.mcSeed,
+      dataMode: "SIMULATION",
     },
     brokerPosition: brokerPositionSummary,
     executionTimestamp: new Date().toISOString(),

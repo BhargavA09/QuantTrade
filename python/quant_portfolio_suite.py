@@ -267,11 +267,13 @@ def run_momentum_backtest(
     initial_capital: float = 100000.0,
     stop_loss_pct: float = 4.0,
     take_profit_pct: float = 12.0,
-    commission_bps: float = 5.0
+    commission_bps: float = 5.0,
+    slippage_bps: float = 5.0
 ) -> Dict[str, Any]:
     """
-    Event-driven strategy backtest over real 1-year Yahoo Finance daily OHLCV bars
-    with slippage/commission friction, stops, and quantitative risk-adjusted ratios.
+    Event-driven strategy backtest over real 1-year free daily OHLCV bars.
+    Signals computed strictly at bar i-1 close execute at bar i OPEN + commission + slippage
+    to prevent same-bar look-ahead bias.
     """
     clean_ticker = _validate_ticker(ticker)
     lookback_days = max(5, min(120, int(lookback_days)))
@@ -338,38 +340,43 @@ def run_momentum_backtest(
     bench_start = bench_prices[0] if bench_prices[0] > 0 else 1.0
     bench_shares = initial_capital / bench_start
     warmup = max(20, min(long_window, len(prices) // 4))
+    opens = [round(float(b.get("open") or b["close"]), 4) for b in bars]
+    total_friction_bps = max(0.0, float(commission_bps)) + max(0.0, float(slippage_bps))
 
     for i in range(len(prices)):
         p = prices[i]
+        fill_base = opens[i] if opens[i] > 0 else p
         date_str = dates[i]
-        sma_s = short_ma[i]
-        sma_l = long_ma[i]
         bench_values.append(round(bench_shares * bench_prices[i], 2))
 
-        if shares == 0 and i >= warmup:
+        # Signals strictly use prior bar (i - 1) closed values to prevent look-ahead bias
+        prev_idx = i - 1
+        if shares == 0 and prev_idx >= warmup:
             enter_long = False
             entry_reason = ""
+            p_prev = prices[prev_idx]
+            sma_s_prev = short_ma[prev_idx]
+            sma_l_prev = long_ma[prev_idx]
             if signal_type == "rsi_momentum":
-                if rsi_14[i] < 35.0 and rsi_14[i - 1] >= 35.0:
+                if prev_idx >= 1 and rsi_14[prev_idx] < 35.0 and rsi_14[prev_idx - 1] >= 35.0:
                     enter_long = True
-                    entry_reason = f"RSI(14) Mean Reversion Cross (<35: {rsi_14[i]:.1f})"
+                    entry_reason = f"RSI(14) Mean Reversion Cross (<35: {rsi_14[prev_idx]:.1f}, next-bar open)"
             elif signal_type == "bollinger":
-                if p < bb_lower[i]:
+                if p_prev < bb_lower[prev_idx]:
                     enter_long = True
-                    entry_reason = f"Bollinger Lower Band Deviation (Price ${p:.2f} < BB ${bb_lower[i]:.2f})"
+                    entry_reason = f"Bollinger Lower Band (${p_prev:.2f} < ${bb_lower[prev_idx]:.2f}, next-bar open)"
             elif signal_type == "breakout":
-                rolling_high = max(prices[max(0, i - short_window):i])
-                if p > rolling_high:
+                rolling_high = max(prices[max(0, prev_idx - short_window):prev_idx]) if prev_idx > 0 else p_prev
+                if p_prev > rolling_high:
                     enter_long = True
-                    entry_reason = f"{short_window}D Donchian Channel Breakout (> ${rolling_high:.2f})"
+                    entry_reason = f"{short_window}D Donchian Breakout (> ${rolling_high:.2f}, next-bar open)"
             else:  # sma_cross
-                if sma_s > sma_l and short_ma[i - 1] <= long_ma[i - 1]:
+                if prev_idx >= 1 and sma_s_prev > sma_l_prev and short_ma[prev_idx - 1] <= long_ma[prev_idx - 1]:
                     enter_long = True
-                    entry_reason = f"Golden Cross: SMA({short_window}) ${sma_s:.2f} > SMA({long_window}) ${sma_l:.2f}"
+                    entry_reason = f"Golden Cross SMA({short_window}) > SMA({long_window}) (next-bar open)"
 
             if enter_long:
-                cost_fee = p * (commission_bps / 10000.0)
-                effective_price = p + cost_fee
+                effective_price = fill_base * (1.0 + total_friction_bps / 10000.0)
                 shares_to_buy = int(cash / effective_price)
                 if shares_to_buy > 0:
                     shares = shares_to_buy
@@ -385,46 +392,49 @@ def run_momentum_backtest(
                         "capital": round(cash + shares * p, 2),
                         "reason": entry_reason,
                     })
-        elif shares > 0:
-            highest_close_in_trade = max(highest_close_in_trade, p)
-            pct_change = ((p - entry_price) / entry_price) * 100.0
+        elif shares > 0 and prev_idx >= 1:
+            p_prev = prices[prev_idx]
+            highest_close_in_trade = max(highest_close_in_trade, p_prev)
+            pct_change = ((p_prev - entry_price) / entry_price) * 100.0
             should_exit = False
             exit_reason = ""
 
             if pct_change <= -stop_loss_pct:
                 should_exit = True
-                exit_reason = f"Stop Loss Triggered (-{stop_loss_pct:.1f}%)"
+                exit_reason = f"Stop Loss Triggered (-{stop_loss_pct:.1f}%, next-bar open)"
             elif pct_change >= take_profit_pct:
                 should_exit = True
-                exit_reason = f"Take Profit Reached (+{take_profit_pct:.1f}%)"
-            elif signal_type == "rsi_momentum" and rsi_14[i] > 68.0:
+                exit_reason = f"Take Profit Reached (+{take_profit_pct:.1f}%, next-bar open)"
+            elif signal_type == "rsi_momentum" and rsi_14[prev_idx] > 68.0:
                 should_exit = True
-                exit_reason = f"RSI Overbought Exit ({rsi_14[i]:.1f} > 68)"
-            elif signal_type == "bollinger" and p >= sma_s:
+                exit_reason = f"RSI Overbought Exit ({rsi_14[prev_idx]:.1f} > 68, next-bar open)"
+            elif signal_type == "bollinger" and p_prev >= short_ma[prev_idx]:
                 should_exit = True
                 exit_reason = f"Mean Reversion Target SMA({short_window}) Reached"
             elif signal_type == "breakout":
-                rolling_low = min(prices[max(0, i - max(5, short_window // 2)):i])
-                if p < rolling_low:
+                rolling_low = min(prices[max(0, prev_idx - max(5, short_window // 2)):prev_idx])
+                if p_prev < rolling_low:
                     should_exit = True
-                    exit_reason = f"Channel Trailing Exit (< ${rolling_low:.2f})"
-            elif signal_type == "sma_cross" and sma_s < sma_l and short_ma[i - 1] >= long_ma[i - 1]:
+                    exit_reason = f"Channel Trailing Exit (< ${rolling_low:.2f}, next-bar open)"
+            elif signal_type == "sma_cross" and short_ma[prev_idx] < long_ma[prev_idx] and short_ma[prev_idx - 1] >= long_ma[prev_idx - 1]:
                 should_exit = True
                 exit_reason = f"Death Cross Exit: SMA({short_window}) < SMA({long_window})"
 
             if should_exit:
-                proceeds = shares * p * (1.0 - (commission_bps / 10000.0))
+                effective_exit = fill_base * (1.0 - total_friction_bps / 10000.0)
+                proceeds = shares * effective_exit
                 cash += proceeds
                 pnl = proceeds - (shares * entry_price)
+                realized_pct = ((effective_exit - entry_price) / entry_price) * 100.0
                 trades.append({
                     "id": f"trade-{len(trades) + 1}",
                     "date": date_str,
                     "type": "SELL",
-                    "price": round(p, 2),
+                    "price": round(effective_exit, 2),
                     "shares": shares,
                     "capital": round(cash, 2),
                     "pnl": round(pnl, 2),
-                    "pnlPct": round(pct_change, 2),
+                    "pnlPct": round(realized_pct, 2),
                     "reason": exit_reason,
                 })
                 shares = 0
@@ -510,13 +520,24 @@ sharpe = (strat_returns.mean() * 252 - 0.0425) / (strat_returns.std() * np.sqrt(
 
     return {
         "success": True,
+        "dataMode": "BACKTEST",
         "isRealMarketData": True,
-        "dataSource": "Yahoo Finance v8 Daily OHLCV (1Y)",
+        "dataSource": "Free Daily OHLCV (1Y — Yahoo v8 / Stooq CSV)",
         "barsAnalyzed": len(prices),
         "ticker": clean_ticker,
         "signalType": signal_type,
         "lookbackDays": short_window,
         "longWindowDays": long_window,
+        "commissionBps": round(float(commission_bps), 2),
+        "slippageBps": round(float(slippage_bps), 2),
+        "riskFreeRatePct": 4.25,
+        "sharpePeriod": "Annualized (252 trading days)",
+        "biasGuards": {
+            "lookAheadBias": "MITIGATED (t-1 close signals filled at t open)",
+            "survivorshipBias": "WARNING (single-symbol test excludes delisted tickers)",
+            "overfittingRisk": "WARNING (in-sample parameter choice; verify out-of-sample)",
+            "adjustedPriceNote": "Yahoo v8 closes reflect exchange daily bars; verify dividend/split adjustments",
+        },
         "totalReturnPct": total_return_pct,
         "benchmarkReturnPct": bench_return_pct,
         "buyHoldReturnPct": buy_hold_return_pct,
@@ -532,6 +553,7 @@ sharpe = (strat_returns.mean() * 252 - 0.0425) / (strat_returns.std() * np.sqrt(
         "trades": list(reversed(trades[-25:])),
         "chartData": chart_data,
         "pythonCode": python_snippet,
+        "disclaimer": "Historical BACKTEST — not live performance or a guarantee of future returns.",
     }
 
 

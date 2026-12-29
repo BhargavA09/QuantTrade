@@ -29,6 +29,7 @@ const NewsCatalystView = lazy(() => import('./components/terminal/NewsCatalystVi
 const TradeJournalView = lazy(() => import('./components/terminal/TradeJournalView').then(m => ({ default: m.TradeJournalView })));
 const InstitutionalRiskTearSheet = lazy(() => import('./components/terminal/InstitutionalRiskTearSheet').then(m => ({ default: m.InstitutionalRiskTearSheet })));
 const TermsAndConditionsView = lazy(() => import('./components/legal/TermsAndConditionsView').then(m => ({ default: m.TermsAndConditionsView })));
+const DataValidationChecklistView = lazy(() => import('./components/validation/DataValidationChecklistView').then(m => ({ default: m.DataValidationChecklistView })));
 import { QuickCommandPalette } from './components/navigation/QuickCommandPalette';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { OfflineConnectivityBanner } from './components/OfflineConnectivityBanner';
@@ -37,7 +38,7 @@ import { quantTraderBrain, TraderBrainState } from './services/QuantTraderBrain'
 import { securityVaultService, VaultState } from './services/securityVaultService';
 import { brokerService, BrokerStatus } from './services/brokerService';
 
-type AppTab = 'terminal' | 'broker' | 'quant' | 'analyst' | 'intraday' | 'brain' | 'bot' | 'news' | 'journal' | 'terms';
+type AppTab = 'terminal' | 'broker' | 'quant' | 'analyst' | 'intraday' | 'brain' | 'bot' | 'news' | 'journal' | 'validation' | 'terms';
 
 const NAV_GROUPS: Array<{
   label: string;
@@ -65,6 +66,7 @@ const NAV_GROUPS: Array<{
       { id: 'journal', label: 'Trade Log', icon: History },
       { id: 'brain', label: 'Trader Brain', icon: Brain },
       { id: 'bot', label: 'Bot Trader', icon: Bot },
+      { id: 'validation', label: 'Data & Tests', icon: ShieldCheck },
     ],
   },
 ];
@@ -79,6 +81,7 @@ const TAB_LABELS: Record<AppTab, string> = {
   bot: 'Bot Trader',
   news: 'Global News',
   journal: 'Trade Log',
+  validation: 'Data & Validation',
   terms: 'Terms & Disclaimers',
 };
 
@@ -494,6 +497,10 @@ function AppShell() {
               />
             )}
 
+            {activeTab === 'validation' && (
+              <DataValidationChecklistView />
+            )}
+
             {activeTab === 'terms' && (
               <TermsAndConditionsView onNavigateToTerminal={() => navigateTo('terminal')} />
             )}
@@ -504,9 +511,12 @@ function AppShell() {
         <footer className="border-t border-zinc-800/80 py-5 px-4 sm:px-6 lg:px-8 mt-auto">
           <div className="max-w-[1440px] mx-auto flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-xs text-zinc-500">
             <p className="leading-relaxed max-w-2xl">
-              QuantTrade Pro provides research analytics and optional Alpaca brokerage connectivity. Simulated and educational outputs are not investment advice.
+              Educational and informational only — not financial advice. Market data uses free public feeds (may be delayed or throttled). Projections, Monte Carlo distributions, and backtests are probabilistic estimates and historical simulations, not guarantees of future returns.
             </p>
             <div className="flex flex-wrap items-center gap-4 shrink-0">
+              <button type="button" onClick={() => navigateTo('validation')} className="hover:text-zinc-300 transition-colors">
+                Data &amp; Tests
+              </button>
               <button type="button" onClick={() => navigateTo('terms')} className="hover:text-zinc-300 transition-colors">
                 Terms
               </button>

@@ -624,15 +624,31 @@ export const StockSearchScenarioProjection: React.FC<StockSearchScenarioProjecti
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
           <div className="space-y-1.5 min-w-0">
             <div className="flex items-center gap-2 flex-wrap text-xs font-mono">
+              <span className="px-1.5 py-0.5 rounded bg-indigo-500/20 border border-indigo-500/40 text-indigo-300 text-[10px] font-bold">
+                SIMULATION
+              </span>
               <span className={calibration?.brokerActiveForSymbol ? 'text-emerald-400 font-semibold' : 'text-zinc-400 font-semibold'}>
                 {calibration?.brokerActiveForSymbol
                   ? 'Alpaca Broker IEX Live'
-                  : calibration?.dataSource || 'Multi-Source Consensus'}
+                  : calibration?.dataSource || 'Free Multi-Source Consensus'}
               </span>
               <span className="text-zinc-600" aria-hidden="true">·</span>
               <span className="text-zinc-400 tabular-nums">
-                {calibration?.simulationsCount || 1000} Fat-Tailed Paths
+                {calibration?.simulationsCount || 1000} Seeded Paths
               </span>
+              {(data as any)?.quoteMeta?.marketState && (
+                <>
+                  <span className="text-zinc-600 hidden sm:inline" aria-hidden="true">·</span>
+                  <span className="text-zinc-400 hidden sm:inline">
+                    Market: {String((data as any).quoteMeta.marketState).replace(/_/g, ' ')}
+                  </span>
+                </>
+              )}
+              {(data as any)?.quoteMeta?.isStale && (
+                <span className="px-1.5 py-0.5 rounded bg-amber-500/20 border border-amber-500/40 text-amber-300 text-[10px] font-bold">
+                  STALE QUOTE
+                </span>
+              )}
               {calibration && calibration.historicalBarCount > 0 && (
                 <>
                   <span className="text-zinc-600 hidden sm:inline" aria-hidden="true">·</span>
@@ -659,6 +675,9 @@ export const StockSearchScenarioProjection: React.FC<StockSearchScenarioProjecti
               <Target className="w-5 h-5 text-emerald-400 shrink-0" />
               <span>Forward Scenario &amp; Monte Carlo Projection</span>
             </h2>
+            <p className="text-[11px] text-zinc-500">
+              Probabilistic estimates only — not guaranteed targets or financial advice. Scenario percentages are heuristic regime weights.
+            </p>
             <p className="text-xs text-zinc-400 max-w-2xl leading-relaxed">
               Calibrated from exchange OHLCV bars, RiskMetrics EWMA volatility, shrunk momentum drift, live news sentiment, and SEC Form 4 insider order flow.
             </p>
@@ -1784,25 +1803,25 @@ export const StockSearchScenarioProjection: React.FC<StockSearchScenarioProjecti
                     Future Milestone Roadmap & Volatility Events ({data.ticker})
                   </h3>
                 </div>
-                <span className="text-xs text-zinc-500 font-mono">Forward Catalysts</span>
+                <span className="text-xs text-zinc-500 font-mono">Illustrative Event Types</span>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
                 {data.catalysts.map((cat, idx) => (
                   <div key={idx} className="p-3 rounded-xl bg-zinc-950/70 border border-zinc-800/80 space-y-1.5">
-                    <div className="flex items-center justify-between">
-                      <span className={`text-[9px] font-bold px-1.5 py-0.2 rounded uppercase ${
+                    <div className="flex items-center justify-between gap-2">
+                      <span className={`text-[9px] font-bold px-1.5 py-0.5 rounded uppercase shrink-0 ${
                         cat.impactRating === 'HIGH' 
                           ? 'bg-rose-500/20 text-rose-300' 
                           : 'bg-amber-500/20 text-amber-300'
                       }`}>
                         {cat.impactRating} Impact
                       </span>
-                      <span className="text-[10px] font-mono text-zinc-500">{cat.timeframe}</span>
+                      <span className="text-[10px] font-mono text-zinc-500 truncate">{cat.timeframe}</span>
                     </div>
                     <div className="font-bold text-zinc-200">{cat.event}</div>
                     <div className="text-[10px] text-zinc-400 font-mono">
-                      Expected Vol: <strong className="text-amber-400">{cat.expectedVolExpansion}</strong>
+                      Vol Note: <strong className="text-amber-300">{cat.expectedVolExpansion}</strong>
                     </div>
                   </div>
                 ))}
