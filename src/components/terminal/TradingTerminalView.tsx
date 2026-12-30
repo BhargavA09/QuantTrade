@@ -70,7 +70,6 @@ import {
 } from '../../services/api/analysisService';
 import { offlineMarketVaultService } from '../../services/offlineMarketVaultService';
 import { livePriceStreamService, LivePriceTick } from '../../services/api/livePriceStreamService';
-import { brokerService, BrokerStatus } from '../../services/brokerService';
 import OptionsSimulation from '../OptionsSimulation';
 import { TimeVolMomentumOptionsEngine } from '../quant/TimeVolMomentumOptionsEngine';
 import { StockSearchScenarioProjection } from './StockSearchScenarioProjection';
@@ -99,7 +98,6 @@ interface TradingTerminalViewProps {
   selectedTicker: string;
   onSelectTicker: (ticker: string) => void;
   onNavigateToBrain?: () => void;
-  onNavigateToBroker?: () => void;
   externalSubTab?: string | null;
   onExternalSubTabHandled?: () => void;
 }
@@ -108,7 +106,6 @@ export const TradingTerminalView: React.FC<TradingTerminalViewProps> = ({
   selectedTicker,
   onSelectTicker,
   onNavigateToBrain,
-  onNavigateToBroker,
   externalSubTab,
   onExternalSubTabHandled
 }) => {
@@ -221,23 +218,6 @@ export const TradingTerminalView: React.FC<TradingTerminalViewProps> = ({
     lastTickTime: 'Live Streaming',
     sourceCount: 3
   });
-
-  // Live Alpaca Brokerage Connection & Order Routing State
-  const [brokerStatus, setBrokerStatus] = useState<BrokerStatus>(() => brokerService.getStatusSnapshot());
-  const prevBrokerConnectedRef = useRef<boolean>(brokerStatus.connected);
-  const isUsEquityTicker = useMemo(() => {
-    const s = selectedTicker.trim().toUpperCase();
-    if (!s || s.includes('=') || s.includes('^') || s.includes('-USD')) return false;
-    return !/\.(TO|V|L|AS|PA|DE|T|HK|AX|NS)$/i.test(s);
-  }, [selectedTicker]);
-  const [orderVenue, setOrderVenue] = useState<'PAPER' | 'ALPACA'>(() =>
-    brokerStatus.connected && isUsEquityTicker ? 'ALPACA' : 'PAPER'
-  );
-  const [orderType, setOrderType] = useState<'market' | 'limit'>('market');
-  const [orderQty, setOrderQty] = useState<string>('10');
-  const [orderLimitPrice, setOrderLimitPrice] = useState<string>('');
-  const [pendingBrokerSide, setPendingBrokerSide] = useState<'LONG' | 'SHORT' | null>(null);
-  const [isSubmittingBrokerOrder, setIsSubmittingBrokerOrder] = useState<boolean>(false);
 
   useEffect(() => {
     return offlineMarketVaultService.subscribe(setNetworkHealth);
@@ -393,38 +373,10 @@ export const TradingTerminalView: React.FC<TradingTerminalViewProps> = ({
     setCorrectionHistory([]);
     setLiveNews([]);
     setLastLiveSyncTime('Syncing…');
-    setPendingBrokerSide(null);
 
     loadLiveFeed(cleanSym);
     loadContinuousCorrection(cleanSym);
   }, [selectedTicker, loadLiveFeed, loadContinuousCorrection, onSelectTicker]);
-
-  // Sync live brokerage state & switch venue automatically when eligible
-  useEffect(() => {
-    const unsub = brokerService.subscribe((next) => {
-      setBrokerStatus(next);
-      if (prevBrokerConnectedRef.current !== next.connected) {
-        prevBrokerConnectedRef.current = next.connected;
-        if (next.connected && isUsEquityTicker) {
-          setOrderVenue('ALPACA');
-        } else if (!next.connected) {
-          setOrderVenue('PAPER');
-          setPendingBrokerSide(null);
-        }
-        loadLiveFeed(selectedTicker);
-        loadContinuousCorrection(selectedTicker);
-      }
-    });
-    return () => unsub();
-  }, [selectedTicker, isUsEquityTicker, loadLiveFeed, loadContinuousCorrection]);
-
-  useEffect(() => {
-    if (!isUsEquityTicker && orderVenue === 'ALPACA') {
-      setOrderVenue('PAPER');
-    } else if (brokerStatus.connected && isUsEquityTicker) {
-      setOrderVenue('ALPACA');
-    }
-  }, [isUsEquityTicker, brokerStatus.connected]);
 
   // Continuous streaming loop with user-controlled frequency
   useEffect(() => {
@@ -488,15 +440,10 @@ export const TradingTerminalView: React.FC<TradingTerminalViewProps> = ({
       mapQuote?.changePercent ??
       vaultQuote?.changePercent ??
       0;
-    const bid = matchingTick?.bid || matchingCorrection?.brokerBid || liveQ?.bid || 0;
-    const ask = matchingTick?.ask || matchingCorrection?.brokerAsk || liveQ?.ask || 0;
-    const spreadBps = matchingTick?.spreadBps || matchingCorrection?.brokerSpreadBps || liveQ?.spreadBps || 0;
-    const vwap = matchingTick?.vwap || matchingCorrection?.brokerVwap || liveQ?.vwap || 0;
-    const brokerBacked = Boolean(
-      (matchingTick && matchingTick.source?.includes('Alpaca')) ||
-      matchingCorrection?.brokerBacked ||
-      matchingAssetData?.brokerBacked
-    );
+    const bid = matchingTick?.bid || liveQ?.bid || 0;
+    const ask = matchingTick?.ask || liveQ?.ask || 0;
+    const spreadBps = matchingTick?.spreadBps || liveQ?.spreadBps || 0;
+    const vwap = matchingTick?.vwap || liveQ?.vwap || 0;
 
     const rawHigh = Math.max(
       matchingTick?.high || 0,
@@ -547,9 +494,7 @@ export const TradingTerminalView: React.FC<TradingTerminalViewProps> = ({
       null;
     const sourceLabel = matchingTick?.source
       ? matchingTick.source
-      : matchingCorrection?.brokerBacked || matchingAssetData?.brokerBacked
-        ? 'Alpaca IEX Live'
-        : matchingCorrection?.source || matchingAssetData?.quote?.source || (isCached ? 'Local Vault Cache' : 'Free Multi-Source Feed');
+      : matchingCorrection?.source || matchingAssetData?.quote?.source || (isCached ? 'Local Vault Cache' : 'Free Multi-Source Feed');
     const dataMode: 'LIVE' | 'CACHED' | 'STALE' | 'UNAVAILABLE' =
       price <= 0
         ? 'UNAVAILABLE'
@@ -578,7 +523,6 @@ export const TradingTerminalView: React.FC<TradingTerminalViewProps> = ({
       ask,
       spreadBps,
       vwap,
-      brokerBacked,
       high: rawHigh > 0 ? rawHigh : price,
       low: rawLow > 0 ? rawLow : price,
       volume: matchingTick?.volume || matchingCorrection?.volume || liveQ?.volume || vaultQuote?.volume || 0,
@@ -1073,59 +1017,8 @@ export const TradingTerminalView: React.FC<TradingTerminalViewProps> = ({
     return list.slice(0, 10);
   }, [remoteSearchResults, filteredGlobalUniverse, liveQuotesMap, intelligentSearchResult]);
 
-  // Execute Paper or Live Brokerage Order
+  // Execute Theoretical Paper Simulation Order (no brokerage connection)
   const handleExecute = async (type: 'LONG' | 'SHORT') => {
-    if (orderVenue === 'ALPACA') {
-      if (!brokerStatus.connected) {
-        setTradeMessage('Connect your Alpaca brokerage API in Brokerage to route live orders.');
-        return;
-      }
-      if (!isUsEquityTicker) {
-        setTradeMessage(`Alpaca Brokerage routes US equities & ETFs. Switched execution context for ${selectedTicker} to Paper Ledger.`);
-        return;
-      }
-      const parsedQty = Number(orderQty);
-      if (!Number.isFinite(parsedQty) || parsedQty <= 0) {
-        setTradeMessage('Enter a valid positive share quantity for Alpaca execution.');
-        return;
-      }
-      if (orderType === 'limit') {
-        const parsedLimit = Number(orderLimitPrice);
-        if (!Number.isFinite(parsedLimit) || parsedLimit <= 0) {
-          setTradeMessage('Enter a valid Limit Price before routing a limit order.');
-          return;
-        }
-      }
-
-      if (pendingBrokerSide !== type) {
-        setPendingBrokerSide(type);
-        return;
-      }
-
-      try {
-        setIsSubmittingBrokerOrder(true);
-        const order = await brokerService.createOrder({
-          symbol: selectedTicker.toUpperCase(),
-          side: type === 'LONG' ? 'buy' : 'sell',
-          type: orderType,
-          timeInForce: 'day',
-          qty: parsedQty,
-          limitPrice: orderType === 'limit' ? Number(orderLimitPrice) : undefined
-        });
-        setPendingBrokerSide(null);
-        setTradeMessage(
-          `Alpaca ${brokerStatus.paper ? 'Paper' : 'Live'} ${order.side.toUpperCase()} ${parsedQty} ${order.symbol} (${order.type}) submitted — Status: ${order.status.toUpperCase()}`
-        );
-        setTimeout(() => setTradeMessage(null), 6500);
-      } catch (err: any) {
-        setPendingBrokerSide(null);
-        setTradeMessage(`Broker order rejected: ${err?.message || 'Unable to route order.'}`);
-        setTimeout(() => setTradeMessage(null), 6500);
-      } finally {
-        setIsSubmittingBrokerOrder(false);
-      }
-      return;
-    }
 
     const trade = quantTraderBrain.executeOrder(
       selectedTicker,
@@ -1680,7 +1573,7 @@ export const TradingTerminalView: React.FC<TradingTerminalViewProps> = ({
           {/* Clean single-line stream telemetry */}
           <div className="flex items-center gap-2 text-[11px] font-mono tabular-nums text-zinc-400 shrink-0 whitespace-nowrap">
             <span className="text-emerald-400 font-medium">
-              {stockMeta.brokerBacked ? 'Alpaca IEX + Multi-API' : `${streamStatus.sourceCount} feeds synced`}
+              {streamStatus.sourceCount} free feeds synced
             </span>
             <span aria-hidden="true">·</span>
             <span>{streamStatus.avgLatencyMs}ms</span>
@@ -1801,18 +1694,14 @@ export const TradingTerminalView: React.FC<TradingTerminalViewProps> = ({
           <div className="flex items-center gap-3 flex-wrap text-xs text-zinc-400 min-w-0 font-mono tabular-nums">
             <span className="font-sans">{stockMeta.sector}</span>
             <span aria-hidden="true">·</span>
-            {stockMeta.brokerBacked ? (
-              <span className="text-emerald-400 font-semibold">Alpaca IEX Live</span>
-            ) : (
-              <button
-                type="button"
-                onClick={() => setActiveSubTab('correction')}
-                className="hover:text-teal-300 transition-colors"
-                title="Open Multi-API Calibration view"
-              >
-                {correctionReport ? `${correctionReport.sourcesCount} APIs reconciled` : 'Free multi-API sync'} · {autoSyncSec > 0 ? `${syncCountdown}s` : 'Paused'}
-              </button>
-            )}
+            <button
+              type="button"
+              onClick={() => setActiveSubTab('correction')}
+              className="hover:text-teal-300 transition-colors"
+              title="Open Multi-API Calibration view"
+            >
+              {correctionReport ? `${correctionReport.sourcesCount} APIs reconciled` : 'Free multi-API sync'} · {autoSyncSec > 0 ? `${syncCountdown}s` : 'Paused'}
+            </button>
             {stockMeta.bid > 0 && stockMeta.ask > 0 && (
               <>
                 <span aria-hidden="true">·</span>
@@ -2253,167 +2142,33 @@ export const TradingTerminalView: React.FC<TradingTerminalViewProps> = ({
 
               {/* Venue-Aware Order Execution Panel */}
               <div className="space-y-3 pt-3 border-t border-zinc-800">
-                {/* Execution Venue Switch */}
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-[10px] uppercase font-semibold tracking-wider text-zinc-400">Execution Venue</span>
-                  <div className="inline-flex rounded-lg bg-zinc-950 p-0.5 border border-zinc-800 text-[11px] font-mono">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setOrderVenue('PAPER');
-                        setPendingBrokerSide(null);
-                      }}
-                      className={`px-2.5 py-1 rounded-md font-semibold transition-colors ${
-                        orderVenue === 'PAPER' ? 'bg-zinc-800 text-white' : 'text-zinc-400 hover:text-zinc-200'
-                      }`}
-                    >
-                      Paper Ledger
-                    </button>
-                    <button
-                      type="button"
-                      disabled={!isUsEquityTicker}
-                      onClick={() => {
-                        if (!brokerStatus.connected && onNavigateToBroker) {
-                          onNavigateToBroker();
-                          return;
-                        }
-                        setOrderVenue('ALPACA');
-                        setPendingBrokerSide(null);
-                      }}
-                      title={!isUsEquityTicker ? 'Alpaca supports US equities & ETFs' : brokerStatus.connected ? 'Route directly via Alpaca API' : 'Connect Alpaca API in Brokerage'}
-                      className={`px-2.5 py-1 rounded-md font-semibold transition-colors flex items-center gap-1 disabled:opacity-40 ${
-                        orderVenue === 'ALPACA' ? 'bg-emerald-600 text-white' : 'text-zinc-400 hover:text-zinc-200'
-                      }`}
-                    >
-                      <Building2 className="w-3 h-3" />
-                      <span>{brokerStatus.connected ? (brokerStatus.paper ? 'Alpaca Paper' : 'Alpaca Live') : 'Alpaca API'}</span>
-                    </button>
-                  </div>
+                <div className="flex items-center justify-between gap-2 text-[11px] font-mono">
+                  <span className="text-[10px] uppercase font-semibold tracking-wider text-zinc-400">Execution Mode</span>
+                  <span className="px-2 py-0.5 rounded bg-amber-500/15 border border-amber-500/40 text-amber-300 font-semibold">
+                    Theoretical Ledger (Sim Only)
+                  </span>
                 </div>
-
-                {/* Live Alpaca Ticket Parameters */}
-                {orderVenue === 'ALPACA' && (
-                  <div className="space-y-2.5 p-3 rounded-xl bg-zinc-950/70 border border-zinc-800 text-xs font-mono tabular-nums">
-                    <div className="grid grid-cols-2 gap-2">
-                      <div>
-                        <div className="flex items-center justify-between mb-1">
-                          <label className="text-[10px] uppercase text-zinc-500 font-sans">Shares</label>
-                          <button
-                            type="button"
-                            onClick={() => setOrderQty(String(quantSignal.suggestedSharesOrContracts))}
-                            className="text-[10px] text-emerald-400 hover:text-emerald-300"
-                          >
-                            Kelly ({quantSignal.suggestedSharesOrContracts})
-                          </button>
-                        </div>
-                        <input
-                          type="number"
-                          min="0.01"
-                          step="any"
-                          value={orderQty}
-                          onChange={(e) => {
-                            setOrderQty(e.target.value);
-                            setPendingBrokerSide(null);
-                          }}
-                          className="w-full px-2.5 py-1.5 rounded-lg bg-zinc-900 border border-zinc-700 text-white text-xs focus:outline-none focus:border-emerald-500"
-                        />
-                      </div>
-
-                      <div>
-                        <label className="text-[10px] uppercase text-zinc-500 font-sans block mb-1">Order Type</label>
-                        <select
-                          value={orderType}
-                          onChange={(e) => {
-                            const nextType = e.target.value as 'market' | 'limit';
-                            setOrderType(nextType);
-                            setPendingBrokerSide(null);
-                            if (nextType === 'limit' && !orderLimitPrice && currentPrice > 0) {
-                              setOrderLimitPrice(currentPrice.toFixed(2));
-                            }
-                          }}
-                          className="w-full px-2.5 py-1.5 rounded-lg bg-zinc-900 border border-zinc-700 text-white text-xs focus:outline-none focus:border-emerald-500"
-                        >
-                          <option value="market">Market</option>
-                          <option value="limit">Limit</option>
-                        </select>
-                      </div>
-                    </div>
-
-                    {orderType === 'limit' && (
-                      <div>
-                        <label className="text-[10px] uppercase text-zinc-500 font-sans block mb-1">Limit Price (USD)</label>
-                        <input
-                          type="number"
-                          min="0.01"
-                          step="0.01"
-                          value={orderLimitPrice}
-                          onChange={(e) => {
-                            setOrderLimitPrice(e.target.value);
-                            setPendingBrokerSide(null);
-                          }}
-                          placeholder={currentPrice.toFixed(2)}
-                          className="w-full px-2.5 py-1.5 rounded-lg bg-zinc-900 border border-zinc-700 text-white text-xs focus:outline-none focus:border-emerald-500"
-                        />
-                      </div>
-                    )}
-
-                    <div className="flex items-center justify-between text-[11px] text-zinc-400 pt-1 border-t border-zinc-800/70">
-                      <span>Est. Notional</span>
-                      <span className="text-white font-semibold">
-                        ${((Number(orderQty) || 0) * (orderType === 'limit' && Number(orderLimitPrice) > 0 ? Number(orderLimitPrice) : currentPrice)).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                      </span>
-                    </div>
-                  </div>
-                )}
-
-                {/* Inline Confirmation Banner for Alpaca Live Routing */}
-                {orderVenue === 'ALPACA' && pendingBrokerSide && (
-                  <div className="p-2.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-xs flex items-center justify-between gap-2 font-mono">
-                    <span className="text-amber-200">
-                      Confirm {pendingBrokerSide === 'LONG' ? 'BUY' : 'SELL'} {orderQty} {selectedTicker} ({orderType.toUpperCase()})?
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => setPendingBrokerSide(null)}
-                      className="text-zinc-400 hover:text-white text-[11px] px-2 py-0.5"
-                    >
-                      Cancel
-                    </button>
-                  </div>
-                )}
 
                 <div className="grid grid-cols-2 gap-2">
                   <button
                     type="button"
-                    disabled={isSubmittingBrokerOrder}
                     onClick={() => handleExecute('LONG')}
-                    className="min-h-[42px] py-2.5 px-4 rounded-xl text-xs font-bold uppercase tracking-wider bg-emerald-600 hover:bg-emerald-500 text-white flex items-center justify-center gap-1.5 transition-colors disabled:opacity-50"
+                    className="min-h-[42px] py-2.5 px-4 rounded-xl text-xs font-bold uppercase tracking-wider bg-emerald-600 hover:bg-emerald-500 text-white flex items-center justify-center gap-1.5 transition-colors"
                   >
                     <TrendingUp className="w-4 h-4" />
-                    <span>
-                      {orderVenue === 'ALPACA' && pendingBrokerSide === 'LONG'
-                        ? (isSubmittingBrokerOrder ? 'Routing…' : 'Confirm Buy')
-                        : 'Buy / Long'}
-                    </span>
+                    <span>Sim Buy / Long</span>
                   </button>
                   <button
                     type="button"
-                    disabled={isSubmittingBrokerOrder}
                     onClick={() => handleExecute('SHORT')}
-                    className="min-h-[42px] py-2.5 px-4 rounded-xl text-xs font-bold uppercase tracking-wider bg-rose-600 hover:bg-rose-500 text-white flex items-center justify-center gap-1.5 transition-colors disabled:opacity-50"
+                    className="min-h-[42px] py-2.5 px-4 rounded-xl text-xs font-bold uppercase tracking-wider bg-rose-600 hover:bg-rose-500 text-white flex items-center justify-center gap-1.5 transition-colors"
                   >
                     <TrendingDown className="w-4 h-4" />
-                    <span>
-                      {orderVenue === 'ALPACA' && pendingBrokerSide === 'SHORT'
-                        ? (isSubmittingBrokerOrder ? 'Routing…' : 'Confirm Sell')
-                        : 'Sell / Short'}
-                    </span>
+                    <span>Sim Sell / Short</span>
                   </button>
                 </div>
-                <p className="text-[11px] text-center text-zinc-500">
-                  {orderVenue === 'ALPACA'
-                    ? `Routes directly to ${brokerStatus.paper ? 'Alpaca Paper' : 'Alpaca Live'} account via server proxy.`
-                    : 'Paper execution records outcome and trains the adaptive model.'}
+                <p className="text-[11px] text-center text-amber-300/80">
+                  THEORETICAL / SIMULATED — no real money, no brokerage connection, no orders placed.
                 </p>
               </div>
             </div>
@@ -2637,7 +2392,6 @@ export const TradingTerminalView: React.FC<TradingTerminalViewProps> = ({
         <StockSearchScenarioProjection
           initialTicker={selectedTicker}
           onSelectTicker={onSelectTicker}
-          onNavigateToBroker={onNavigateToBroker}
         />
       )}
 

@@ -16,7 +16,7 @@
 export interface VaultKeyItem {
   id: string;
   name: string;
-  provider: 'gemini' | 'alphavantage' | 'finnhub' | 'polygon' | 'fmp' | 'broker' | 'custom';
+  provider: 'gemini' | 'alphavantage' | 'finnhub' | 'polygon' | 'fmp' | 'custom';
   value: string;
   masked: string;
   updatedAt: string;

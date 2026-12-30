@@ -42,7 +42,7 @@ interface PythonScriptGeneratorProps {
   onRunSimulation?: () => void;
 }
 
-type ExecutionTarget = 'yfinance_pandas' | 'alpaca_live' | 'ccxt_crypto' | 'webhook_alerts';
+type ExecutionTarget = 'yfinance_pandas' | 'ccxt_crypto' | 'webhook_alerts';
 
 export default function PythonScriptGenerator({
   data,
@@ -320,174 +320,6 @@ if __name__ == '__main__':
 `;
     }
 
-    if (target === 'alpaca_live') {
-      return `#!/usr/bin/env python3
-"""
-=============================================================================
-QuantLab Live & Paper Trading Bot (Alpaca Markets API)
-Asset: ${ticker} | Stop-Loss: -${slPct}% | Take-Profit: +${tpPct}%
-Market Situation: ${marketRegime} (${marketBias > 0 ? '+' : ''}${marketBias}% Conviction)
-=============================================================================
-Instructions:
-1. Create a free Paper Trading account at https://app.alpaca.markets
-2. Export your API keys in terminal or create a .env file:
-    export APCA_API_KEY_ID="your_api_key_here"
-    export APCA_API_SECRET_KEY="your_secret_key_here"
-    export APCA_API_BASE_URL="https://paper-api.alpaca.markets"
-3. Run:
-    pip install alpaca-py pandas pandas-ta python-dotenv
-    python live_quant_trader.py
-"""
-
-import os
-import time
-import logging
-from datetime import datetime, timedelta
-import pandas as pd
-from alpaca.trading.client import TradingClient
-from alpaca.trading.requests import MarketOrderRequest, LimitOrderRequest, TakeProfitRequest, StopLossRequest
-from alpaca.trading.enums import OrderSide, TimeInForce, OrderClass
-from alpaca.data.historical import StockHistoricalDataClient
-from alpaca.data.requests import StockBarsRequest
-from alpaca.data.timeframe import TimeFrame
-
-# Configure quantitative logging
-logging.basicConfig(
-    level=logging.INFO,
-    format='%(asctime)s [%(levelname)s] %(message)s',
-    datefmt='%Y-%m-%d %H:%M:%S'
-)
-
-# Configuration
-SYMBOL = "${ticker}"
-API_KEY = os.getenv("APCA_API_KEY_ID", "PK_PAPER_KEY_HERE")
-SECRET_KEY = os.getenv("APCA_API_SECRET_KEY", "SK_PAPER_SECRET_HERE")
-IS_PAPER = True
-
-STOP_LOSS_PCT = ${((strategyParams.stopLossPct ?? 0.04)).toFixed(3)}
-TAKE_PROFIT_PCT = ${((strategyParams.takeProfitPct ?? 0.08)).toFixed(3)}
-MAX_POSITION_ALLOCATION = 0.20  # Max 20% portfolio allocation per asset
-
-trading_client = TradingClient(API_KEY, SECRET_KEY, paper=IS_PAPER)
-data_client = StockHistoricalDataClient(API_KEY, SECRET_KEY)
-
-
-def check_account_status():
-    """Verify API connection and display buying power."""
-    account = trading_client.get_account()
-    logging.info(f"Connected to Alpaca ({'PAPER' if IS_PAPER else 'LIVE'})")
-    logging.info(f"Account Portfolio Value: \${float(account.portfolio_value):,.2f}")
-    logging.info(f"Buying Power: \${float(account.buying_power):,.2f}")
-    return account
-
-
-def get_latest_indicators(symbol: str) -> dict:
-    """Fetch recent bars and compute fast/slow SMA and RSI."""
-    end_time = datetime.now()
-    start_time = end_time - timedelta(days=60)
-    
-    req = StockBarsRequest(
-        symbol_or_symbols=symbol,
-        timeframe=TimeFrame.Day,
-        start=start_time,
-        end=end_time
-    )
-    bars = data_client.get_stock_bars(req)
-    df = bars.df
-    if isinstance(df.index, pd.MultiIndex):
-        df = df.xs(symbol)
-        
-    df['SMA_Fast'] = df['close'].rolling(${fastPeriod}).mean()
-    df['SMA_Slow'] = df['close'].rolling(${slowPeriod}).mean()
-    
-    # 14-period RSI
-    delta = df['close'].diff()
-    gain = (delta.where(delta > 0, 0)).rolling(14).mean()
-    loss = (-delta.where(delta < 0, 0)).rolling(14).mean()
-    rs = gain / (loss + 1e-9)
-    df['RSI'] = 100 - (100 / (1 + rs))
-    
-    latest = df.iloc[-1]
-    return {
-        "price": float(latest['close']),
-        "sma_fast": float(latest['SMA_Fast']),
-        "sma_slow": float(latest['SMA_Slow']),
-        "rsi": float(latest['RSI'])
-    }
-
-
-def execute_bracket_order(symbol: str, current_price: float, buying_power: float):
-    """Submit an automated Bracket Order with hardware-level Stop Loss & Take Profit."""
-    # Size position to 15% of buying power
-    target_usd = buying_power * 0.15
-    shares = int(target_usd // current_price)
-    
-    if shares <= 0:
-        logging.warning("Insufficient buying power for 1 share.")
-        return
-        
-    stop_price = round(current_price * (1.0 - STOP_LOSS_PCT), 2)
-    take_profit_price = round(current_price * (1.0 + TAKE_PROFIT_PCT), 2)
-    
-    logging.info(f"Submitting BRACKET ORDER: BUY {shares} {symbol} @ \${current_price:.2f}")
-    logging.info(f"   Take Profit Target: \${take_profit_price:.2f} (+${tpPct}%)")
-    logging.info(f"   Stop Loss Guard:    \${stop_price:.2f} (-${slPct}%)")
-    
-    order_data = MarketOrderRequest(
-        symbol=symbol,
-        qty=shares,
-        side=OrderSide.BUY,
-        time_in_force=TimeInForce.GTC,
-        order_class=OrderClass.BRACKET,
-        take_profit=TakeProfitRequest(limit_price=take_profit_price),
-        stop_loss=StopLossRequest(stop_price=stop_price)
-    )
-    
-    order = trading_client.submit_order(order_data)
-    logging.info(f"Order successfully placed! Order ID: {order.id}")
-
-
-def run_strategy_daemon():
-    """Main continuous execution loop."""
-    logging.info(f"Starting QuantLab Execution Engine for {SYMBOL}...")
-    account = check_account_status()
-    
-    while True:
-        try:
-            # Check market clock
-            clock = trading_client.get_clock()
-            if not clock.is_open:
-                logging.info(f"Market is currently closed. Next open: {clock.next_open}. Sleeping...")
-                time.sleep(300)
-                continue
-                
-            ind = get_latest_indicators(SYMBOL)
-            logging.info(f"[{SYMBOL}] Price=\${ind['price']:.2f} | RSI={ind['rsi']:.1f} | FastSMA=\${ind['sma_fast']:.2f} SlowSMA=\${ind['sma_slow']:.2f}")
-            
-            # Check if we already hold this position
-            positions = {p.symbol: p for p in trading_client.get_all_positions()}
-            
-            if SYMBOL not in positions:
-                # Trigger logic based on ${selectedStrategy} & Market Situation (${marketRegime})
-                if ind['sma_fast'] > ind['sma_slow'] and ind['rsi'] < ${rsiOverbought}:
-                    logging.info(f"[TRIGGER] Bullish crossover detected in {marketRegime}!")
-                    execute_bracket_order(SYMBOL, ind['price'], float(account.buying_power))
-            else:
-                pos = positions[SYMBOL]
-                logging.info(f"Active Position: {pos.qty} shares | Current PnL: \${float(pos.unrealized_pl):.2f} ({float(pos.unrealized_plpc)*100:.2f}%)")
-                
-            time.sleep(60)  # Scan every 1 minute
-            
-        except Exception as e:
-            logging.error(f"Error in execution cycle: {e}")
-            time.sleep(15)
-
-
-if __name__ == '__main__':
-    run_strategy_daemon()
-`;
-    }
-
     if (target === 'ccxt_crypto') {
       return `#!/usr/bin/env python3
 """
@@ -659,9 +491,7 @@ if __name__ == '__main__':
   };
 
   // Copy pip install command
-  const pipCommand = target === 'alpaca_live' 
-    ? 'pip install alpaca-py pandas pandas-ta python-dotenv'
-    : target === 'ccxt_crypto'
+  const pipCommand = target === 'ccxt_crypto'
     ? 'pip install ccxt pandas numpy python-dotenv'
     : 'pip install yfinance pandas numpy matplotlib';
 
@@ -741,17 +571,6 @@ if __name__ == '__main__':
             )}
           >
             yfinance + Pandas
-          </button>
-          <button
-            onClick={() => setTarget('alpaca_live')}
-            className={cn(
-              "px-3 py-1.5 rounded-xl text-xs font-bold uppercase tracking-wider transition-all",
-              target === 'alpaca_live'
-                ? "bg-emerald-500 text-black shadow-md shadow-emerald-500/20"
-                : "text-zinc-400 hover:text-white"
-            )}
-          >
-            Alpaca Live / Paper
           </button>
           <button
             onClick={() => setTarget('ccxt_crypto')}
@@ -943,18 +762,17 @@ if __name__ == '__main__':
             </div>
 
             <div className="p-5 rounded-2xl bg-zinc-900/40 border border-zinc-800 space-y-3">
-              <h4 className="text-sm font-black uppercase tracking-wider text-blue-400 flex items-center gap-2">
+              <h4 className="text-sm font-black uppercase tracking-wider text-amber-400 flex items-center gap-2">
                 <Zap size={16} />
-                Live Paper Trading with Alpaca
+                Simulation Only — No Brokerage Connection
               </h4>
               <p className="text-xs text-zinc-400 leading-relaxed">
-                You can execute this strategy with simulated real money without any risk using Alpaca's Paper Trading API:
+                This workspace operates strictly in theoretical/simulation mode with no brokerage connection and no real or broker-paper order execution.
               </p>
               <ul className="text-xs text-zinc-300 space-y-2 list-disc list-inside leading-relaxed">
-                <li>Sign up for a free paper trading account at <strong>Alpaca Markets</strong>.</li>
-                <li>Obtain your Paper API Key ID and Secret Key.</li>
-                <li>Switch the framework selector above to <strong>Alpaca Live / Paper</strong>.</li>
-                <li>The generated bot automatically sets bracket orders with your -{slPct}% stop loss and +{tpPct}% profit targets.</li>
+                <li>Use <strong>yfinance + Pandas</strong> to backtest strategies locally on historical OHLCV bars.</li>
+                <li>Use <strong>Webhook Daemon</strong> to send local alert messages without placing any orders.</li>
+                <li>Always account for commissions, spreads, slippage, and survivorship bias when evaluating hypothetical backtests.</li>
               </ul>
             </div>
           </div>

@@ -45,12 +45,10 @@ import {
 import { quantTraderBrain } from '../../services/QuantTraderBrain';
 import { findNearestRelevantMatch, IntelligentSearchResponse } from '../../utils/intelligentSearch';
 import { livePriceStreamService } from '../../services/api/livePriceStreamService';
-import { brokerService, BrokerStatus } from '../../services/brokerService';
 
 interface StockSearchScenarioProjectionProps {
   initialTicker?: string;
   onSelectTicker?: (ticker: string) => void;
-  onNavigateToBroker?: () => void;
 }
 
 const REGIONAL_QUICK_TICKERS: Record<string, { label: string; icon: string; tickers: string[] }> = {
@@ -104,8 +102,7 @@ const FanChartTooltip: React.FC<{ active?: boolean; payload?: any[]; currSym: st
 
 export const StockSearchScenarioProjection: React.FC<StockSearchScenarioProjectionProps> = ({
   initialTicker = 'NVDA',
-  onSelectTicker,
-  onNavigateToBroker
+  onSelectTicker
 }) => {
   const getSavedTicker = (): string => {
     try {
@@ -149,8 +146,6 @@ export const StockSearchScenarioProjection: React.FC<StockSearchScenarioProjecti
   const [isRefreshingNews, setIsRefreshingNews] = useState<boolean>(false);
   const [modelToast, setModelToast] = useState<string | null>(null);
   const [copiedPlanTicker, setCopiedPlanTicker] = useState<string | null>(null);
-  const [brokerStatus, setBrokerStatus] = useState<BrokerStatus>(() => brokerService.getStatusSnapshot());
-  const prevBrokerConnectedRef = useRef<boolean>(brokerStatus.connected);
 
   const handleCopyPlan = (rec: IntradayStockRecommendation, ticker: string, currSym: string, dec: number) => {
     const planText = [
@@ -226,20 +221,6 @@ export const StockSearchScenarioProjection: React.FC<StockSearchScenarioProjecti
       refreshMarketNoise(activeTicker);
     }
   }, [noiseScanTick, activeTicker]);
-
-  // Live Brokerage Session Sync: reload calibrated projection when broker connects or disconnects
-  useEffect(() => {
-    const unsub = brokerService.subscribe((next) => {
-      setBrokerStatus(next);
-      if (prevBrokerConnectedRef.current !== next.connected) {
-        prevBrokerConnectedRef.current = next.connected;
-        if (activeTicker) {
-          loadTickerProjection(activeTicker);
-        }
-      }
-    });
-    return () => unsub();
-  }, [activeTicker]);
 
   // Real-Time Live Streaming Price Ingestion & Dynamic Model Re-Projection
   useEffect(() => {
@@ -582,7 +563,6 @@ export const StockSearchScenarioProjection: React.FC<StockSearchScenarioProjecti
   const insider = data?.insiderIntelligence;
   const scenarios = data?.scenarioOverview;
   const calibration = data?.calibration;
-  const brokerPos = data?.brokerPosition;
   const currSym = getCurrencySymbol(activeTicker);
 
   const fanChartData = useMemo(() => {
@@ -627,10 +607,8 @@ export const StockSearchScenarioProjection: React.FC<StockSearchScenarioProjecti
               <span className="px-1.5 py-0.5 rounded bg-indigo-500/20 border border-indigo-500/40 text-indigo-300 text-[10px] font-bold">
                 SIMULATION
               </span>
-              <span className={calibration?.brokerActiveForSymbol ? 'text-emerald-400 font-semibold' : 'text-zinc-400 font-semibold'}>
-                {calibration?.brokerActiveForSymbol
-                  ? 'Alpaca Broker IEX Live'
-                  : calibration?.dataSource || 'Free Multi-Source Consensus'}
+              <span className="text-zinc-400 font-semibold">
+                {calibration?.dataSource || 'Free Multi-Source Consensus'}
               </span>
               <span className="text-zinc-600" aria-hidden="true">·</span>
               <span className="text-zinc-400 tabular-nums">
@@ -655,19 +633,6 @@ export const StockSearchScenarioProjection: React.FC<StockSearchScenarioProjecti
                   <span className="text-zinc-400 hidden sm:inline tabular-nums">
                     {calibration.historicalBarCount} Daily Bars
                   </span>
-                </>
-              )}
-              {!brokerStatus.connected && onNavigateToBroker && (
-                <>
-                  <span className="text-zinc-600" aria-hidden="true">·</span>
-                  <button
-                    type="button"
-                    onClick={onNavigateToBroker}
-                    className="inline-flex items-center gap-1 text-emerald-400 hover:text-emerald-300 font-semibold transition-colors"
-                  >
-                    <Building2 className="w-3.5 h-3.5" />
-                    <span>Connect Broker API</span>
-                  </button>
                 </>
               )}
             </div>
@@ -1008,52 +973,6 @@ export const StockSearchScenarioProjection: React.FC<StockSearchScenarioProjecti
                     ? `${currSym}${calibration.vwap.toFixed(priceDecimals)}`
                     : `${calibration.reliabilityScore}%`}
                 </span>
-              </div>
-            </div>
-          )}
-
-          {/* 2C. Live Alpaca Brokerage Position 30D Impact */}
-          {brokerPos && (
-            <div className="rounded-xl bg-zinc-900/80 border border-emerald-500/30 p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-              <div className="space-y-1">
-                <div className="flex items-center gap-2 text-xs font-mono">
-                  <Building2 className="w-4 h-4 text-emerald-400" />
-                  <span className="font-bold text-white">
-                    Open {brokerPos.paper ? 'Alpaca Paper' : 'Alpaca Live'} Position · {brokerPos.symbol}
-                  </span>
-                  <span className="text-zinc-400">
-                    {brokerPos.qty} shares @ {currSym}{brokerPos.avgEntryPrice.toFixed(priceDecimals)}
-                  </span>
-                </div>
-                <div className="text-xs text-zinc-400 font-mono tabular-nums">
-                  Market Value: <strong className="text-white">${brokerPos.marketValue.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong>
-                  {' · '}
-                  Unrealized P&amp;L:{' '}
-                  <strong className={brokerPos.unrealizedPl >= 0 ? 'text-emerald-400' : 'text-rose-400'}>
-                    {brokerPos.unrealizedPl >= 0 ? '+' : '-'}${Math.abs(brokerPos.unrealizedPl).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ({(brokerPos.unrealizedPlpc * 100).toFixed(2)}%)
-                  </strong>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-3 gap-4 text-xs font-mono tabular-nums border-t lg:border-t-0 lg:border-l border-zinc-800 pt-3 lg:pt-0 lg:pl-5">
-                <div>
-                  <span className="text-[10px] uppercase text-zinc-500 block font-sans">30D Bear P&amp;L</span>
-                  <span className={`text-sm font-bold ${brokerPos.projectedBearPnl >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
-                    {brokerPos.projectedBearPnl >= 0 ? '+' : '-'}${Math.abs(brokerPos.projectedBearPnl).toLocaleString('en-US', { maximumFractionDigits: 0 })}
-                  </span>
-                </div>
-                <div>
-                  <span className="text-[10px] uppercase text-zinc-500 block font-sans">30D Base Median</span>
-                  <span className={`text-sm font-bold ${brokerPos.projectedBasePnl >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
-                    {brokerPos.projectedBasePnl >= 0 ? '+' : '-'}${Math.abs(brokerPos.projectedBasePnl).toLocaleString('en-US', { maximumFractionDigits: 0 })}
-                  </span>
-                </div>
-                <div>
-                  <span className="text-[10px] uppercase text-zinc-500 block font-sans">30D Bull P&amp;L</span>
-                  <span className={`text-sm font-bold ${brokerPos.projectedBullPnl >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
-                    {brokerPos.projectedBullPnl >= 0 ? '+' : '-'}${Math.abs(brokerPos.projectedBullPnl).toLocaleString('en-US', { maximumFractionDigits: 0 })}
-                  </span>
-                </div>
               </div>
             </div>
           )}

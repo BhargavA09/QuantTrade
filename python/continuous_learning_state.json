@@ -2,26 +2,30 @@
   "version": "2.4.0-ContinuousQuant",
   "engine_status": "AUTONOMOUS_ONLINE",
   "auto_learning_enabled": true,
-  "last_learning_time": "2026-10-19T05:34:55.395011+00:00",
+  "last_learning_time": "2026-12-30T06:40:30.785526+00:00",
   "learning_rate": 0.035,
   "momentum_decay": 0.92,
   "current_day": 16,
-  "total_epochs_trained": 15,
+  "total_epochs_trained": 17,
   "current_loss": 0.0146,
   "cumulative_accuracy": 81.0,
   "current_weights": {
-    "momentum": 0.2914,
-    "mean_reversion": 0.21,
-    "pattern_breakout": 0.1888,
-    "news_catalyst": 0.1881,
-    "volatility_penalty": 0.0829,
-    "order_flow": 0.0387
+    "momentum": 0.291,
+    "mean_reversion": 0.2096,
+    "pattern_breakout": 0.1885,
+    "news_catalyst": 0.1878,
+    "volatility_penalty": 0.0845,
+    "order_flow": 0.0386
   },
   "factor_performance": {
     "momentum": {
       "sharpe": 1.94,
-      "win_rate": 74.2,
-      "alpha_contribution": "+4.8%"
+      "win_rate": 50.0,
+      "alpha_contribution": "+4.8%",
+      "trades": 2,
+      "wins": 1,
+      "losses": 1,
+      "total_pnl": 91.96
     },
     "mean_reversion": {
       "sharpe": 1.42,
@@ -519,5 +523,46 @@
       "news_catalysts_processed": 10,
       "loss_decay": 0.0146
     }
-  ]
+  ],
+  "autopsy_dedup_keys": [
+    "fp:d49aa9de8152ff1b422b3016",
+    "fp:f101424f9df57f5055adf20d"
+  ],
+  "trade_autopsies": [
+    {
+      "id": "aut-1798612830785-1",
+      "timestamp": "2026-12-30T06:40:30.785485+00:00",
+      "ticker": "SPY",
+      "direction": "LONG",
+      "strategy": "manual",
+      "factor": "momentum",
+      "is_win": false,
+      "pnl": -3.34,
+      "pnl_pct": -0.45,
+      "r_multiple": 0.0,
+      "exit_reason": "SMOKE_TEST_EXIT",
+      "weight_before": 0.2982,
+      "weight_after": 0.291,
+      "weight_delta": -0.0072,
+      "lesson": "momentum damped (-0.0072); volatility penalty raised after SMOKE_TEST_EXIT loss on SPY."
+    },
+    {
+      "id": "aut-1798612695512-0",
+      "timestamp": "2026-12-30T06:38:15.512851+00:00",
+      "ticker": "AAPL",
+      "direction": "LONG",
+      "strategy": "manual",
+      "factor": "momentum",
+      "is_win": true,
+      "pnl": 95.3,
+      "pnl_pct": 9.52,
+      "r_multiple": 0.0,
+      "exit_reason": "TEST_EXIT",
+      "weight_before": 0.2914,
+      "weight_after": 0.2982,
+      "weight_delta": 0.0068,
+      "lesson": "momentum reinforced (+0.0068) after TEST_EXIT win on AAPL."
+    }
+  ],
+  "last_trade_win_rate": 50.0
 }

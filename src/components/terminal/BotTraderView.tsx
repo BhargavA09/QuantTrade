@@ -34,12 +34,16 @@ import {
   BotBacktestResponse,
   autoScanBotWatchlist,
   BotConfig,
+  BotCycleDiagnostic,
   BotHistoryResponse,
   BotStatusResponse,
   closeBotPosition,
+  evaluatePredictionLog,
   flattenBotPositions,
   getBotHistory,
   getBotStatus,
+  getPredictionLog,
+  PredictionLogSummary,
   resetBotKillSwitch,
   resetBotPaperAccount,
   runBotBacktest,
@@ -57,7 +61,7 @@ interface BotTraderViewProps {
   onNavigateToBrain?: () => void;
 }
 
-type BotSubTab = 'positions' | 'events' | 'trades' | 'backtest';
+type BotSubTab = 'positions' | 'diagnostics' | 'events' | 'trades' | 'backtest' | 'ai_conditions' | 'predictions';
 type EventFilter = 'ALL' | 'MARKET' | 'SIGNAL' | 'ORDER' | 'FILL';
 
 const sanitizeTicker = (raw: string): string =>
@@ -137,10 +141,15 @@ export const BotTraderView: React.FC<BotTraderViewProps> = ({
   const [showConfig, setShowConfig] = useState<boolean>(false);
 
   // Inline confirmation states (no window.alert/confirm)
-  const [confirmLive, setConfirmLive] = useState<boolean>(false);
   const [confirmFlatten, setConfirmFlatten] = useState<boolean>(false);
   const [confirmReset, setConfirmReset] = useState<boolean>(false);
   const [resetCapitalInput, setResetCapitalInput] = useState<string>('100000');
+
+  // Cycle diagnostics + Test-and-Learn prediction log state
+  const [latestDiagnostics, setLatestDiagnostics] = useState<BotCycleDiagnostic[]>([]);
+  const [predictionLog, setPredictionLog] = useState<PredictionLogSummary | null>(null);
+  const [predLoading, setPredLoading] = useState<boolean>(false);
+  const [predError, setPredError] = useState<string | null>(null);
 
   // Config form state
   const [cfgDirty, setCfgDirty] = useState<boolean>(false);
@@ -246,9 +255,28 @@ export const BotTraderView: React.FC<BotTraderViewProps> = ({
     }
   }, []);
 
+  const loadPredictions = useCallback(async () => {
+    setPredLoading(true);
+    setPredError(null);
+    try {
+      const res = await getPredictionLog();
+      setPredictionLog(res);
+    } catch (err) {
+      setPredError(err instanceof Error ? err.message : 'Failed to load prediction log.');
+    } finally {
+      setPredLoading(false);
+    }
+  }, []);
+
   useEffect(() => {
     void loadStatus({ forceSyncCfg: true });
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    if (status?.lastCycleDiagnostics && status.lastCycleDiagnostics.length > 0) {
+      setLatestDiagnostics(status.lastCycleDiagnostics);
+    }
+  }, [status?.lastCycleDiagnostics]);
 
   // Poll every 15s ONLY while bot is actively running
   useEffect(() => {
@@ -262,8 +290,10 @@ export const BotTraderView: React.FC<BotTraderViewProps> = ({
   useEffect(() => {
     if (subTab === 'events' || subTab === 'trades') {
       void loadHistory(subTab === 'events' ? eventFilter : 'ALL');
+    } else if (subTab === 'predictions') {
+      void loadPredictions();
     }
-  }, [subTab, eventFilter, loadHistory]);
+  }, [subTab, eventFilter, loadHistory, loadPredictions]);
 
   useEffect(() => {
     const clean = sanitizeTicker(selectedTicker || '');
@@ -325,9 +355,17 @@ export const BotTraderView: React.FC<BotTraderViewProps> = ({
       } else {
         if (res.status) setStatus(res.status);
         else await loadStatus({ silent: true });
+        if (Array.isArray(res.cycleDiagnostics)) {
+          setLatestDiagnostics(res.cycleDiagnostics);
+        }
+        const diagCount = Array.isArray(res.cycleDiagnostics) ? res.cycleDiagnostics.length : 0;
+        const fills = res.fillsExecuted ?? 0;
         setBanner({
           kind: res.killSwitchTriggered ? 'warn' : 'ok',
-          text: `Cycle #${res.tickNumber ?? status?.tickCount ?? 0} complete: ${res.symbolsChecked ?? 0} symbols, ${res.signalsGenerated ?? 0} signals, ${res.fillsExecuted ?? 0} fills.`,
+          text:
+            fills === 0 && diagCount > 0
+              ? `Simulated Cycle #${res.tickNumber ?? status?.tickCount ?? 0} complete: ${res.symbolsChecked ?? 0} checked, 0 trades placed — see Decision Diagnostics for exact gate reasons.`
+              : `Simulated Cycle #${res.tickNumber ?? status?.tickCount ?? 0} complete: ${res.symbolsChecked ?? 0} symbols, ${res.signalsGenerated ?? 0} signals, ${fills} theoretical fills.`,
         });
         if (subTab === 'events' || subTab === 'trades') {
           void loadHistory(subTab === 'events' ? eventFilter : 'ALL');
@@ -340,52 +378,20 @@ export const BotTraderView: React.FC<BotTraderViewProps> = ({
     }
   };
 
-  const handleSwitchMode = async (mode: 'PAPER' | 'LIVE') => {
-    if (mode === 'LIVE') {
-      if (!status?.broker?.configured) {
-        setBanner({
-          kind: 'warn',
-          text: 'Live broker keys are not configured on the server environment.',
-        });
-        return;
-      }
-      setConfirmLive(true);
-      return;
-    }
-    setBusyAction('mode');
-    setConfirmLive(false);
-    setBanner(null);
+  const handleEvaluatePredictions = async () => {
+    setPredLoading(true);
+    setPredError(null);
     try {
-      const res = await updateBotConfig({ executionMode: 'PAPER', liveConfirmed: false });
-      if (!res.success) {
-        setBanner({ kind: 'error', text: res.error || 'Failed to switch to Paper mode.' });
-      } else {
-        if (res.status) setStatus(res.status);
-        setBanner({ kind: 'ok', text: 'Execution mode set to PAPER simulation.' });
-      }
+      const res = await evaluatePredictionLog();
+      setPredictionLog(res);
+      setBanner({
+        kind: 'ok',
+        text: `Prediction evaluation complete: ${res.newlyResolvedCount ?? res.updatedCount ?? 0} newly resolved against subsequent real market bars.`,
+      });
     } catch (err) {
-      setBanner({ kind: 'error', text: err instanceof Error ? err.message : 'Mode switch failed.' });
+      setPredError(err instanceof Error ? err.message : 'Evaluation failed.');
     } finally {
-      setBusyAction(null);
-    }
-  };
-
-  const handleConfirmLiveMode = async () => {
-    setBusyAction('mode');
-    setBanner(null);
-    try {
-      const res = await updateBotConfig({ executionMode: 'LIVE', liveConfirmed: true });
-      if (!res.success) {
-        setBanner({ kind: 'error', text: res.error || 'Failed to enable Live mode.' });
-      } else {
-        if (res.status) setStatus(res.status);
-        setConfirmLive(false);
-        setBanner({ kind: 'warn', text: 'LIVE broker routing armed using server-side credentials.' });
-      }
-    } catch (err) {
-      setBanner({ kind: 'error', text: err instanceof Error ? err.message : 'Failed to enable Live mode.' });
-    } finally {
-      setBusyAction(null);
+      setPredLoading(false);
     }
   };
 
@@ -591,9 +597,9 @@ export const BotTraderView: React.FC<BotTraderViewProps> = ({
     return status?.recentClosedTrades || [];
   }, [history?.closedTrades, status?.recentClosedTrades]);
 
-  const mode = status?.executionMode || status?.config?.executionMode || 'PAPER';
-  const isLive = mode === 'LIVE';
-  const brokerConfigured = Boolean(status?.broker?.configured);
+  const modeLabel = status?.modeLabel || 'THEORETICAL / SIMULATED — no real money, no orders placed';
+  const diagnosticsRows = latestDiagnostics.length > 0 ? latestDiagnostics : status?.lastCycleDiagnostics || [];
+  const aiCond = status?.aiConditions;
 
   if (loading && !status) {
     return (
@@ -630,37 +636,8 @@ export const BotTraderView: React.FC<BotTraderViewProps> = ({
                   : 'PAUSED'}
             </span>
 
-            <div className="inline-flex border border-zinc-700 rounded overflow-hidden text-[11px] font-mono">
-              <button
-                type="button"
-                disabled={busyAction === 'mode'}
-                onClick={() => void handleSwitchMode('PAPER')}
-                className={`px-2.5 py-1 ${!isLive ? 'bg-zinc-800 text-zinc-100 font-semibold' : 'text-zinc-400 hover:bg-zinc-900'}`}
-              >
-                PAPER
-              </button>
-              <button
-                type="button"
-                disabled={busyAction === 'mode' || !brokerConfigured}
-                onClick={() => void handleSwitchMode('LIVE')}
-                title={brokerConfigured ? 'Switch to server-configured broker' : 'No live broker credentials configured on server'}
-                className={`px-2.5 py-1 border-l border-zinc-700 ${
-                  isLive
-                    ? 'bg-amber-500/20 text-amber-300 font-semibold'
-                    : brokerConfigured
-                      ? 'text-zinc-400 hover:bg-zinc-900'
-                      : 'text-zinc-600 cursor-not-allowed'
-                }`}
-              >
-                LIVE
-              </button>
-            </div>
-
-            <span className="text-[11px] font-mono text-zinc-500 tabular-nums">
-              Broker: <span className="text-zinc-300">{status?.broker?.provider || 'Alpaca'}</span>
-              {brokerConfigured
-                ? ` (${status?.broker?.endpointLabel || 'configured'}${status?.broker?.keyHint ? ` · ${status.broker.keyHint}` : ''})`
-                : ' (unconfigured)'}
+            <span className="px-2.5 py-0.5 rounded border border-amber-500/50 bg-amber-500/15 text-amber-200 text-[11px] font-mono font-semibold">
+              SIMULATION ONLY · NO BROKER CONNECTION
             </span>
           </div>
 
@@ -759,34 +736,15 @@ export const BotTraderView: React.FC<BotTraderViewProps> = ({
           <span>Watchlist: <strong className="text-zinc-300">{(status?.config?.watchlist || []).length} symbols</strong></span>
         </div>
 
+        {/* Prominent Paper-Simulation Safety Notice */}
+        <div className="rounded border border-amber-500/40 bg-amber-950/25 px-3 py-2 flex items-start gap-2 text-xs text-amber-100">
+          <AlertTriangle className="w-4 h-4 shrink-0 text-amber-400 mt-0.5" />
+          <span>
+            <strong>{modeLabel}.</strong> {status?.noBrokerNotice || 'There is no brokerage connection. All balances, positions, fills, and P&L below are hypothetical internal ledger simulations for educational testing only — not financial advice.'}
+          </span>
+        </div>
+
         {/* Inline Confirmation Banners */}
-        {confirmLive && (
-          <div className="border border-amber-500/50 bg-amber-950/30 rounded px-3 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-200">
-            <div className="flex items-center gap-2">
-              <AlertTriangle className="w-4 h-4 shrink-0 text-amber-400" />
-              <span>
-                Enable <strong>LIVE</strong> broker routing on server-configured {status?.broker?.provider || 'broker'} ({status?.broker?.endpointLabel || 'configured'})? Real orders will be submitted.
-              </span>
-            </div>
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => void handleConfirmLiveMode()}
-                disabled={busyAction === 'mode'}
-                className="px-2.5 py-1 rounded bg-amber-500/20 border border-amber-400/60 text-amber-200 hover:bg-amber-500/30 font-medium"
-              >
-                Confirm Live
-              </button>
-              <button
-                type="button"
-                onClick={() => setConfirmLive(false)}
-                className="px-2.5 py-1 rounded border border-zinc-700 text-zinc-300 hover:bg-zinc-900"
-              >
-                Cancel
-              </button>
-            </div>
-          </div>
-        )}
 
         {confirmFlatten && (
           <div className="border border-rose-500/50 bg-rose-950/30 rounded px-3 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-rose-200">
@@ -903,17 +861,17 @@ export const BotTraderView: React.FC<BotTraderViewProps> = ({
       {/* KPI Strip */}
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
         <div className="border border-zinc-800 bg-zinc-950/70 rounded-lg p-3">
-          <div className="text-[11px] text-zinc-500 font-medium">Portfolio Equity</div>
+          <div className="text-[11px] text-amber-300/90 font-medium">Simulated Equity (Theoretical)</div>
           <div className="mt-1 text-lg font-mono font-semibold text-zinc-100 tabular-nums">
             {fmtUsd(status?.portfolio?.equity, 2)}
           </div>
           <div className={`text-[11px] font-mono tabular-nums ${(status?.portfolio?.totalReturnPct ?? 0) >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
-            {fmtPct(status?.portfolio?.totalReturnPct, 2)} total
+            {fmtPct(status?.portfolio?.totalReturnPct, 2)} simulated
           </div>
         </div>
 
         <div className="border border-zinc-800 bg-zinc-950/70 rounded-lg p-3">
-          <div className="text-[11px] text-zinc-500 font-medium">Cash / Invested</div>
+          <div className="text-[11px] text-amber-300/90 font-medium">Sim Cash / Invested</div>
           <div className="mt-1 text-lg font-mono font-semibold text-zinc-100 tabular-nums">
             {fmtUsd(status?.portfolio?.cash, 2)}
           </div>
@@ -923,7 +881,7 @@ export const BotTraderView: React.FC<BotTraderViewProps> = ({
         </div>
 
         <div className="border border-zinc-800 bg-zinc-950/70 rounded-lg p-3">
-          <div className="text-[11px] text-zinc-500 font-medium">Realized / Unrealized P&amp;L</div>
+          <div className="text-[11px] text-amber-300/90 font-medium">Theoretical P&amp;L (Realized / Open)</div>
           <div className={`mt-1 text-lg font-mono font-semibold tabular-nums ${(status?.portfolio?.realizedPnl ?? 0) >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
             {fmtSignedUsd(status?.portfolio?.realizedPnl, 2)}
           </div>
@@ -1421,10 +1379,13 @@ export const BotTraderView: React.FC<BotTraderViewProps> = ({
           <div className="flex flex-wrap items-center gap-1">
             {(
               [
-                { id: 'positions', label: `Open Positions (${status?.positions?.length ?? 0})`, icon: Layers },
-                { id: 'events', label: 'Event Queue Log', icon: History },
-                { id: 'trades', label: `Closed Trades (${closedTrades.length})`, icon: CheckCircle2 },
-                { id: 'backtest', label: 'Backtest Check', icon: FlaskConical },
+                { id: 'positions', label: `Sim Positions (${status?.positions?.length ?? 0})`, icon: Layers },
+                { id: 'diagnostics', label: `Decision Diagnostics (${diagnosticsRows.length})`, icon: ShieldAlert },
+                { id: 'ai_conditions', label: 'AI Trigger Conditions', icon: Brain },
+                { id: 'predictions', label: 'Prediction Log & Learning', icon: CheckCircle2 },
+                { id: 'backtest', label: 'Historical Backtest', icon: FlaskConical },
+                { id: 'events', label: 'Event Log', icon: History },
+                { id: 'trades', label: `Closed Sim Trades (${closedTrades.length})`, icon: Layers },
               ] as Array<{ id: BotSubTab; label: string; icon: React.ComponentType<{ className?: string }> }>
             ).map(({ id, label, icon: Icon }) => (
               <button
@@ -1512,7 +1473,7 @@ export const BotTraderView: React.FC<BotTraderViewProps> = ({
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded border border-emerald-500/40 bg-emerald-500/10 text-emerald-300 hover:bg-emerald-500/20 font-medium disabled:opacity-50"
                 >
                   <Send className="w-3.5 h-3.5" />
-                  <span>{busyAction === 'order' ? 'Submitting…' : `Submit ${mode} Order`}</span>
+                  <span>{busyAction === 'order' ? 'Simulating…' : 'Submit Simulated Order'}</span>
                 </button>
               </div>
             </form>
@@ -1877,6 +1838,27 @@ export const BotTraderView: React.FC<BotTraderViewProps> = ({
 
             {btResult ? (
               <>
+                <div className="rounded border border-zinc-800 bg-zinc-900/40 px-3 py-2.5 text-[11px] font-mono text-zinc-300 space-y-1">
+                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+                    <span className="text-amber-300 font-semibold">THEORETICAL / SIMULATED BACKTEST</span>
+                    <span>Source: <strong className="text-zinc-100">{btResult.source || '—'}</strong></span>
+                    <span>Interval: <strong className="text-zinc-100">{btResult.interval || '1d'}</strong></span>
+                    <span>Bars: <strong className="text-zinc-100">{btResult.barsProcessed ?? '—'}</strong></span>
+                    <span>Rf: <strong className="text-zinc-100">{btResult.riskFreeRatePct ?? 4.25}% ({btResult.periodsPerYear ?? 252}/yr)</strong></span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-zinc-400">
+                    <span>Rule: <span className="text-zinc-200">{btResult.executionRule || 'Signal t-1 executes at bar t open (no look-ahead)'}</span></span>
+                    <span>Comm: <span className="text-zinc-200">{btResult.commissionModel || 'IB-style tiered'}</span></span>
+                    <span>Slip: <span className="text-zinc-200">{btResult.slippageBps ?? 5} bps/side</span></span>
+                    <span>Avg Half-Spread: <span className="text-zinc-200">{btResult.spreadBpsAvg ?? '—'} bps/side</span></span>
+                    <span>Total Spread Cost: <span className="text-zinc-200">{fmtUsd(btResult.totalSpreadCost, 2)}</span></span>
+                  </div>
+                  <div className="text-zinc-500 font-sans">
+                    {btResult.adjustedNote || 'Split/dividend adjusted close.'} {btResult.survivorshipNote || ''} {btResult.corporateActionNote || ''}
+                    {btResult.buyHoldCostBasis ? ` · Buy & Hold: ${btResult.buyHoldCostBasis}` : ''}
+                  </div>
+                </div>
+
                 <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2 text-xs font-mono tabular-nums border border-zinc-800 rounded p-3 bg-zinc-900/20">
                   <div>
                     <span className="text-zinc-500 block text-[11px]">Final Equity</span>
@@ -2010,9 +1992,307 @@ export const BotTraderView: React.FC<BotTraderViewProps> = ({
               </>
             ) : (
               <div className="border border-zinc-800/80 rounded p-8 text-center text-xs text-zinc-500">
-                Run an event-driven historical replay with commissions and slippage to compare any bot strategy against Buy &amp; Hold.
+                Run an event-driven historical replay (bar t-1 signal → bar t open fill, zero look-ahead) with commissions, spread, and slippage to compare any strategy against Buy &amp; Hold on the same cost basis.
               </div>
             )}
+          </div>
+        )}
+
+        {/* Per-Symbol Cycle Decision Diagnostics */}
+        {subTab === 'diagnostics' && (
+          <div className="p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <span className="text-zinc-400">
+                Exact gate-by-gate explanation for every symbol checked in the latest simulated cycle — showing why each trade was taken or blocked.
+              </span>
+              <button
+                type="button"
+                disabled={busyAction !== null}
+                onClick={() => void handleRunTick()}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded border border-zinc-700 text-zinc-200 hover:bg-zinc-900 disabled:opacity-50"
+              >
+                <StepForward className="w-3.5 h-3.5" />
+                <span>Run One Cycle</span>
+              </button>
+            </div>
+            <div className="overflow-x-auto border border-zinc-800 rounded">
+              <table className="w-full text-xs font-mono tabular-nums">
+                <thead className="bg-zinc-900/70 text-zinc-400 border-b border-zinc-800">
+                  <tr>
+                    <th className="text-left px-3 py-2 font-medium">Symbol</th>
+                    <th className="text-right px-3 py-2 font-medium">Price</th>
+                    <th className="text-right px-3 py-2 font-medium">Score / Thresh</th>
+                    <th className="text-right px-3 py-2 font-medium">P(Up) &amp; Calib</th>
+                    <th className="text-left px-3 py-2 font-medium">Decision</th>
+                    <th className="text-left px-3 py-2 font-medium">Conditions Fired</th>
+                    <th className="text-left px-3 py-2 font-medium">Blocked Gates / Reason</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-zinc-800/70">
+                  {diagnosticsRows.length === 0 ? (
+                    <tr>
+                      <td colSpan={7} className="px-3 py-6 text-center text-zinc-500 font-sans">
+                        No cycle diagnostics recorded yet. Click &ldquo;Run One Cycle&rdquo; to evaluate every watchlist symbol.
+                      </td>
+                    </tr>
+                  ) : (
+                    diagnosticsRows.map((d, i) => (
+                      <tr key={`${d.symbol}-${i}`} className="hover:bg-zinc-900/40 align-top">
+                        <td className="px-3 py-2 text-zinc-100 font-semibold">{d.symbol}</td>
+                        <td className="px-3 py-2 text-right text-zinc-300">{d.price ? fmtUsd(d.price, 2) : '—'}</td>
+                        <td className="px-3 py-2 text-right text-zinc-300">
+                          {d.score !== null && d.score !== undefined ? fmtNum(d.score, 3) : '—'} / {d.threshold !== null && d.threshold !== undefined ? fmtNum(d.threshold, 2) : '0.28'}
+                        </td>
+                        <td className="px-3 py-2 text-right text-zinc-300 whitespace-nowrap">
+                          {d.probUpNext !== null && d.probUpNext !== undefined ? `${(d.probUpNext * 100).toFixed(1)}%` : '—'}
+                          <div className="text-[10px] text-zinc-500">
+                            {d.calibrationStatus || 'UNCALIBRATED'} (n={d.sampleCount ?? 0})
+                          </div>
+                        </td>
+                        <td className={`px-3 py-2 font-semibold whitespace-nowrap ${
+                          d.action === 'ENTRY'
+                            ? 'text-emerald-400'
+                            : d.action === 'EXIT'
+                              ? 'text-cyan-300'
+                              : d.action === 'BLOCKED' || d.action === 'DATA_ERROR'
+                                ? 'text-amber-300'
+                                : 'text-zinc-400'
+                        }`}>
+                          {d.action || d.signal || 'HOLD'}
+                        </td>
+                        <td className="px-3 py-2 text-zinc-300 font-sans max-w-[200px]">
+                          {d.conditionsFired && d.conditionsFired.length > 0 ? d.conditionsFired.join('; ') : 'None'}
+                        </td>
+                        <td className="px-3 py-2 text-zinc-400 font-sans max-w-xs">
+                          {d.gatesBlocked && d.gatesBlocked.length > 0 ? d.gatesBlocked.join(' | ') : d.reason || '—'}
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+
+        {/* AI Use Conditions, Thresholds & Limitations */}
+        {subTab === 'ai_conditions' && (
+          <div className="p-4 space-y-4 text-xs">
+            <div className="rounded border border-amber-500/40 bg-amber-950/20 px-3 py-2.5 text-amber-100 leading-relaxed">
+              <strong>Educational Simulation Notice:</strong>{' '}
+              {aiCond?.disclaimer || 'All signals, probabilities, and theoretical trades are educational simulations only — NOT financial advice, NOT a recommendation to buy or sell any security, and past or simulated results do not predict future returns.'}
+            </div>
+
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+              <div className="border border-zinc-800 rounded p-3 space-y-2">
+                <h3 className="font-semibold text-zinc-100">Exact Trigger Conditions &amp; Active Thresholds</h3>
+                {aiCond?.triggers?.length ? (
+                  <div className="divide-y divide-zinc-800/70">
+                    {aiCond.triggers.map((t, i) => (
+                      <div key={i} className="py-2 space-y-0.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-medium text-zinc-200">{t.name}</span>
+                          <span className="font-mono text-emerald-300">{String(t.activeValue ?? '—')}</span>
+                        </div>
+                        <div className="text-zinc-400">{t.rule}</div>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="text-zinc-500">Load Bot Trader status to inspect active trigger thresholds.</p>
+                )}
+              </div>
+
+              <div className="space-y-4">
+                <div className="border border-zinc-800 rounded p-3 space-y-2">
+                  <h3 className="font-semibold text-zinc-100">Active Brain Factor Weights</h3>
+                  {aiCond?.activeWeights ? (
+                    <div className="grid grid-cols-2 gap-2 font-mono">
+                      {Object.entries(aiCond.activeWeights).map(([k, v]) => (
+                        <div key={k} className="flex justify-between border border-zinc-800/80 rounded px-2 py-1 bg-zinc-900/40">
+                          <span className="text-zinc-400">{k}</span>
+                          <span className="text-emerald-300">{Number(v).toFixed(3)}</span>
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="text-zinc-500">Default composite factor weights active.</p>
+                  )}
+                </div>
+
+                <div className="border border-zinc-800 rounded p-3 space-y-2">
+                  <h3 className="font-semibold text-zinc-100">Data Inputs Used</h3>
+                  <ul className="list-disc list-inside text-zinc-400 space-y-1">
+                    {(aiCond?.dataUsed || [
+                      'Free Yahoo Finance / Stooq historical OHLCV bars',
+                      'Lag-strict technical indicators & realized volatility',
+                      'Server-persisted resolved simulation outcomes (deduplicated)',
+                    ]).map((line, i) => (
+                      <li key={i}>{line}</li>
+                    ))}
+                  </ul>
+                </div>
+
+                <div className="border border-rose-500/30 bg-rose-950/15 rounded p-3 space-y-2">
+                  <h3 className="font-semibold text-rose-200">What This AI / Model Cannot Do</h3>
+                  <ul className="list-disc list-inside text-zinc-300 space-y-1">
+                    {(aiCond?.cannotDo || [
+                      'Cannot connect to any brokerage or place real/broker-paper orders.',
+                      'Cannot guarantee profits, predict black-swan events, or replace independent research.',
+                      'Cannot provide personalized investment, tax, or legal advice.',
+                    ]).map((line, i) => (
+                      <li key={i}>{line}</li>
+                    ))}
+                  </ul>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Append-Only Prediction Log & Test-and-Learn Loop */}
+        {subTab === 'predictions' && (
+          <div className="p-4 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div className="text-zinc-400">
+                Append-only, deduplicated log of predictions recorded <strong>before</strong> outcomes are known. Only resolved outcomes feed Bayesian &amp; calibration updates.
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={predLoading}
+                  onClick={() => void handleEvaluatePredictions()}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded border border-emerald-500/40 bg-emerald-500/10 text-emerald-300 hover:bg-emerald-500/20 disabled:opacity-50"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${predLoading ? 'animate-spin' : ''}`} />
+                  <span>Evaluate Open Predictions</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={predLoading}
+                  onClick={() => void loadPredictions()}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded border border-zinc-700 text-zinc-300 hover:bg-zinc-900"
+                >
+                  <span>Refresh</span>
+                </button>
+              </div>
+            </div>
+
+            {predError && (
+              <div className="border border-rose-500/40 bg-rose-950/30 text-rose-300 rounded px-3 py-2 text-xs">
+                {predError}
+              </div>
+            )}
+
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 text-xs font-mono tabular-nums">
+              <div className="border border-zinc-800 rounded p-2.5 bg-zinc-900/30">
+                <span className="text-zinc-500 block text-[10px]">Open (Unresolved)</span>
+                <span className="text-zinc-100 text-base font-semibold">{predictionLog?.openCount ?? 0}</span>
+              </div>
+              <div className="border border-zinc-800 rounded p-2.5 bg-zinc-900/30">
+                <span className="text-zinc-500 block text-[10px]">Resolved (Deduped)</span>
+                <span className="text-emerald-400 text-base font-semibold">{predictionLog?.resolvedCount ?? 0}</span>
+              </div>
+              <div className="border border-zinc-800 rounded p-2.5 bg-zinc-900/30">
+                <span className="text-zinc-500 block text-[10px]">Brier Score</span>
+                <span className="text-zinc-100 text-base font-semibold">{predictionLog?.overall?.brierScore != null ? fmtNum(predictionLog.overall.brierScore, 4) : '—'}</span>
+              </div>
+              <div className="border border-zinc-800 rounded p-2.5 bg-zinc-900/30">
+                <span className="text-zinc-500 block text-[10px]">Log Loss</span>
+                <span className="text-zinc-100 text-base font-semibold">{predictionLog?.overall?.logLoss != null ? fmtNum(predictionLog.overall.logLoss, 4) : '—'}</span>
+              </div>
+              <div className="border border-zinc-800 rounded p-2.5 bg-zinc-900/30">
+                <span className="text-zinc-500 block text-[10px]">ECE (Calib Err)</span>
+                <span className="text-zinc-100 text-base font-semibold">{predictionLog?.overall?.ece != null ? fmtNum(predictionLog.overall.ece, 4) : '—'}</span>
+              </div>
+              <div className="border border-zinc-800 rounded p-2.5 bg-zinc-900/30">
+                <span className="text-zinc-500 block text-[10px]">Calibration Status</span>
+                <span className="text-amber-300 text-[11px] font-semibold">{predictionLog?.overall?.calibrationStatus || 'INSUFFICIENT_DATA'}</span>
+              </div>
+            </div>
+
+            {predictionLog?.whatModelLearned && (
+              <div className="rounded border border-emerald-500/30 bg-emerald-950/15 px-3 py-2 text-xs text-emerald-200">
+                <strong>What Changed / Learned:</strong> {predictionLog.whatModelLearned}
+              </div>
+            )}
+
+            {predictionLog?.calibrationHistory && predictionLog.calibrationHistory.length > 0 && (
+              <div className="space-y-1.5">
+                <div className="text-xs font-medium text-zinc-300">Calibration Trend Snapshots</div>
+                <div className="overflow-x-auto border border-zinc-800 rounded">
+                  <table className="w-full text-xs font-mono tabular-nums">
+                    <thead className="bg-zinc-900/70 text-zinc-400 border-b border-zinc-800">
+                      <tr>
+                        <th className="text-left px-3 py-1.5">Timestamp</th>
+                        <th className="text-right px-3 py-1.5">Resolved n</th>
+                        <th className="text-right px-3 py-1.5">Brier</th>
+                        <th className="text-right px-3 py-1.5">Log Loss</th>
+                        <th className="text-right px-3 py-1.5">ECE</th>
+                        <th className="text-right px-3 py-1.5">Hit Rate</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-zinc-800/70">
+                      {predictionLog.calibrationHistory.slice(-10).reverse().map((h, i) => (
+                        <tr key={i}>
+                          <td className="px-3 py-1.5 text-zinc-400">{fmtTime(h.timestamp)}</td>
+                          <td className="px-3 py-1.5 text-right text-zinc-200">{h.resolvedCount}</td>
+                          <td className="px-3 py-1.5 text-right text-zinc-200">{h.brierScore != null ? fmtNum(h.brierScore, 4) : '—'}</td>
+                          <td className="px-3 py-1.5 text-right text-zinc-200">{h.logLoss != null ? fmtNum(h.logLoss, 4) : '—'}</td>
+                          <td className="px-3 py-1.5 text-right text-zinc-200">{h.ece != null ? fmtNum(h.ece, 4) : '—'}</td>
+                          <td className="px-3 py-1.5 text-right text-emerald-300">{h.winRatePct != null ? `${fmtNum(h.winRatePct, 1)}%` : '—'}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
+
+            <div className="overflow-x-auto border border-zinc-800 rounded">
+              <table className="w-full text-xs font-mono tabular-nums">
+                <thead className="bg-zinc-900/70 text-zinc-400 border-b border-zinc-800">
+                  <tr>
+                    <th className="text-left px-3 py-2">Logged</th>
+                    <th className="text-left px-3 py-2">Ticker</th>
+                    <th className="text-left px-3 py-2">Source / Dir</th>
+                    <th className="text-right px-3 py-2">Entry</th>
+                    <th className="text-right px-3 py-2">Pred P(Win)</th>
+                    <th className="text-left px-3 py-2">Status</th>
+                    <th className="text-right px-3 py-2">Realized Net %</th>
+                    <th className="text-left px-3 py-2">Setup / Reason</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-zinc-800/70">
+                  {!predictionLog?.recentOutcomes?.length ? (
+                    <tr>
+                      <td colSpan={8} className="px-3 py-6 text-center text-zinc-500 font-sans">
+                        No predictions logged yet. Run a Bot Trader cycle to append predictions before outcomes are known.
+                      </td>
+                    </tr>
+                  ) : (
+                    predictionLog.recentOutcomes.slice(0, 30).map((p, i) => (
+                      <tr key={p.id || i} className="hover:bg-zinc-900/40">
+                        <td className="px-3 py-1.5 text-zinc-400 whitespace-nowrap">{fmtTime(p.loggedAt)}</td>
+                        <td className="px-3 py-1.5 text-zinc-100 font-semibold">{p.ticker}</td>
+                        <td className="px-3 py-1.5 text-zinc-300">{p.source || 'SCANNER'} · {p.direction}</td>
+                        <td className="px-3 py-1.5 text-right text-zinc-300">{p.entryPrice ? fmtUsd(p.entryPrice, 2) : '—'}</td>
+                        <td className="px-3 py-1.5 text-right text-zinc-300">
+                          {p.predictedWinProbPct != null ? `${fmtNum(p.predictedWinProbPct, 1)}%` : '—'}
+                        </td>
+                        <td className={`px-3 py-1.5 ${p.status === 'OPEN' ? 'text-amber-300' : 'text-emerald-300'}`}>{p.status}</td>
+                        <td className={`px-3 py-1.5 text-right ${(p.realizedReturnPct ?? 0) >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+                          {p.realizedReturnPct != null ? fmtPct(p.realizedReturnPct, 2) : '—'}
+                        </td>
+                        <td className="px-3 py-1.5 text-zinc-400 font-sans truncate max-w-xs">
+                          {p.decisionReason || p.setupType || '—'}
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
           </div>
         )}
       </div>

@@ -14,8 +14,14 @@ import sys
 import json
 import math
 import time
+import hashlib
 from datetime import datetime, timezone, timedelta
 from typing import List, Dict, Any, Optional
+
+try:
+    import data_quality_and_math as dqm
+except ImportError:
+    from python import data_quality_and_math as dqm  # type: ignore
 
 STATE_FILE = os.path.join(os.path.dirname(__file__), "continuous_learning_state.json")
 
@@ -457,6 +463,27 @@ class ContinuousLearningEngine:
         exit_reason = str(trade.get("exit_reason") or trade.get("exitReason") or "SIGNAL_EXIT")
         is_win = pnl > 0
 
+        # Deterministic duplicate-outcome / double-counting guard
+        explicit_id = str(trade.get("id") or trade.get("trade_id") or trade.get("order_id") or "").strip()
+        ts_val = str(trade.get("timestamp") or "").strip()
+        if explicit_id:
+            dedup_key = f"id:{explicit_id}"
+        else:
+            raw_fp = f"{ticker}|{direction}|{ts_val}|{round(pnl, 4)}|{exit_reason}|{setup}"
+            dedup_key = "fp:" + hashlib.sha256(raw_fp.encode("utf-8")).hexdigest()[:24]
+
+        seen_keys = self.state.setdefault("autopsy_dedup_keys", [])
+        if dedup_key in seen_keys:
+            self.state["duplicates_skipped_total"] = int(self.state.get("duplicates_skipped_total", 0)) + 1
+            return {
+                "success": True,
+                "duplicateSkipped": True,
+                "dedupKey": dedup_key,
+                "reason": "Duplicate trade outcome ignored to prevent Bayesian/weight double-counting.",
+                "weights": dict(self.state.get("current_weights") or DEFAULT_FACTOR_WEIGHTS),
+                "factor_performance": self.state.get("factor_performance", {}),
+            }
+
         primary_factor = self._map_setup_to_factor(setup)
         weights = dict(self.state.get("current_weights") or self.state.get("factor_weights") or DEFAULT_FACTOR_WEIGHTS)
         for k, v in DEFAULT_FACTOR_WEIGHTS.items():
@@ -524,6 +551,8 @@ class ContinuousLearningEngine:
         }
         autopsies.insert(0, autopsy_record)
         self.state["trade_autopsies"] = autopsies[:50]
+        seen_keys.append(dedup_key)
+        self.state["autopsy_dedup_keys"] = seen_keys[-500:]
 
         total_trades = sum(int(v.get("trades", 0)) for v in fperf.values())
         total_wins = sum(int(v.get("wins", 0)) for v in fperf.values())
@@ -535,6 +564,8 @@ class ContinuousLearningEngine:
 
         return {
             "success": True,
+            "duplicateSkipped": False,
+            "dedupKey": dedup_key,
             "autopsy": autopsy_record,
             "weights": weights,
             "factor_performance": fperf,
@@ -549,11 +580,26 @@ class ContinuousLearningEngine:
         # Provide bridge keys so strategies & UI can reference smc_structure alongside pattern_breakout
         weights_with_bridge = dict(weights)
         weights_with_bridge["smc_structure"] = weights.get("pattern_breakout", 0.20)
+        autopsies = self.state.get("trade_autopsies", [])[:50]
+        bayes_inputs = [
+            {
+                "id": a.get("id") or f"{a.get('ticker','')}|{a.get('timestamp','')}|{a.get('pnl','')}",
+                "is_win": bool(a.get("is_win")),
+                "returnPct": a.get("pnl_pct"),
+                "setup": a.get("factor") or a.get("strategy") or "UNKNOWN",
+                "regime": a.get("regime") or "UNKNOWN",
+            }
+            for a in autopsies
+        ]
+        bayesian_post = dqm.hierarchical_bayesian_posteriors(bayes_inputs)
         return {
             "weights": weights_with_bridge,
             "core_weights": weights,
             "factor_performance": self.state.get("factor_performance", {}),
-            "trade_autopsies": self.state.get("trade_autopsies", [])[:50],
+            "trade_autopsies": autopsies,
+            "bayesianPosteriors": bayesian_post,
+            "dedupProtectionActive": True,
+            "duplicatesSkippedTotal": int(self.state.get("duplicates_skipped_total", 0)),
             "cumulative_accuracy": self.state.get("cumulative_accuracy", 0.0),
             "current_loss": self.state.get("current_loss", 0.0),
             "total_epochs_trained": int(self.state.get("total_epochs_trained", 0)),

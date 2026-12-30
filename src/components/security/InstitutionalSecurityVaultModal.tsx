@@ -46,8 +46,7 @@ const DEFAULT_PROVIDERS: Array<{ id: string; name: string; provider: VaultKeyIte
   { id: 'alphavantage', name: 'Alpha Vantage Global Key', provider: 'alphavantage', description: 'Global multi-asset historical timeseries and economic indicators.' },
   { id: 'finnhub', name: 'Finnhub Institutional Feed', provider: 'finnhub', description: 'Real-time stock quotes, SEC filings, and insider disclosures.' },
   { id: 'polygon', name: 'Polygon.io Tick Data', provider: 'polygon', description: 'Nanosecond order book snapshots, trade ticks, and Greeks.' },
-  { id: 'fmp', name: 'Financial Modeling Prep', provider: 'fmp', description: 'Balance sheet fundamental statements and DCF models.' },
-  { id: 'broker', name: 'Brokerage Paper Trade API', provider: 'broker', description: 'Direct simulated execution routing for automated orders.' }
+  { id: 'fmp', name: 'Financial Modeling Prep', provider: 'fmp', description: 'Balance sheet fundamental statements and DCF models.' }
 ];
 
 export const InstitutionalSecurityVaultModal: React.FC<InstitutionalSecurityVaultModalProps> = ({
@@ -558,7 +557,6 @@ export const InstitutionalSecurityVaultModal: React.FC<InstitutionalSecurityVaul
                             <option value="finnhub">Finnhub Institutional</option>
                             <option value="polygon">Polygon.io</option>
                             <option value="fmp">Financial Modeling Prep</option>
-                            <option value="broker">Brokerage / Alpaca Paper</option>
                             <option value="custom">Custom Token / Webhook</option>
                           </select>
                         </div>
@@ -615,7 +613,7 @@ export const InstitutionalSecurityVaultModal: React.FC<InstitutionalSecurityVaul
                         <Key className="w-8 h-8 text-zinc-600 mx-auto" />
                         <h4 className="text-sm font-bold text-zinc-300">Vault is currently empty</h4>
                         <p className="text-xs text-zinc-500 max-w-sm mx-auto">
-                          Add your Google Gemini, Alpha Vantage, or broker keys using the form above to enable real authenticated feeds.
+                          Add optional market data or AI keys using the form above. No brokerage credentials are accepted or stored.
                         </p>
                       </div>
                     ) : (

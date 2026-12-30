@@ -13,7 +13,6 @@
 import { offlineMarketVaultService } from '../offlineMarketVaultService';
 import { intradayStrategyEngine } from '../intradayStrategyEngine';
 import { quantTraderBrain } from '../QuantTraderBrain';
-import { brokerService } from '../brokerService';
 
 export interface LivePriceTick {
   ticker: string;
@@ -58,60 +57,12 @@ class LivePriceStreamService {
   private latestTicks: Map<string, LivePriceTick> = new Map();
   private isConnected: boolean = false;
   private pollInterval: any = null;
-  private brokerInterval: any = null;
   private reconnectTimer: any = null;
   private lastTickMs: number = Date.now();
   private latencyHistory: number[] = [32, 45, 28, 51];
 
   constructor() {
     this.startStreaming();
-    this.startBrokerSyncLoop();
-  }
-
-  private isUsEquity(symbol: string): boolean {
-    const s = symbol.trim().toUpperCase();
-    if (!s || s.includes('=') || s.includes('^') || s.includes('-USD')) return false;
-    return !/\.(TO|V|L|AS|PA|DE|T|HK|AX|NS)$/i.test(s);
-  }
-
-  private async pullPrimaryBrokerTick() {
-    const status = brokerService.getStatusSnapshot();
-    if (!status.connected || !this.isUsEquity(this.primaryTicker)) return;
-    const start = Date.now();
-    try {
-      const q = await brokerService.fetchQuote(this.primaryTicker);
-      if (q && q.price > 0) {
-        const spreadBps = q.bid > 0 && q.ask >= q.bid ? Number((((q.ask - q.bid) / q.price) * 10000).toFixed(2)) : 0;
-        this.dispatchTick({
-          ticker: q.symbol,
-          name: q.symbol,
-          price: q.price,
-          change: q.change,
-          changePercent: q.changePercent,
-          volume: q.volume,
-          high: q.high,
-          low: q.low,
-          bid: q.bid,
-          ask: q.ask,
-          spreadBps,
-          source: 'Alpaca IEX Live',
-          currency: 'USD',
-          exchange: 'ALPACA_IEX',
-          latencyMs: Math.max(10, Date.now() - start),
-          timestamp: q.timestamp,
-        });
-      }
-    } catch {
-      // Broker snapshot unavailable for symbol; multi-source stream continues
-    }
-  }
-
-  private startBrokerSyncLoop() {
-    if (typeof window === 'undefined') return;
-    if (this.brokerInterval) clearInterval(this.brokerInterval);
-    this.brokerInterval = setInterval(() => {
-      this.pullPrimaryBrokerTick();
-    }, 3000);
   }
 
   public getLatestTick(ticker: string): LivePriceTick | undefined {
@@ -171,7 +122,6 @@ class LivePriceStreamService {
     if (this.ws && this.ws.readyState === WebSocket.OPEN) {
       this.ws.send(JSON.stringify({ type: 'SUBSCRIBE', ticker: clean }));
     }
-    this.pullPrimaryBrokerTick();
     this.fetchImmediateTick(clean);
     if (hasNew) {
       this.restartStream();

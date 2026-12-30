@@ -27,23 +27,10 @@ import {
   synthesizeEarningsWithGemini,
 } from "./services/analystAiService";
 import {
-  handleBrokerAccount,
-  handleBrokerBars,
-  handleBrokerClosePosition,
-  handleBrokerConnect,
-  handleBrokerDisconnect,
-  handleBrokerOrderCancel,
-  handleBrokerOrderCreate,
-  handleBrokerOrdersList,
-  handleBrokerPositions,
-  handleBrokerQuote,
-  handleBrokerStatus,
-} from "./services/brokerService";
-import {
-  handleBrokerFirstCorrection,
-  handleBrokerFirstLiveData,
-  handleBrokerFirstProjection,
-} from "./services/brokerProjectionEngine";
+  handleMarketCorrection,
+  handleMarketLiveData,
+  handleMarketProjection,
+} from "./services/marketProjectionEngine";
 import { registerMarketComplementRoutes } from "./services/marketComplementRoutes";
 
 console.log("🚀 QuantLab Initializing Full Python Backend Infrastructure...");
@@ -397,25 +384,11 @@ async function startServer() {
     }
   });
 
-  // Alpaca Markets Brokerage Proxy Routes (Paper & Live REST API v2)
-  app.use("/api/broker/connect", vaultLimiter);
-  app.get("/api/broker/status", handleBrokerStatus);
-  app.post("/api/broker/connect", handleBrokerConnect);
-  app.post("/api/broker/disconnect", handleBrokerDisconnect);
-  app.get("/api/broker/account", handleBrokerAccount);
-  app.get("/api/broker/positions", handleBrokerPositions);
-  app.delete("/api/broker/positions/:symbol", handleBrokerClosePosition);
-  app.get("/api/broker/orders", handleBrokerOrdersList);
-  app.post("/api/broker/orders", handleBrokerOrderCreate);
-  app.delete("/api/broker/orders/:orderId", handleBrokerOrderCancel);
-  app.get("/api/broker/quote/:symbol", handleBrokerQuote);
-  app.get("/api/broker/bars/:symbol", handleBrokerBars);
-
-  // Broker-first calibrated market feeds & live forward projections (falls back to Python for non-US/disconnected symbols)
-  app.get("/api/stock/projection/:ticker", (req, res) => handleBrokerFirstProjection(req, res, callPythonJson));
-  app.get("/api/stock/projection", (req, res) => handleBrokerFirstProjection(req, res, callPythonJson));
-  app.get("/api/stock/live-data/:ticker", (req, res) => handleBrokerFirstLiveData(req, res, callPythonJson));
-  app.get("/api/stock/continuous-correction/:ticker", (req, res) => handleBrokerFirstCorrection(req, res, callPythonJson));
+  // Free-feed calibrated market data & seeded forward simulation projections (no brokerage connection)
+  app.get("/api/stock/projection/:ticker", (req, res) => handleMarketProjection(req, res, callPythonJson));
+  app.get("/api/stock/projection", (req, res) => handleMarketProjection(req, res, callPythonJson));
+  app.get("/api/stock/live-data/:ticker", (req, res) => handleMarketLiveData(req, res, callPythonJson));
+  app.get("/api/stock/continuous-correction/:ticker", (req, res) => handleMarketCorrection(req, res, callPythonJson));
 
   // Complement routes for /api/market/* endpoints not present in Python daemon
   registerMarketComplementRoutes(app, callPythonJson);

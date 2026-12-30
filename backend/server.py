@@ -2780,11 +2780,85 @@ class QuantLabFullPythonHandler(BaseHTTPRequestHandler):
         if path in ["/api/brain/profile"]:
             return self._send_json(continuous_learning_engine.get_brain_profile())
 
+        if path in ["/api/brain/optimization-report"]:
+            outcomes_summary = scan_outcome_tracker.get_outcomes_summary()
+            brain_profile = continuous_learning_engine.get_brain_profile()
+            bot_status = bot_trader_engine.get_status()
+            raw_ticker = (query.get("ticker", [""])[0] or "").strip()
+            mc_report = None
+            if raw_ticker:
+                sym = quant_brain_diagnostics.sanitize_ticker(raw_ticker)
+                if not sym:
+                    mc_report = {"status": "INVALID_TICKER", "dataMode": "UNAVAILABLE", "error": f"Invalid ticker: {raw_ticker}"}
+                else:
+                    try:
+                        bar_res = quant_brain_diagnostics.fetch_ohlcv_bars(sym, range_str="1y", cache_ttl=120.0)
+                        raw_bars = bar_res.get("bars") or []
+                        ohlcv_val = dqm.validate_ohlcv_series(raw_bars, sym, max_age_days=7.0)
+                        clean_bars = ohlcv_val.get("cleanedBars") or []
+                        if len(clean_bars) >= 20:
+                            closes = [float(b["close"]) for b in clean_bars]
+                            rets = quant_brain_diagnostics.compute_returns(closes)
+                            if len(rets) >= 15:
+                                mu_d = sum(rets) / len(rets)
+                                var_d = sum((r - mu_d) ** 2 for r in rets) / max(1, len(rets) - 1)
+                                sd_d = math.sqrt(max(var_d, 1e-8))
+                                # Conservative shrinkage of drift toward 0 to prevent over-extrapolation
+                                ann_drift = max(-0.4, min(0.4, mu_d * 252.0 * 0.35))
+                                ann_vol = max(0.08, min(1.8, sd_d * math.sqrt(252.0)))
+                                seed_val = sum((i + 1) * ord(ch) for i, ch in enumerate(sym))
+                                mc_sim = dqm.seeded_monte_carlo_summary(
+                                    spot=closes[-1],
+                                    annual_drift=ann_drift,
+                                    annual_vol=ann_vol,
+                                    days=30,
+                                    paths=1000,
+                                    seed=seed_val,
+                                    use_antithetic=True,
+                                    jump_lambda=1.5,
+                                    jump_mean=-0.02,
+                                    jump_std=0.04,
+                                )
+                                mc_report = {
+                                    "status": "OK",
+                                    "ticker": sym,
+                                    "ohlcvValidation": {k: v for k, v in ohlcv_val.items() if k != "cleanedBars"},
+                                    "monteCarlo": mc_sim,
+                                }
+                            else:
+                                mc_report = {"status": "INSUFFICIENT_HISTORY", "dataMode": "UNAVAILABLE", "ticker": sym, "error": "Insufficient returns history (<15 bars)"}
+                        else:
+                            mc_report = {"status": "UNAVAILABLE", "dataMode": "UNAVAILABLE", "ticker": sym, "error": bar_res.get("error") or "Insufficient OHLCV history (<20 bars)"}
+                    except Exception as exc:
+                        mc_report = {"status": "ERROR", "dataMode": "UNAVAILABLE", "ticker": sym, "error": str(exc)}
+
+            return self._send_json({
+                "generatedAtUtc": datetime.now(timezone.utc).isoformat(),
+                "calibration": outcomes_summary.get("calibration"),
+                "outcomeCounts": {
+                    "totalLogged": outcomes_summary.get("totalLogged", 0),
+                    "openCount": outcomes_summary.get("openCount", 0),
+                    "resolvedCount": outcomes_summary.get("resolvedCount", 0),
+                },
+                "bayesianScanOutcomes": outcomes_summary.get("bayesian"),
+                "bayesianTradeAutopsies": brain_profile.get("bayesianPosteriors"),
+                "dedupProtection": {
+                    "active": bool(brain_profile.get("dedupProtectionActive", True)),
+                    "duplicatesSkippedTotal": int(brain_profile.get("duplicatesSkippedTotal", 0)),
+                },
+                "riskPolicy": bot_status.get("riskPolicy"),
+                "killSwitchTriggered": bool(bot_status.get("killSwitchTriggered", False)),
+                "tickerMonteCarlo": mc_report,
+            })
+
         if path in ["/api/brain/diagnostics"]:
             raw_ticker = query.get("ticker", ["SPY"])[0]
-            sym = quant_brain_diagnostics.sanitize_ticker(raw_ticker)
+            try:
+                sym = quant_brain_diagnostics.sanitize_ticker(raw_ticker)
+            except ValueError as e:
+                return self._send_json({"success": False, "dataMode": "UNAVAILABLE", "error": str(e)}, status=400)
             if not sym:
-                return self._send_json({"error": "Invalid ticker symbol"}, status=400)
+                return self._send_json({"success": False, "dataMode": "UNAVAILABLE", "error": "Invalid ticker symbol"}, status=400)
             range_str = query.get("range", ["1y"])[0]
             try:
                 pv = float(query.get("portfolioValue", [100000.0])[0])
@@ -2852,7 +2926,7 @@ class QuantLabFullPythonHandler(BaseHTTPRequestHandler):
             except Exception as e:
                 return self._send_json({"success": False, "error": str(e)}, status=500)
 
-        if path == "/api/intraday/outcomes":
+        if path in ("/api/intraday/outcomes", "/api/predictions/log"):
             try:
                 return self._send_json({"success": True, **scan_outcome_tracker.get_outcomes_summary()})
             except Exception as e:
@@ -3198,7 +3272,7 @@ class QuantLabFullPythonHandler(BaseHTTPRequestHandler):
                 )
             except Exception as e:
                 return self._send_json({"success": False, "error": str(e)}, status=500)
-        if path == "/api/intraday/outcomes/evaluate":
+        if path in ("/api/intraday/outcomes/evaluate", "/api/predictions/evaluate"):
             try:
                 max_syms = int(payload.get("maxSymbols", 20)) if isinstance(payload, dict) else 20
                 return self._send_json({"success": True, **scan_outcome_tracker.evaluate_open_outcomes(max_symbols=max_syms)})
@@ -3207,7 +3281,7 @@ class QuantLabFullPythonHandler(BaseHTTPRequestHandler):
         if path == "/api/bot/order":
             try:
                 res = bot_trader_engine.submit_manual_order(payload or {})
-                status = 200 if res.get("ok", True) else 400
+                status = 200 if res.get("success", True) else 400
                 return self._send_json(res, status=status)
             except Exception as e:
                 return self._send_json({"error": str(e)}, status=400)
@@ -3216,7 +3290,7 @@ class QuantLabFullPythonHandler(BaseHTTPRequestHandler):
             reason = str(payload.get("reason", "MANUAL_CLOSE"))
             try:
                 res = bot_trader_engine.close_position(symbol, reason=reason)
-                status = 200 if res.get("ok", True) else 400
+                status = 200 if res.get("success", True) else 400
                 return self._send_json(res, status=status)
             except Exception as e:
                 return self._send_json({"error": str(e)}, status=400)
@@ -3236,9 +3310,12 @@ class QuantLabFullPythonHandler(BaseHTTPRequestHandler):
             except Exception as e:
                 return self._send_json({"error": str(e)}, status=400)
         if path == "/api/bot/backtest":
-            sym = quant_brain_diagnostics.sanitize_ticker(payload.get("symbol", "SPY"))
+            try:
+                sym = quant_brain_diagnostics.sanitize_ticker(payload.get("symbol", "SPY"))
+            except ValueError as e:
+                return self._send_json({"success": False, "dataMode": "UNAVAILABLE", "error": str(e)}, status=400)
             if not sym:
-                return self._send_json({"error": "Invalid ticker symbol"}, status=400)
+                return self._send_json({"success": False, "dataMode": "UNAVAILABLE", "error": "Invalid ticker symbol"}, status=400)
             strategy_id = str(payload.get("strategyId", "composite_brain"))
             range_str = str(payload.get("range", "1y"))
             try:

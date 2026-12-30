@@ -285,7 +285,6 @@ export interface LiveAssetDataResponse {
     bbUpper?: number;
     bbLower?: number;
   }>;
-  brokerBacked?: boolean;
   dataMode?: 'LIVE' | 'CACHED' | 'UNAVAILABLE' | string;
   isCached?: boolean;
   cacheAgeSec?: number;
@@ -622,11 +621,6 @@ export interface ContinuousCorrectionReport {
   sourcesCount: number;
   outliersDetected: number;
   activeSources: CorrectionSourceItem[];
-  brokerBid?: number;
-  brokerAsk?: number;
-  brokerSpreadBps?: number;
-  brokerVwap?: number;
-  brokerBacked?: boolean;
   streamHealth: 'OPTIMAL' | 'CALIBRATING' | 'RECONNECTING';
   companyName: string;
   volume: number;

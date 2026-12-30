@@ -18,14 +18,17 @@ from typing import Any, Dict, List, Optional, Tuple
 
 try:
     import intraday_microstructure as micro
+    import data_quality_and_math as dqm
     from common_utils import safe_float as _safe_float, utc_now_iso as _utc_now_iso
 except ImportError:
     from python import intraday_microstructure as micro  # type: ignore
+    from python import data_quality_and_math as dqm  # type: ignore
     from python.common_utils import safe_float as _safe_float, utc_now_iso as _utc_now_iso  # type: ignore
 
 DATA_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data")
 OUTCOMES_FILE = os.path.join(DATA_DIR, "scan_outcomes.json")
 MAX_STORED_RECORDS = 500
+MAX_CAL_HISTORY = 100
 PRIOR_WEIGHT = 12.0  # Bayesian shrinkage weight toward heuristic prior
 
 _LOCK = threading.Lock()
@@ -35,28 +38,152 @@ def _utc_now() -> datetime:
     return datetime.now(timezone.utc)
 
 
-def _load_records_unlocked() -> List[Dict[str, Any]]:
+def _load_store_unlocked() -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
     if not os.path.exists(OUTCOMES_FILE):
-        return []
+        return [], []
     try:
         with open(OUTCOMES_FILE, "r", encoding="utf-8") as fh:
             data = json.load(fh)
             if isinstance(data, list):
-                return data
-            if isinstance(data, dict) and isinstance(data.get("records"), list):
-                return data["records"]
+                return data, []
+            if isinstance(data, dict):
+                recs = data.get("records") if isinstance(data.get("records"), list) else []
+                hist = data.get("calibrationHistory") if isinstance(data.get("calibrationHistory"), list) else []
+                return recs, hist
     except Exception:
         pass
-    return []
+    return [], []
+
+
+def _load_records_unlocked() -> List[Dict[str, Any]]:
+    recs, _ = _load_store_unlocked()
+    return recs
+
+
+def _save_store_unlocked(records: List[Dict[str, Any]], cal_history: Optional[List[Dict[str, Any]]] = None) -> None:
+    os.makedirs(DATA_DIR, exist_ok=True)
+    trimmed = records[-MAX_STORED_RECORDS:]
+    if cal_history is None:
+        _, existing_hist = _load_store_unlocked()
+        cal_history = existing_hist
+    trimmed_hist = (cal_history or [])[-MAX_CAL_HISTORY:]
+    tmp_path = OUTCOMES_FILE + ".tmp"
+    with open(tmp_path, "w", encoding="utf-8") as fh:
+        json.dump(
+            {
+                "updatedAt": _utc_now_iso(),
+                "records": trimmed,
+                "calibrationHistory": trimmed_hist,
+            },
+            fh,
+            indent=2,
+        )
+    os.replace(tmp_path, OUTCOMES_FILE)
 
 
 def _save_records_unlocked(records: List[Dict[str, Any]]) -> None:
-    os.makedirs(DATA_DIR, exist_ok=True)
-    trimmed = records[-MAX_STORED_RECORDS:]
-    tmp_path = OUTCOMES_FILE + ".tmp"
-    with open(tmp_path, "w", encoding="utf-8") as fh:
-        json.dump({"updatedAt": _utc_now_iso(), "records": trimmed}, fh, indent=2)
-    os.replace(tmp_path, OUTCOMES_FILE)
+    _save_store_unlocked(records, None)
+
+
+def log_prediction(
+    *,
+    ticker: str,
+    direction: str = "LONG",
+    setup_type: str = "COMPOSITE_BRAIN",
+    regime: str = "NEUTRAL",
+    entry_price: float,
+    stop_price: float,
+    tp1_price: float,
+    tp2_price: Optional[float] = None,
+    predicted_win_prob_pct: float = 50.0,
+    predicted_ev_pct: float = 0.0,
+    predicted_score: int = 50,
+    thresholds_json: Optional[Dict[str, Any]] = None,
+    data_provenance: str = "SIMULATION",
+    fees_bps: float = 5.0,
+    slippage_bps: float = 5.0,
+    spread_bps: float = 5.0,
+    horizon_sec: int = 172800,
+    source: str = "BOT_SIM",
+    cap_tier: str = "MID_CAP",
+    decision_action: str = "LOGGED",
+    decision_reason: str = "",
+    date_override: Optional[str] = None,
+    logged_ts_override: Optional[int] = None,
+) -> Dict[str, Any]:
+    """
+    Append-only, deduplicated theoretical prediction recorder.
+    Records prediction BEFORE its outcome is known; unresolved rows never affect calibration.
+    """
+    sym = str(ticker or "").strip().upper()
+    setup = str(setup_type or "COMPOSITE_BRAIN").upper()
+    dir_u = str(direction or "LONG").upper()
+    entry = _safe_float(entry_price)
+    sl = _safe_float(stop_price)
+    tp1 = _safe_float(tp1_price)
+    tp2 = _safe_float(tp2_price, tp1)
+    if not sym or entry <= 0 or sl <= 0 or tp1 <= 0:
+        return {"added": False, "reason": "Invalid ticker or price levels"}
+
+    now_dt = _utc_now()
+    date_str = date_override or now_dt.strftime("%Y-%m-%d")
+    logged_ts = int(logged_ts_override if logged_ts_override is not None else now_dt.timestamp())
+    src_u = str(source or "BOT_SIM").upper()
+    dedup_key = f"{src_u}|{sym}|{date_str}|{setup}|{dir_u}"
+    roundtrip_cost_pct = round(((max(0.0, fees_bps) + max(0.0, slippage_bps) + max(0.0, spread_bps)) * 2.0) / 100.0, 4)
+
+    with _LOCK:
+        records, cal_hist = _load_store_unlocked()
+        existing_keys = {
+            f"{str(r.get('source') or 'SCANNER').upper()}|{r.get('ticker')}|{r.get('date')}|{r.get('setupType')}|{r.get('direction')}"
+            for r in records
+        }
+        # Also preserve legacy key format (without source prefix) for deduplication
+        legacy_keys = {
+            f"{r.get('ticker')}|{r.get('date')}|{r.get('setupType')}|{r.get('direction')}"
+            for r in records
+        }
+        legacy_key = f"{sym}|{date_str}|{setup}|{dir_u}"
+        if dedup_key in existing_keys or (src_u == "SCANNER" and legacy_key in legacy_keys):
+            return {"added": False, "duplicate": True, "id": dedup_key}
+
+        rec = {
+            "id": dedup_key,
+            "source": src_u,
+            "dataMode": "THEORETICAL_SIMULATION",
+            "date": date_str,
+            "loggedAt": _utc_now_iso(),
+            "loggedTs": logged_ts,
+            "horizonSec": max(60, int(horizon_sec)),
+            "ticker": sym,
+            "direction": dir_u,
+            "setupType": setup,
+            "capTier": str(cap_tier or "MID_CAP"),
+            "regimeAtScan": str(regime or "NEUTRAL"),
+            "entryPrice": round(entry, 4),
+            "tp1Price": round(tp1, 4),
+            "tp2Price": round(tp2, 4),
+            "stopPrice": round(sl, 4),
+            "feesBps": round(max(0.0, fees_bps), 2),
+            "slippageBps": round(max(0.0, slippage_bps), 2),
+            "spreadBps": round(max(0.0, spread_bps), 2),
+            "roundtripCostPct": roundtrip_cost_pct,
+            "dataProvenance": str(data_provenance or "SIMULATION"),
+            "thresholds": thresholds_json or {},
+            "decisionAction": str(decision_action or "LOGGED"),
+            "decisionReason": str(decision_reason or ""),
+            "predictedScore": int(predicted_score),
+            "predictedWinProbPct": round(max(1.0, min(99.0, _safe_float(predicted_win_prob_pct, 50.0))), 2),
+            "predictedEvPct": round(_safe_float(predicted_ev_pct, 0.0), 3),
+            "status": "OPEN",  # OPEN | TP1_HIT | TP2_HIT | STOP_HIT | EXPIRED
+            "tp1Hit": False,
+            "realizedReturnPct": None,
+            "outcomePrice": None,
+            "evaluatedAt": None,
+        }
+        records.append(rec)
+        _save_store_unlocked(records, cal_hist)
+        return {"added": True, "record": rec}
 
 
 def log_scan_picks(picks: List[Dict[str, Any]], market_regime: str = "NEUTRAL", max_log: int = 8) -> int:
@@ -69,7 +196,7 @@ def log_scan_picks(picks: List[Dict[str, Any]], market_regime: str = "NEUTRAL", 
     added = 0
 
     with _LOCK:
-        records = _load_records_unlocked()
+        records, cal_hist = _load_store_unlocked()
         existing_keys = {
             f"{r.get('ticker')}|{r.get('date')}|{r.get('setupType')}|{r.get('direction')}"
             for r in records
@@ -89,9 +216,12 @@ def log_scan_picks(picks: List[Dict[str, Any]], market_regime: str = "NEUTRAL", 
                 continue
             rec = {
                 "id": f"{sym}_{date_str}_{setup}_{direction}",
+                "source": "SCANNER",
+                "dataMode": "THEORETICAL_SIMULATION",
                 "date": date_str,
                 "loggedAt": _utc_now_iso(),
                 "loggedTs": logged_ts,
+                "horizonSec": 172800,
                 "ticker": sym,
                 "direction": direction,
                 "setupType": setup,
@@ -102,6 +232,7 @@ def log_scan_picks(picks: List[Dict[str, Any]], market_regime: str = "NEUTRAL", 
                 "tp2Price": round(tp2, 4),
                 "stopPrice": round(sl, 4),
                 "roundtripCostPct": _safe_float(p.get("roundtripCostPct"), 0.14),
+                "dataProvenance": str(p.get("dataSource") or "FREE_PUBLIC_FEED"),
                 "predictedScore": int(p.get("recommendationScore") or 50),
                 "predictedWinProbPct": _safe_float(p.get("winProbEstPct"), 50.0),
                 "predictedEvPct": _safe_float(p.get("expectedValuePct"), 0.0),
@@ -116,13 +247,26 @@ def log_scan_picks(picks: List[Dict[str, Any]], market_regime: str = "NEUTRAL", 
             added += 1
 
         if added > 0:
-            _save_records_unlocked(records)
+            _save_store_unlocked(records, cal_hist)
     return added
 
 
-def _compute_stats(records: List[Dict[str, Any]]) -> Dict[str, Any]:
-    resolved = [r for r in records if r.get("status") in ("TP1_HIT", "TP2_HIT", "STOP_HIT", "EXPIRED")]
-    open_cnt = sum(1 for r in records if r.get("status") == "OPEN")
+def _compute_stats(records: List[Dict[str, Any]], cal_history: Optional[List[Dict[str, Any]]] = None) -> Dict[str, Any]:
+    # Deduplicate resolved records deterministically so duplicates can never skew calibration/Bayes
+    seen_ids = set()
+    resolved: List[Dict[str, Any]] = []
+    open_cnt = 0
+    for r in records:
+        st = r.get("status")
+        if st == "OPEN":
+            open_cnt += 1
+            continue
+        if st in ("TP1_HIT", "TP2_HIT", "STOP_HIT", "EXPIRED"):
+            rid = str(r.get("id") or f"{r.get('ticker','')}|{r.get('date','')}|{r.get('setupType','')}|{r.get('direction','')}")
+            if rid in seen_ids:
+                continue
+            seen_ids.add(rid)
+            resolved.append(r)
 
     def _agg(bucket: List[Dict[str, Any]]) -> Dict[str, Any]:
         n = len(bucket)
@@ -186,10 +330,12 @@ def _compute_stats(records: List[Dict[str, Any]]) -> Dict[str, Any]:
     by_setup: Dict[str, List[Dict[str, Any]]] = {}
     by_regime: Dict[str, List[Dict[str, Any]]] = {}
     by_cap: Dict[str, List[Dict[str, Any]]] = {}
+    by_source: Dict[str, List[Dict[str, Any]]] = {}
     for r in resolved:
         by_setup.setdefault(str(r.get("setupType") or "OTHER"), []).append(r)
         by_regime.setdefault(str(r.get("regimeAtScan") or "NEUTRAL"), []).append(r)
         by_cap.setdefault(str(r.get("capTier") or "MID_CAP"), []).append(r)
+        by_source.setdefault(str(r.get("source") or "SCANNER"), []).append(r)
 
     setup_agg = {k: _agg(v) for k, v in sorted(by_setup.items())}
     ranked_setups = [
@@ -203,41 +349,97 @@ def _compute_stats(records: List[Dict[str, Any]]) -> Dict[str, Any]:
         else None
     )
 
+    # Full calibration report & hierarchical Bayesian posteriors strictly over RESOLVED, DEDUPLICATED outcomes
+    cal_pairs: List[Tuple[float, int]] = []
+    bayes_outcomes: List[Dict[str, Any]] = []
+    for r in resolved:
+        ret = _safe_float(r.get("realizedReturnPct"), 0.0)
+        is_win = ret > 0.0 or r.get("status") in ("TP1_HIT", "TP2_HIT")
+        p_pred = max(0.01, min(0.99, _safe_float(r.get("predictedWinProbPct"), 50.0) / 100.0))
+        cal_pairs.append((p_pred, 1 if is_win else 0))
+        bayes_outcomes.append({
+            "id": r.get("id") or f"{r.get('ticker','')}|{r.get('date','')}|{r.get('setupType','')}|{r.get('direction','')}",
+            "is_win": is_win,
+            "returnPct": ret,
+            "setup": r.get("setupType") or "OTHER",
+            "regime": r.get("regimeAtScan") or "NEUTRAL",
+        })
+
+    calibration = dqm.evaluate_probability_calibration(cal_pairs, n_bins=5, min_samples_shrink=3, min_samples_platt=20)
+    bayesian = dqm.hierarchical_bayesian_posteriors(bayes_outcomes, prior_alpha=2.0, prior_beta=2.0, group_prior_strength=6.0)
+    overall_agg = _agg(resolved)
+    overall_agg["calibrationStatus"] = calibration["calibrationStatus"]
+    overall_agg["logLoss"] = calibration["logLoss"]
+    overall_agg["ece"] = calibration["ece"]
+    overall_agg["brierSkillScore"] = calibration["brierSkillScore"]
+    overall_agg["wilson95"] = calibration["overallWilson95"]
+
+    # Plain-language explanation of what the model learned / changed
+    if len(resolved) < 3:
+        what_changed = (
+            f"Waiting for resolved outcomes ({len(resolved)}/3 minimum, {open_cnt} open). "
+            "No probabilities have been shifted yet — model remains on its documented uncalibrated prior."
+        )
+    elif len(resolved) < 20:
+        g_post = (bayesian or {}).get("globalPosterior") or {}
+        what_changed = (
+            f"Applied Beta-Binomial shrinkage across {len(resolved)} deduplicated resolved outcomes "
+            f"(posterior win rate {round(_safe_float(g_post.get('posteriorMean'), 0.5) * 100.0, 1)}% vs 50% prior). "
+            f"Platt logistic scaling remains locked until 20 resolved samples."
+        )
+    else:
+        what_changed = (
+            f"Calibrated using {len(resolved)} deduplicated resolved outcomes "
+            f"(status: {calibration['calibrationStatus']}, Brier: {overall_agg['brierScore']}, ECE: {calibration['ece']})."
+        )
+
     return {
+        "disclaimer": "THEORETICAL / SIMULATED — no real money, no orders placed. Learning updates only from resolved, deduplicated historical outcomes.",
         "totalLogged": len(records),
         "openCount": open_cnt,
         "resolvedCount": len(resolved),
-        "overall": _agg(resolved),
+        "overall": overall_agg,
+        "calibration": calibration,
+        "calibrationHistory": list(cal_history or []),
+        "whatModelLearned": what_changed,
+        "bayesian": bayesian,
         "bestSetup": best_setup,
         "bySetup": setup_agg,
         "byRegime": {k: _agg(v) for k, v in sorted(by_regime.items())},
         "byCapTier": {k: _agg(v) for k, v in sorted(by_cap.items())},
-        "recentOutcomes": list(reversed(records[-15:])),
+        "bySource": {k: _agg(v) for k, v in sorted(by_source.items())},
+        "recentOutcomes": list(reversed(records[-25:])),
     }
 
 
-def evaluate_open_outcomes(max_symbols: int = 20) -> Dict[str, Any]:
+def evaluate_open_outcomes(max_symbols: int = 20, bar_map_override: Optional[Dict[str, Dict[str, Any]]] = None, now_ts_override: Optional[int] = None) -> Dict[str, Any]:
     """
-    Re-evaluates OPEN logged scan picks against live Yahoo Finance 5m intraday bars.
-    Tracks first-touch order (TP1 -> breakeven/TP2 vs Stop Loss) and expiry after 48h.
+    Re-evaluates OPEN logged predictions strictly against real subsequent intraday bars.
+    Tracks first-touch order (TP1 -> breakeven/TP2 vs Stop Loss) and expiry after horizonSec.
+    Only resolved, deduplicated records affect calibrationHistory & Bayesian posteriors.
     """
-    now_ts = int(time.time())
+    now_ts = int(now_ts_override if now_ts_override is not None else time.time())
     with _LOCK:
-        records = _load_records_unlocked()
+        records, _ = _load_store_unlocked()
         open_indices = [i for i, r in enumerate(records) if r.get("status") == "OPEN"]
 
     # Fetch 5m bars for up to max_symbols unique tickers outside lock
-    tickers = list(dict.fromkeys([records[i]["ticker"] for i in open_indices]))[:max_symbols]
-    bar_map: Dict[str, Dict[str, Any]] = {}
-    for sym in tickers:
-        try:
-            bar_map[sym] = micro.fetch_intraday_bars(sym, interval="5m", range_str="5d")
-        except Exception:
-            continue
+    if bar_map_override is not None:
+        bar_map = bar_map_override
+    else:
+        tickers = list(dict.fromkeys([records[i]["ticker"] for i in open_indices]))[:max_symbols]
+        bar_map = {}
+        for sym in tickers:
+            try:
+                bar_map[sym] = micro.fetch_intraday_bars(sym, interval="5m", range_str="5d")
+            except Exception:
+                continue
 
     changed = 0
+    newly_resolved = 0
     with _LOCK:
-        records = _load_records_unlocked()
+        records, cal_hist = _load_store_unlocked()
+        prev_resolved = sum(1 for r in records if r.get("status") in ("TP1_HIT", "TP2_HIT", "STOP_HIT", "EXPIRED"))
         for r in records:
             if r.get("status") != "OPEN":
                 continue
@@ -245,7 +447,9 @@ def evaluate_open_outcomes(max_symbols: int = 20) -> Dict[str, Any]:
             bar_res = bar_map.get(sym)
             if not bar_res or not bar_res.get("ok"):
                 continue
-            bars = [b for b in (bar_res.get("bars") or []) if int(b.get("ts") or 0) >= int(r.get("loggedTs") or 0)]
+            # Strictly subsequent bars only (no look-ahead)
+            logged_ts = int(r.get("loggedTs") or 0)
+            bars = [b for b in (bar_res.get("bars") or []) if int(b.get("ts") or 0) > logged_ts]
             if not bars:
                 continue
 
@@ -255,6 +459,7 @@ def evaluate_open_outcomes(max_symbols: int = 20) -> Dict[str, Any]:
             tp2 = _safe_float(r.get("tp2Price"))
             sl = _safe_float(r.get("stopPrice"))
             cost = _safe_float(r.get("roundtripCostPct"), 0.14)
+            horizon_sec = max(60, int(r.get("horizonSec") or 172800))
             tp1_hit = bool(r.get("tp1Hit"))
 
             new_status: Optional[str] = None
@@ -277,7 +482,6 @@ def evaluate_open_outcomes(max_symbols: int = 20) -> Dict[str, Any]:
                         exit_price = 0.5 * tp1 + 0.5 * tp2
                         break
                     if tp1_hit and lo <= entry:
-                        # Breakeven stop after TP1 trim
                         new_status = "TP1_HIT"
                         exit_price = 0.5 * tp1 + 0.5 * entry
                         break
@@ -299,8 +503,8 @@ def evaluate_open_outcomes(max_symbols: int = 20) -> Dict[str, Any]:
                         exit_price = 0.5 * tp1 + 0.5 * entry
                         break
 
-            # Expire unresolved picks after 48 hours
-            if new_status is None and (now_ts - int(r.get("loggedTs") or now_ts)) >= 172800:
+            # Expire unresolved picks strictly after horizon passes
+            if new_status is None and (now_ts - logged_ts) >= horizon_sec:
                 last_c = _safe_float(bars[-1].get("close"), entry)
                 if tp1_hit:
                     new_status = "TP1_HIT"
@@ -316,49 +520,99 @@ def evaluate_open_outcomes(max_symbols: int = 20) -> Dict[str, Any]:
                 r["realizedReturnPct"] = round(raw_ret - cost, 2)
                 r["evaluatedAt"] = _utc_now_iso()
                 changed += 1
+                newly_resolved += 1
 
-        if changed > 0:
-            _save_records_unlocked(records)
-        summary = _compute_stats(records)
+        summary = _compute_stats(records, cal_hist)
+        new_resolved_total = summary["resolvedCount"]
+        if newly_resolved > 0 or (new_resolved_total > prev_resolved):
+            cal_hist.append({
+                "timestamp": _utc_now_iso(),
+                "resolvedCount": new_resolved_total,
+                "openCount": summary["openCount"],
+                "brierScore": summary["overall"].get("brierScore"),
+                "ece": summary["overall"].get("ece"),
+                "logLoss": summary["overall"].get("logLoss"),
+                "winRatePct": summary["overall"].get("winRatePct"),
+                "calibrationStatus": summary["overall"].get("calibrationStatus"),
+            })
+            summary["calibrationHistory"] = cal_hist[-MAX_CAL_HISTORY:]
+        if changed > 0 or newly_resolved > 0:
+            _save_store_unlocked(records, cal_hist)
         summary["updatedCount"] = changed
+        summary["newlyResolvedCount"] = newly_resolved
         return summary
 
 
 def get_outcomes_summary() -> Dict[str, Any]:
     with _LOCK:
-        records = _load_records_unlocked()
-    return _compute_stats(records)
+        records, cal_hist = _load_store_unlocked()
+    return _compute_stats(records, cal_hist)
 
 
 def get_calibrated_win_prob(setup_type: str, heuristic_p: float) -> Tuple[float, Dict[str, Any]]:
     """
-    Applies Bayesian shrinkage combining heuristic win probability with empirical
-    resolved outcome win-rate for that setupType. Returns (calibrated_p, meta).
+    Applies Beta-Binomial Bayesian updating (anchored on heuristic prior with PRIOR_WEIGHT)
+    against deduplicated resolved outcomes for setup_type. Falls back honestly to the
+    uncalibrated prior when fewer than 3 resolved outcomes exist.
+    Returns (calibrated_p, meta).
     """
+    h_p = max(0.05, min(0.95, float(heuristic_p)))
+    prior_a = max(0.5, PRIOR_WEIGHT * h_p)
+    prior_b = max(0.5, PRIOR_WEIGHT * (1.0 - h_p))
+
     with _LOCK:
         records = _load_records_unlocked()
-    resolved = [
-        r for r in records
-        if r.get("setupType") == setup_type
-        and r.get("status") in ("TP1_HIT", "TP2_HIT", "STOP_HIT", "EXPIRED")
-    ]
+    seen = set()
+    resolved: List[Dict[str, Any]] = []
+    for r in records:
+        if r.get("setupType") != setup_type:
+            continue
+        if r.get("status") not in ("TP1_HIT", "TP2_HIT", "STOP_HIT", "EXPIRED"):
+            continue
+        rid = str(r.get("id") or f"{r.get('ticker','')}|{r.get('date','')}|{r.get('direction','')}")
+        if rid in seen:
+            continue
+        seen.add(rid)
+        resolved.append(r)
+
     n = len(resolved)
     if n < 3:
-        return heuristic_p, {"calibrated": False, "empiricalSamples": n, "empiricalWinRatePct": None}
+        return h_p, {
+            "calibrated": False,
+            "calibrationStatus": "UNCALIBRATED_PRIOR",
+            "isMeasuredProbability": False,
+            "empiricalSamples": n,
+            "empiricalWinRatePct": None,
+            "priorMeanPct": round(h_p * 100.0, 1),
+            "credibleInterval95": None,
+            "note": f"Insufficient resolved samples ({n}/3 minimum). Showing uncalibrated heuristic prior.",
+        }
 
     wins = sum(
         1 for r in resolved
         if _safe_float(r.get("realizedReturnPct"), 0.0) > 0.0 or r.get("status") in ("TP1_HIT", "TP2_HIT")
     )
+    losses = n - wins
+    post = dqm.bayesian_win_rate_update(wins=wins, losses=losses, prior_alpha=prior_a, prior_beta=prior_b)
     emp_rate = wins / n
-    blended = (PRIOR_WEIGHT * heuristic_p + n * emp_rate) / (PRIOR_WEIGHT + n)
-    blended = max(0.32, min(0.68, blended))
+    blended = max(0.32, min(0.68, float(post["posteriorMean"])))
+    wilson = dqm.wilson_confidence_interval(wins, n)
     return blended, {
         "calibrated": True,
+        "calibrationStatus": "BAYESIAN_SHRUNK",
+        "isMeasuredProbability": True,
         "empiricalSamples": n,
+        "empiricalWins": wins,
+        "empiricalLosses": losses,
         "empiricalWinRatePct": round(emp_rate * 100.0, 1),
+        "priorMeanPct": round(post["priorMean"] * 100.0, 1),
+        "posteriorMeanPct": round(post["posteriorMean"] * 100.0, 1),
+        "credibleInterval95": post["credibleInterval95"],
+        "wilson95": [wilson["ciLow"], wilson["ciHigh"]],
+        "note": f"Beta-Binomial posterior (prior weight {PRIOR_WEIGHT:.0f}) over {n} deduplicated outcomes.",
     }
 
 
 if __name__ == "__main__":
     print(json.dumps(get_outcomes_summary(), indent=2))
+

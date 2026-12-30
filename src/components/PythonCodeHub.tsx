@@ -490,10 +490,10 @@ python main.py server --port 8080`}
                 <div className="p-5 rounded-2xl bg-zinc-900/40 border border-zinc-800 space-y-3">
                   <h4 className="text-sm font-black uppercase tracking-wider text-blue-400 flex items-center gap-2">
                     <Server size={16} />
-                    Optional Scientific & Brokerage Packages
+                    Optional Scientific Packages
                   </h4>
                   <p className="text-xs text-zinc-300 leading-relaxed">
-                    If you wish to use extended libraries (such as pandas, yfinance, or Alpaca/CCXT live order execution), install the optional dependencies:
+                    If you wish to use extended libraries (such as pandas, numpy, or yfinance for offline research), install the optional dependencies:
                   </p>
                   <pre className="p-3.5 rounded-xl bg-black border border-zinc-800 text-xs font-mono text-blue-300">
                     pip install -r requirements.txt

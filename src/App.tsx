@@ -10,16 +10,15 @@ import {
   ShieldCheck,
   Scale,
   FileText,
-  Building2,
   Menu,
   X,
   ChevronRight,
   Bot,
+  AlertTriangle,
 } from 'lucide-react';
 import { TradingTerminalView } from './components/terminal/TradingTerminalView';
 import { InstitutionalSecurityVaultModal } from './components/security/InstitutionalSecurityVaultModal';
 
-const BrokerageWorkspace = lazy(() => import('./components/broker/BrokerageWorkspace').then(m => ({ default: m.BrokerageWorkspace })));
 const QuantAnalysisWorkspace = lazy(() => import('./components/quant/QuantAnalysisWorkspace').then(m => ({ default: m.QuantAnalysisWorkspace })));
 const AnalystSuiteWorkspace = lazy(() => import('./components/analyst/AnalystSuiteWorkspace').then(m => ({ default: m.AnalystSuiteWorkspace })));
 const IntradaySuggestiveTradeView = lazy(() => import('./components/terminal/IntradaySuggestiveTradeView').then(m => ({ default: m.IntradaySuggestiveTradeView })));
@@ -36,9 +35,8 @@ import { OfflineConnectivityBanner } from './components/OfflineConnectivityBanne
 import { ToastProvider, useToast } from './components/ui/ToastProvider';
 import { quantTraderBrain, TraderBrainState } from './services/QuantTraderBrain';
 import { securityVaultService, VaultState } from './services/securityVaultService';
-import { brokerService, BrokerStatus } from './services/brokerService';
 
-type AppTab = 'terminal' | 'broker' | 'quant' | 'analyst' | 'intraday' | 'brain' | 'bot' | 'news' | 'journal' | 'validation' | 'terms';
+type AppTab = 'terminal' | 'quant' | 'analyst' | 'intraday' | 'brain' | 'bot' | 'news' | 'journal' | 'validation' | 'terms';
 
 const NAV_GROUPS: Array<{
   label: string;
@@ -48,7 +46,6 @@ const NAV_GROUPS: Array<{
     label: 'Markets',
     items: [
       { id: 'terminal', label: 'Terminal', icon: BarChart3 },
-      { id: 'broker', label: 'Brokerage', icon: Building2 },
       { id: 'intraday', label: 'Intraday Picks', icon: Target },
     ],
   },
@@ -73,7 +70,6 @@ const NAV_GROUPS: Array<{
 
 const TAB_LABELS: Record<AppTab, string> = {
   terminal: 'Terminal',
-  broker: 'Brokerage',
   quant: 'Quant Analysis',
   analyst: 'AI Analyst',
   intraday: 'Intraday Picks',
@@ -107,7 +103,6 @@ function AppShell() {
   const [pendingTerminalSubTab, setPendingTerminalSubTab] = useState<string | null>(null);
   const [brainState, setBrainState] = useState<TraderBrainState>(() => quantTraderBrain.getState());
   const [vaultState, setVaultState] = useState<VaultState>(() => securityVaultService.getState());
-  const [brokerStatus, setBrokerStatus] = useState<BrokerStatus>(() => brokerService.getStatusSnapshot());
   const [isGlobalTearSheetOpen, setIsGlobalTearSheetOpen] = useState(false);
   const [isVaultModalOpen, setIsVaultModalOpen] = useState(false);
   const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState(false);
@@ -140,8 +135,6 @@ function AppShell() {
   useEffect(() => {
     const unsubBrain = quantTraderBrain.subscribe(setBrainState);
     const unsubVault = securityVaultService.subscribe(setVaultState);
-    const unsubBroker = brokerService.subscribe(setBrokerStatus);
-    brokerService.refreshStatus();
 
     const handleKeyDown = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
@@ -161,7 +154,6 @@ function AppShell() {
     return () => {
       unsubBrain();
       unsubVault();
-      unsubBroker();
       window.removeEventListener('keydown', handleKeyDown);
       window.removeEventListener('resize', handleResize);
     };
@@ -175,12 +167,8 @@ function AppShell() {
     };
   }, [isMobileNavOpen]);
 
-  const displayEquity = brokerStatus.connected && typeof brokerStatus.equity === 'number'
-    ? brokerStatus.equity
-    : brainState.stats.capital;
-  const displayLabel = brokerStatus.connected
-    ? brokerStatus.paper ? 'Alpaca Paper' : 'Alpaca Live'
-    : 'Paper Ledger';
+  const displayEquity = brainState.stats.capital;
+  const displayLabel = 'Theoretical Ledger (Sim)';
 
   const SidebarContent = (
     <div className="flex flex-col h-full bg-zinc-950 border-r border-zinc-800/90">
@@ -231,9 +219,6 @@ function AppShell() {
                     <Icon className={`w-4 h-4 shrink-0 ${isActive ? 'text-emerald-400' : 'text-zinc-500'}`} />
                     <span className="truncate">{item.label}</span>
                   </span>
-                  {item.id === 'broker' && brokerStatus.connected && (
-                    <span className="text-[10px] font-mono text-emerald-400 shrink-0">Live</span>
-                  )}
                 </button>
               );
             })}
@@ -304,10 +289,10 @@ function AppShell() {
           </div>
           <button
             type="button"
-            onClick={() => navigateTo('broker')}
+            onClick={() => navigateTo('bot')}
             className="text-xs font-medium text-emerald-400 hover:text-emerald-300 whitespace-nowrap shrink-0"
           >
-            {brokerStatus.connected ? 'Manage' : 'Connect'}
+            Sim Bot
           </button>
         </div>
         <PWAInstallButton />
@@ -353,7 +338,7 @@ function AppShell() {
             </button>
             <div className="flex items-center gap-1.5 text-sm min-w-0 whitespace-nowrap">
               <span className="font-semibold text-zinc-100 truncate">{TAB_LABELS[activeTab]}</span>
-              {(activeTab === 'terminal' || activeTab === 'quant' || activeTab === 'analyst' || activeTab === 'broker') && (
+              {(activeTab === 'terminal' || activeTab === 'quant' || activeTab === 'analyst') && (
                 <>
                   <ChevronRight className="w-3.5 h-3.5 text-zinc-600 shrink-0" />
                   <button
@@ -369,7 +354,7 @@ function AppShell() {
             </div>
           </div>
 
-          {/* Right: Search + Account CTA */}
+          {/* Right: Search + Simulation Mode Indicator */}
           <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
@@ -386,23 +371,29 @@ function AppShell() {
 
             <button
               type="button"
-              onClick={() => navigateTo('broker')}
-              className={`min-h-[36px] px-3 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 border ${
-                brokerStatus.connected
-                  ? 'bg-emerald-600/15 border-emerald-500/40 text-emerald-300 hover:bg-emerald-600/25'
-                  : 'bg-emerald-600 border-emerald-600 text-white hover:bg-emerald-500'
-              }`}
+              onClick={() => navigateTo('bot')}
+              className="min-h-[36px] px-3 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 border bg-amber-500/10 border-amber-500/35 text-amber-300 hover:bg-amber-500/20"
+              title="Theoretical paper simulation only — no brokerage connection"
             >
-              <Building2 className="w-3.5 h-3.5 shrink-0" />
-              <span className="hidden sm:inline">
-                {brokerStatus.connected
-                  ? `$${displayEquity.toLocaleString('en-US', { maximumFractionDigits: 0 })}`
-                  : 'Connect Broker'}
-              </span>
-              <span className="sm:hidden">Broker</span>
+              <Bot className="w-3.5 h-3.5 shrink-0" />
+              <span className="hidden sm:inline">Simulation Only</span>
+              <span className="sm:hidden">Sim</span>
             </button>
           </div>
         </header>
+
+        {/* Prominent Plain-Language Legal & Simulation Disclaimer Banner */}
+        <div
+          role="note"
+          aria-label="Simulation and no financial advice disclaimer"
+          className="bg-amber-500/10 border-b border-amber-500/30 px-3 sm:px-6 py-2 text-[11px] sm:text-xs text-amber-200 flex items-start sm:items-center gap-2"
+        >
+          <AlertTriangle className="w-3.5 h-3.5 text-amber-400 shrink-0 mt-0.5 sm:mt-0" />
+          <p className="leading-snug">
+            <strong className="font-semibold text-amber-100">THEORETICAL / PAPER SIMULATION ONLY — No brokerage connection, no real money, no orders placed.</strong>{' '}
+            Educational analytics only, not financial advice. Free public market feeds may be delayed or inaccurate. Simulated and backtested results are hypothetical and do not predict future performance.
+          </p>
+        </div>
 
         {/* Main Workspace Container */}
         <main className="flex-1 w-full max-w-[1440px] mx-auto px-3 sm:px-6 lg:px-8 py-5 min-w-0">
@@ -418,17 +409,8 @@ function AppShell() {
                 selectedTicker={selectedTicker}
                 onSelectTicker={handleSelectTicker}
                 onNavigateToBrain={() => navigateTo('brain')}
-                onNavigateToBroker={() => navigateTo('broker')}
                 externalSubTab={pendingTerminalSubTab}
                 onExternalSubTabHandled={() => setPendingTerminalSubTab(null)}
-              />
-            )}
-
-            {activeTab === 'broker' && (
-              <BrokerageWorkspace
-                selectedTicker={selectedTicker}
-                onSelectTicker={handleSelectTicker}
-                onNavigateToTerminal={() => navigateTo('terminal')}
               />
             )}
 

@@ -307,8 +307,6 @@ export interface ProjectionPercentilePoint {
 }
 
 export interface ProjectionCalibrationMeta {
-  brokerConnected: boolean;
-  brokerActiveForSymbol: boolean;
   dataSource: string;
   barsSource: string;
   historicalBarCount: number;
@@ -325,22 +323,6 @@ export interface ProjectionCalibrationMeta {
   vwap: number;
   reliabilityScore: number;
   simulationsCount: number;
-}
-
-export interface ProjectionBrokerPosition {
-  symbol: string;
-  side: string;
-  qty: number;
-  avgEntryPrice: number;
-  currentPrice: number;
-  marketValue: number;
-  costBasis: number;
-  unrealizedPl: number;
-  unrealizedPlpc: number;
-  paper: boolean;
-  projectedBasePnl: number;
-  projectedBullPnl: number;
-  projectedBearPnl: number;
 }
 
 export interface StockProjectionIntelligence {
@@ -382,13 +364,12 @@ export interface StockProjectionIntelligence {
   };
   catalysts: StockFutureCatalyst[];
   calibration?: ProjectionCalibrationMeta;
-  brokerPosition?: ProjectionBrokerPosition | null;
   executionTimestamp: string;
 }
 
 /**
- * Fetch broker-calibrated multi-scenario projection for any searched stock,
- * combining Alpaca IEX snapshot & OHLCV bars (when connected), news drift, insider sentiment, and 1,000-path Monte Carlo simulation.
+ * Fetch free-feed multi-scenario projection for any searched stock,
+ * combining Yahoo/Stooq historical OHLCV bars, news drift, insider sentiment, and seeded Monte Carlo simulation.
  */
 export const fetchStockProjectionIntelligence = async (
   ticker: string

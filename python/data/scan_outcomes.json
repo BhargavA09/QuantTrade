@@ -1,5 +1,5 @@
 {
-  "updatedAt": "2026-12-24T03:51:14Z",
+  "updatedAt": "2026-12-30T06:41:37Z",
   "records": [
     {
       "id": "ELF_2026-12-22_OVERSOLD_BOUNCE_LONG",
@@ -19,11 +19,11 @@
       "predictedScore": 78,
       "predictedWinProbPct": 64.0,
       "predictedEvPct": 2.69,
-      "status": "OPEN",
+      "status": "EXPIRED",
       "tp1Hit": false,
-      "realizedReturnPct": null,
-      "outcomePrice": null,
-      "evaluatedAt": null
+      "realizedReturnPct": 3.88,
+      "outcomePrice": 99.47,
+      "evaluatedAt": "2026-12-30T06:40:43Z"
     },
     {
       "id": "FIVE_2026-12-22_OVERSOLD_BOUNCE_LONG",
@@ -43,11 +43,11 @@
       "predictedScore": 62,
       "predictedWinProbPct": 61.4,
       "predictedEvPct": 2.11,
-      "status": "OPEN",
+      "status": "STOP_HIT",
       "tp1Hit": false,
-      "realizedReturnPct": null,
-      "outcomePrice": null,
-      "evaluatedAt": null
+      "realizedReturnPct": -5.03,
+      "outcomePrice": 166.4,
+      "evaluatedAt": "2026-12-30T06:40:43Z"
     },
     {
       "id": "KOS_2026-12-22_PENNY_RUNNER_LONG",
@@ -67,11 +67,11 @@
       "predictedScore": 69,
       "predictedWinProbPct": 45.6,
       "predictedEvPct": 1.03,
-      "status": "OPEN",
+      "status": "STOP_HIT",
       "tp1Hit": false,
-      "realizedReturnPct": null,
-      "outcomePrice": null,
-      "evaluatedAt": null
+      "realizedReturnPct": -5.76,
+      "outcomePrice": 1.625,
+      "evaluatedAt": "2026-12-30T06:40:43Z"
     },
     {
       "id": "MP_2026-12-22_GAP_AND_GO_LONG",
@@ -91,11 +91,11 @@
       "predictedScore": 68,
       "predictedWinProbPct": 48.2,
       "predictedEvPct": 0.98,
-      "status": "OPEN",
-      "tp1Hit": false,
-      "realizedReturnPct": null,
-      "outcomePrice": null,
-      "evaluatedAt": null
+      "status": "TP1_HIT",
+      "tp1Hit": true,
+      "realizedReturnPct": 5.67,
+      "outcomePrice": 42.675,
+      "evaluatedAt": "2026-12-30T06:40:43Z"
     },
     {
       "id": "AVEX_2026-12-22_VWAP_CONTINUATION_LONG",
@@ -115,11 +115,11 @@
       "predictedScore": 62,
       "predictedWinProbPct": 51.2,
       "predictedEvPct": 1.12,
-      "status": "OPEN",
+      "status": "STOP_HIT",
       "tp1Hit": false,
-      "realizedReturnPct": null,
-      "outcomePrice": null,
-      "evaluatedAt": null
+      "realizedReturnPct": -5.27,
+      "outcomePrice": 19.74,
+      "evaluatedAt": "2026-12-30T06:40:43Z"
     },
     {
       "id": "VSNT_2026-12-22_VWAP_CONTINUATION_LONG",
@@ -139,11 +139,11 @@
       "predictedScore": 67,
       "predictedWinProbPct": 52.1,
       "predictedEvPct": 0.73,
-      "status": "OPEN",
-      "tp1Hit": false,
-      "realizedReturnPct": null,
-      "outcomePrice": null,
-      "evaluatedAt": null
+      "status": "TP2_HIT",
+      "tp1Hit": true,
+      "realizedReturnPct": 4.16,
+      "outcomePrice": 42.69,
+      "evaluatedAt": "2026-12-30T06:40:43Z"
     },
     {
       "id": "EZPW_2026-12-22_OVERSOLD_BOUNCE_LONG",
@@ -163,11 +163,11 @@
       "predictedScore": 68,
       "predictedWinProbPct": 50.0,
       "predictedEvPct": 0.55,
-      "status": "OPEN",
+      "status": "EXPIRED",
       "tp1Hit": false,
-      "realizedReturnPct": null,
-      "outcomePrice": null,
-      "evaluatedAt": null
+      "realizedReturnPct": -0.93,
+      "outcomePrice": 21.91,
+      "evaluatedAt": "2026-12-30T06:40:43Z"
     },
     {
       "id": "BAND_2026-12-22_VWAP_CONTINUATION_LONG",
@@ -187,11 +187,11 @@
       "predictedScore": 65,
       "predictedWinProbPct": 43.3,
       "predictedEvPct": 0.15,
-      "status": "OPEN",
+      "status": "STOP_HIT",
       "tp1Hit": false,
-      "realizedReturnPct": null,
-      "outcomePrice": null,
-      "evaluatedAt": null
+      "realizedReturnPct": -5.51,
+      "outcomePrice": 44.4,
+      "evaluatedAt": "2026-12-30T06:40:43Z"
     },
     {
       "id": "XRX_2026-12-22_MOMENTUM_BREAKOUT_LONG",
@@ -211,11 +211,11 @@
       "predictedScore": 76,
       "predictedWinProbPct": 64.0,
       "predictedEvPct": 4.9,
-      "status": "OPEN",
-      "tp1Hit": false,
-      "realizedReturnPct": null,
-      "outcomePrice": null,
-      "evaluatedAt": null
+      "status": "TP2_HIT",
+      "tp1Hit": true,
+      "realizedReturnPct": 12.55,
+      "outcomePrice": 1.433,
+      "evaluatedAt": "2026-12-30T06:40:43Z"
     },
     {
       "id": "EGG_2026-12-22_VWAP_CONTINUATION_LONG",
@@ -235,11 +235,11 @@
       "predictedScore": 69,
       "predictedWinProbPct": 52.7,
       "predictedEvPct": 1.48,
-      "status": "OPEN",
-      "tp1Hit": false,
-      "realizedReturnPct": null,
-      "outcomePrice": null,
-      "evaluatedAt": null
+      "status": "TP1_HIT",
+      "tp1Hit": true,
+      "realizedReturnPct": 6.29,
+      "outcomePrice": 13.315,
+      "evaluatedAt": "2026-12-30T06:40:43Z"
     },
     {
       "id": "MP_2026-12-22_MOMENTUM_BREAKOUT_LONG",
@@ -259,11 +259,11 @@
       "predictedScore": 70,
       "predictedWinProbPct": 48.6,
       "predictedEvPct": 1.04,
-      "status": "OPEN",
-      "tp1Hit": false,
-      "realizedReturnPct": null,
-      "outcomePrice": null,
-      "evaluatedAt": null
+      "status": "TP1_HIT",
+      "tp1Hit": true,
+      "realizedReturnPct": 5.41,
+      "outcomePrice": 42.93,
+      "evaluatedAt": "2026-12-30T06:40:43Z"
     },
     {
       "id": "KOS_2026-12-22_VWAP_CONTINUATION_LONG",
@@ -283,11 +283,11 @@
       "predictedScore": 69,
       "predictedWinProbPct": 45.5,
       "predictedEvPct": 0.56,
-      "status": "OPEN",
+      "status": "STOP_HIT",
       "tp1Hit": false,
-      "realizedReturnPct": null,
-      "outcomePrice": null,
-      "evaluatedAt": null
+      "realizedReturnPct": -6.48,
+      "outcomePrice": 1.608,
+      "evaluatedAt": "2026-12-30T06:40:43Z"
     },
     {
       "id": "BNC_2026-12-22_VWAP_CONTINUATION_LONG",
@@ -307,11 +307,11 @@
       "predictedScore": 64,
       "predictedWinProbPct": 44.0,
       "predictedEvPct": 0.22,
-      "status": "OPEN",
+      "status": "EXPIRED",
       "tp1Hit": false,
-      "realizedReturnPct": null,
-      "outcomePrice": null,
-      "evaluatedAt": null
+      "realizedReturnPct": -4.01,
+      "outcomePrice": 2.77,
+      "evaluatedAt": "2026-12-30T06:40:43Z"
     },
     {
       "id": "TRMD_2026-12-22_VWAP_CONTINUATION_LONG",
@@ -331,11 +331,11 @@
       "predictedScore": 56,
       "predictedWinProbPct": 48.1,
       "predictedEvPct": 0.35,
-      "status": "OPEN",
-      "tp1Hit": false,
-      "realizedReturnPct": null,
-      "outcomePrice": null,
-      "evaluatedAt": null
+      "status": "TP2_HIT",
+      "tp1Hit": true,
+      "realizedReturnPct": 3.88,
+      "outcomePrice": 39.445,
+      "evaluatedAt": "2026-12-30T06:40:43Z"
     },
     {
       "id": "FEAM_2026-12-22_VWAP_CONTINUATION_LONG",
@@ -355,11 +355,11 @@
       "predictedScore": 50,
       "predictedWinProbPct": 43.4,
       "predictedEvPct": 0.17,
-      "status": "OPEN",
+      "status": "STOP_HIT",
       "tp1Hit": false,
-      "realizedReturnPct": null,
-      "outcomePrice": null,
-      "evaluatedAt": null
+      "realizedReturnPct": -8.95,
+      "outcomePrice": 3.773,
+      "evaluatedAt": "2026-12-30T06:40:43Z"
     },
     {
       "id": "WYY_2026-12-22_MOMENTUM_WATCH_LONG",
@@ -379,11 +379,11 @@
       "predictedScore": 20,
       "predictedWinProbPct": 46.4,
       "predictedEvPct": 0.95,
-      "status": "OPEN",
+      "status": "STOP_HIT",
       "tp1Hit": false,
-      "realizedReturnPct": null,
-      "outcomePrice": null,
-      "evaluatedAt": null
+      "realizedReturnPct": -8.02,
+      "outcomePrice": 9.9,
+      "evaluatedAt": "2026-12-30T06:40:43Z"
     },
     {
       "id": "WULF_2026-12-22_BREAKDOWN_SHORT_SHORT",
@@ -403,11 +403,11 @@
       "predictedScore": 66,
       "predictedWinProbPct": 60.2,
       "predictedEvPct": 4.04,
-      "status": "OPEN",
+      "status": "STOP_HIT",
       "tp1Hit": false,
-      "realizedReturnPct": null,
-      "outcomePrice": null,
-      "evaluatedAt": null
+      "realizedReturnPct": -8.72,
+      "outcomePrice": 10.76,
+      "evaluatedAt": "2026-12-30T06:40:43Z"
     },
     {
       "id": "NVDA_2026-12-22_BREAKDOWN_SHORT_SHORT",
@@ -427,11 +427,11 @@
       "predictedScore": 66,
       "predictedWinProbPct": 59.3,
       "predictedEvPct": 2.05,
-      "status": "OPEN",
+      "status": "STOP_HIT",
       "tp1Hit": false,
-      "realizedReturnPct": null,
-      "outcomePrice": null,
-      "evaluatedAt": null
+      "realizedReturnPct": -5.05,
+      "outcomePrice": 141.86,
+      "evaluatedAt": "2026-12-30T06:40:43Z"
     },
     {
       "id": "ONTO_2026-12-22_BREAKDOWN_SHORT_SHORT",
@@ -451,11 +451,11 @@
       "predictedScore": 60,
       "predictedWinProbPct": 55.7,
       "predictedEvPct": 2.06,
-      "status": "OPEN",
+      "status": "EXPIRED",
       "tp1Hit": false,
-      "realizedReturnPct": null,
-      "outcomePrice": null,
-      "evaluatedAt": null
+      "realizedReturnPct": 1.0,
+      "outcomePrice": 167.19,
+      "evaluatedAt": "2026-12-30T06:40:43Z"
     },
     {
       "id": "TSEM_2026-12-22_BREAKDOWN_SHORT_SHORT",
@@ -475,11 +475,11 @@
       "predictedScore": 59,
       "predictedWinProbPct": 54.0,
       "predictedEvPct": 1.94,
-      "status": "OPEN",
+      "status": "EXPIRED",
       "tp1Hit": false,
-      "realizedReturnPct": null,
-      "outcomePrice": null,
-      "evaluatedAt": null
+      "realizedReturnPct": 3.14,
+      "outcomePrice": 129.47,
+      "evaluatedAt": "2026-12-30T06:40:43Z"
     },
     {
       "id": "CRWV_2026-12-22_BREAKDOWN_SHORT_SHORT",
@@ -499,11 +499,11 @@
       "predictedScore": 54,
       "predictedWinProbPct": 55.5,
       "predictedEvPct": 2.47,
-      "status": "OPEN",
+      "status": "STOP_HIT",
       "tp1Hit": false,
-      "realizedReturnPct": null,
-      "outcomePrice": null,
-      "evaluatedAt": null
+      "realizedReturnPct": -7.55,
+      "outcomePrice": 56.12,
+      "evaluatedAt": "2026-12-30T06:40:43Z"
     },
     {
       "id": "NVMI_2026-12-22_BREAKDOWN_SHORT_SHORT",
@@ -523,11 +523,11 @@
       "predictedScore": 60,
       "predictedWinProbPct": 55.7,
       "predictedEvPct": 1.69,
-      "status": "OPEN",
+      "status": "EXPIRED",
       "tp1Hit": false,
-      "realizedReturnPct": null,
-      "outcomePrice": null,
-      "evaluatedAt": null
+      "realizedReturnPct": -0.34,
+      "outcomePrice": 287.1,
+      "evaluatedAt": "2026-12-30T06:40:43Z"
     },
     {
       "id": "CRDO_2026-12-22_BREAKDOWN_SHORT_SHORT",
@@ -547,11 +547,11 @@
       "predictedScore": 54,
       "predictedWinProbPct": 51.6,
       "predictedEvPct": 1.88,
-      "status": "OPEN",
+      "status": "EXPIRED",
       "tp1Hit": false,
-      "realizedReturnPct": null,
-      "outcomePrice": null,
-      "evaluatedAt": null
+      "realizedReturnPct": 3.41,
+      "outcomePrice": 89.53,
+      "evaluatedAt": "2026-12-30T06:41:37Z"
     },
     {
       "id": "CBRS_2026-12-22_BREAKDOWN_SHORT_SHORT",
@@ -571,11 +571,11 @@
       "predictedScore": 59,
       "predictedWinProbPct": 49.5,
       "predictedEvPct": 1.43,
-      "status": "OPEN",
+      "status": "EXPIRED",
       "tp1Hit": false,
-      "realizedReturnPct": null,
-      "outcomePrice": null,
-      "evaluatedAt": null
+      "realizedReturnPct": 6.88,
+      "outcomePrice": 118.96,
+      "evaluatedAt": "2026-12-30T06:41:37Z"
     },
     {
       "id": "SA_2026-12-24_GAP_AND_GO_LONG",
@@ -595,11 +595,11 @@
       "predictedScore": 73,
       "predictedWinProbPct": 61.4,
       "predictedEvPct": 2.26,
-      "status": "OPEN",
+      "status": "STOP_HIT",
       "tp1Hit": false,
-      "realizedReturnPct": null,
-      "outcomePrice": null,
-      "evaluatedAt": null
+      "realizedReturnPct": -4.68,
+      "outcomePrice": 23.42,
+      "evaluatedAt": "2026-12-30T06:41:37Z"
     },
     {
       "id": "SGRY_2026-12-24_MOMENTUM_BREAKOUT_LONG",
@@ -619,11 +619,11 @@
       "predictedScore": 80,
       "predictedWinProbPct": 49.8,
       "predictedEvPct": 0.2,
-      "status": "OPEN",
+      "status": "EXPIRED",
       "tp1Hit": false,
-      "realizedReturnPct": null,
-      "outcomePrice": null,
-      "evaluatedAt": null
+      "realizedReturnPct": -0.33,
+      "outcomePrice": 27.69,
+      "evaluatedAt": "2026-12-30T06:41:37Z"
     },
     {
       "id": "PSIX_2026-12-24_VWAP_CONTINUATION_LONG",
@@ -643,11 +643,11 @@
       "predictedScore": 68,
       "predictedWinProbPct": 48.3,
       "predictedEvPct": 0.83,
-      "status": "OPEN",
+      "status": "STOP_HIT",
       "tp1Hit": false,
-      "realizedReturnPct": null,
-      "outcomePrice": null,
-      "evaluatedAt": null
+      "realizedReturnPct": -5.66,
+      "outcomePrice": 36.87,
+      "evaluatedAt": "2026-12-30T06:41:37Z"
     },
     {
       "id": "CYPH_2026-12-24_MOMENTUM_BREAKOUT_LONG",
@@ -667,11 +667,11 @@
       "predictedScore": 50,
       "predictedWinProbPct": 49.4,
       "predictedEvPct": 1.76,
-      "status": "OPEN",
-      "tp1Hit": false,
-      "realizedReturnPct": null,
-      "outcomePrice": null,
-      "evaluatedAt": null
+      "status": "TP2_HIT",
+      "tp1Hit": true,
+      "realizedReturnPct": 12.49,
+      "outcomePrice": 13.575,
+      "evaluatedAt": "2026-12-30T06:41:37Z"
     },
     {
       "id": "ERAS_2026-12-24_VWAP_CONTINUATION_LONG",
@@ -691,11 +691,11 @@
       "predictedScore": 67,
       "predictedWinProbPct": 44.9,
       "predictedEvPct": 0.4,
-      "status": "OPEN",
+      "status": "STOP_HIT",
       "tp1Hit": false,
-      "realizedReturnPct": null,
-      "outcomePrice": null,
-      "evaluatedAt": null
+      "realizedReturnPct": -5.16,
+      "outcomePrice": 18.6,
+      "evaluatedAt": "2026-12-30T06:41:37Z"
     },
     {
       "id": "MTN_2026-12-24_OVERSOLD_BOUNCE_LONG",
@@ -715,11 +715,11 @@
       "predictedScore": 59,
       "predictedWinProbPct": 50.2,
       "predictedEvPct": 0.51,
-      "status": "OPEN",
+      "status": "EXPIRED",
       "tp1Hit": false,
-      "realizedReturnPct": null,
-      "outcomePrice": null,
-      "evaluatedAt": null
+      "realizedReturnPct": 0.24,
+      "outcomePrice": 123.28,
+      "evaluatedAt": "2026-12-30T06:41:37Z"
     },
     {
       "id": "EVGO_2026-12-24_PENNY_RUNNER_LONG",
@@ -739,11 +739,11 @@
       "predictedScore": 61,
       "predictedWinProbPct": 40.8,
       "predictedEvPct": 0.2,
-      "status": "OPEN",
+      "status": "EXPIRED",
       "tp1Hit": false,
-      "realizedReturnPct": null,
-      "outcomePrice": null,
-      "evaluatedAt": null
+      "realizedReturnPct": 1.05,
+      "outcomePrice": 1.49,
+      "evaluatedAt": "2026-12-30T06:41:37Z"
     },
     {
       "id": "AGLT_2026-12-24_BREAKDOWN_SHORT_SHORT",
@@ -763,11 +763,11 @@
       "predictedScore": 39,
       "predictedWinProbPct": 49.4,
       "predictedEvPct": 1.75,
-      "status": "OPEN",
+      "status": "STOP_HIT",
       "tp1Hit": false,
-      "realizedReturnPct": null,
-      "outcomePrice": null,
-      "evaluatedAt": null
+      "realizedReturnPct": -8.75,
+      "outcomePrice": 15.82,
+      "evaluatedAt": "2026-12-30T06:41:37Z"
     },
     {
       "id": "HUBG_2026-12-24_OVERSOLD_BOUNCE_LONG",
@@ -787,11 +787,11 @@
       "predictedScore": 79,
       "predictedWinProbPct": 64.0,
       "predictedEvPct": 3.44,
-      "status": "OPEN",
+      "status": "EXPIRED",
       "tp1Hit": false,
-      "realizedReturnPct": null,
-      "outcomePrice": null,
-      "evaluatedAt": null
+      "realizedReturnPct": 0.53,
+      "outcomePrice": 18.22,
+      "evaluatedAt": "2026-12-30T06:41:37Z"
     },
     {
       "id": "ELMT_2026-12-24_VWAP_CONTINUATION_LONG",
@@ -811,11 +811,11 @@
       "predictedScore": 66,
       "predictedWinProbPct": 48.8,
       "predictedEvPct": 0.86,
-      "status": "OPEN",
+      "status": "STOP_HIT",
       "tp1Hit": false,
-      "realizedReturnPct": null,
-      "outcomePrice": null,
-      "evaluatedAt": null
+      "realizedReturnPct": -5.4,
+      "outcomePrice": 23.42,
+      "evaluatedAt": "2026-12-30T06:41:37Z"
     },
     {
       "id": "COLD_2026-12-24_VWAP_CONTINUATION_LONG",
@@ -835,11 +835,33 @@
       "predictedScore": 66,
       "predictedWinProbPct": 47.5,
       "predictedEvPct": 0.4,
-      "status": "OPEN",
+      "status": "EXPIRED",
       "tp1Hit": false,
-      "realizedReturnPct": null,
-      "outcomePrice": null,
-      "evaluatedAt": null
+      "realizedReturnPct": 2.17,
+      "outcomePrice": 16.11,
+      "evaluatedAt": "2026-12-30T06:41:37Z"
+    }
+  ],
+  "calibrationHistory": [
+    {
+      "timestamp": "2026-12-30T06:40:43Z",
+      "resolvedCount": 22,
+      "openCount": 13,
+      "brierScore": 0.243,
+      "ece": 0.1131,
+      "logLoss": 0.6787,
+      "winRatePct": 40.9,
+      "calibrationStatus": "PLATT_CALIBRATED"
+    },
+    {
+      "timestamp": "2026-12-30T06:41:37Z",
+      "resolvedCount": 35,
+      "openCount": 0,
+      "brierScore": 0.247,
+      "ece": 0.0584,
+      "logLoss": 0.6865,
+      "winRatePct": 45.7,
+      "calibrationStatus": "PLATT_CALIBRATED"
     }
   ]
 }

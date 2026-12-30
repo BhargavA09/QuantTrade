@@ -65,6 +65,63 @@ interface ProbeResult {
   checkedAt: string;
 }
 
+interface BrainOptimizationReport {
+  generatedAtUtc: string;
+  outcomeCounts: {
+    totalLogged: number;
+    openCount: number;
+    resolvedCount: number;
+  };
+  calibration: {
+    sampleCount: number;
+    calibrationStatus: string;
+    calibrationApplied: boolean;
+    isMeasuredProbability: boolean;
+    note: string;
+    brierScore: number | null;
+    logLoss: number | null;
+    ece: number | null;
+    overallWilson95?: { ciLow: number; ciHigh: number; total: number; wins: number };
+    minSamplesShrink?: number;
+    minSamplesPlatt?: number;
+  } | null;
+  bayesianScanOutcomes: {
+    globalWinRate?: {
+      priorMean: number;
+      posteriorMean: number;
+      evidenceCount: number;
+      credibleInterval95: [number, number];
+    };
+    priorDocumentation?: {
+      globalWinRatePrior?: string;
+      groupPriorStrength?: string;
+      returnPrior?: string;
+    };
+  } | null;
+  dedupProtection?: {
+    active: boolean;
+    duplicatesSkippedTotal: number;
+  };
+  riskPolicy?: {
+    unitsNote?: string;
+    maxPositionDec: number;
+    maxPositionPct: number;
+    dailyLossLimitDec: number;
+    dailyLossLimitPct: number;
+    maxSpreadPct: number;
+    maxPositionsPerSector: number;
+    maxGrossExposureDec: number;
+    maxCorrelationLimit: number;
+    volTargetAnnualDec: number;
+    kellyFraction: number;
+    drawdownGuardPct: number;
+    orderCooldownSec: number;
+    staleBarGateDays: number;
+    duplicatePositionGate: boolean;
+  } | null;
+  killSwitchTriggered?: boolean;
+}
+
 function formatAge(sec: number | null): string {
   if (sec === null || !Number.isFinite(sec)) return 'Never';
   if (sec < 60) return `${Math.round(sec)}s ago`;
@@ -97,6 +154,7 @@ function statusMeta(status: string): { label: string; tone: string } {
 export const DataValidationChecklistView: React.FC = () => {
   const [health, setHealth] = useState<HealthReport | null>(null);
   const [checks, setChecks] = useState<ChecksReport | null>(null);
+  const [brainReport, setBrainReport] = useState<BrainOptimizationReport | null>(null);
   const [loading, setLoading] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -117,9 +175,10 @@ export const DataValidationChecklistView: React.FC = () => {
     setLoading(true);
     setError(null);
     try {
-      const [hRes, cRes] = await Promise.all([
+      const [hRes, cRes, bRes] = await Promise.all([
         fetch('/api/validation/health'),
         fetch('/api/validation/checks'),
+        fetch('/api/brain/optimization-report'),
       ]);
       if (!hRes.ok || !cRes.ok) {
         throw new Error(`Validation API returned HTTP ${hRes.status}/${cRes.status}`);
@@ -127,6 +186,9 @@ export const DataValidationChecklistView: React.FC = () => {
       const [hData, cData] = await Promise.all([hRes.json(), cRes.json()]);
       setHealth(hData);
       setChecks(cData);
+      if (bRes.ok) {
+        setBrainReport(await bRes.json());
+      }
     } catch (err: any) {
       setError(err?.message || 'Unable to load validation checklist.');
     } finally {
@@ -308,6 +370,70 @@ export const DataValidationChecklistView: React.FC = () => {
           </div>
         </div>
       </div>
+
+      {/* Brain Calibration, Bayesian Updating & Risk Policy Audit */}
+      {brainReport && (
+        <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-4 sm:p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <ShieldCheck className="w-4 h-4 text-cyan-400" />
+              <h2 className="text-sm font-semibold text-white">Brain Calibration, Bayesian Prior &amp; Risk Gates</h2>
+            </div>
+            <span className={`px-2 py-0.5 rounded border text-[10px] font-mono font-semibold ${
+              brainReport.calibration?.calibrationStatus === 'PLATT_CALIBRATED'
+                ? 'text-emerald-300 bg-emerald-500/10 border-emerald-500/30'
+                : brainReport.calibration?.calibrationStatus === 'BAYESIAN_SHRUNK'
+                  ? 'text-cyan-300 bg-cyan-500/10 border-cyan-500/30'
+                  : 'text-amber-300 bg-amber-500/10 border-amber-500/30'
+            }`}>
+              {brainReport.calibration?.calibrationStatus || 'UNCALIBRATED_PRIOR'}
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+            {/* Calibration */}
+            <div className="bg-zinc-950/70 border border-zinc-800/80 rounded-lg p-3 space-y-1.5 min-w-0">
+              <div className="text-[10px] uppercase tracking-wider text-zinc-400 font-semibold">Probability Calibration</div>
+              <div className="font-mono text-sm font-bold text-white tabular-nums">
+                {brainReport.outcomeCounts.resolvedCount} resolved / {brainReport.outcomeCounts.openCount} open
+              </div>
+              <div className="text-[11px] font-mono text-zinc-300 tabular-nums">
+                Brier: {brainReport.calibration?.brierScore ?? '—'} · LogLoss: {brainReport.calibration?.logLoss ?? '—'} · ECE: {brainReport.calibration?.ece ?? '—'}
+              </div>
+              <div className="text-[11px] text-zinc-400 leading-relaxed">
+                {brainReport.calibration?.note}
+              </div>
+            </div>
+
+            {/* Bayesian Prior & Dedup */}
+            <div className="bg-zinc-950/70 border border-zinc-800/80 rounded-lg p-3 space-y-1.5 min-w-0">
+              <div className="text-[10px] uppercase tracking-wider text-zinc-400 font-semibold">Bayesian Posterior &amp; Dedup</div>
+              <div className="font-mono text-sm font-bold text-cyan-300 tabular-nums">
+                {brainReport.bayesianScanOutcomes?.globalWinRate
+                  ? `Post ${(brainReport.bayesianScanOutcomes.globalWinRate.posteriorMean * 100).toFixed(1)}% (CI ${(brainReport.bayesianScanOutcomes.globalWinRate.credibleInterval95[0] * 100).toFixed(0)}–${(brainReport.bayesianScanOutcomes.globalWinRate.credibleInterval95[1] * 100).toFixed(0)}%)`
+                  : 'Prior 50.0%'}
+              </div>
+              <div className="text-[11px] font-mono text-zinc-300">
+                Dedup Guard: {brainReport.dedupProtection?.active ? 'ACTIVE' : 'OFF'} · Skipped: {brainReport.dedupProtection?.duplicatesSkippedTotal ?? 0}
+              </div>
+              <div className="text-[11px] text-zinc-400 leading-relaxed">
+                {brainReport.bayesianScanOutcomes?.priorDocumentation?.globalWinRatePrior || 'Beta(2, 2) weakly informative prior'}
+              </div>
+            </div>
+
+            {/* Risk Gates & Units */}
+            <div className="bg-zinc-950/70 border border-zinc-800/80 rounded-lg p-3 space-y-1.5 min-w-0">
+              <div className="text-[10px] uppercase tracking-wider text-zinc-400 font-semibold">Pre-Trade Risk Gate Policy</div>
+              <div className="font-mono text-[11px] text-zinc-200 tabular-nums space-y-0.5">
+                <div>Max Pos: {brainReport.riskPolicy?.maxPositionPct ?? 15}% ({brainReport.riskPolicy?.maxPositionDec ?? 0.15} dec) · Kelly: {brainReport.riskPolicy?.kellyFraction ?? 0.25}x</div>
+                <div>Daily Loss: {brainReport.riskPolicy?.dailyLossLimitPct ?? 3}% · DD Guard: {brainReport.riskPolicy?.drawdownGuardPct ?? 15}%</div>
+                <div>Spread ≤ {brainReport.riskPolicy?.maxSpreadPct ?? 0.75}% · Stale Bar &gt; {brainReport.riskPolicy?.staleBarGateDays ?? 7}d</div>
+                <div>Kill Switch: <span className={brainReport.killSwitchTriggered ? 'text-rose-400 font-bold' : 'text-emerald-400'}>{brainReport.killSwitchTriggered ? 'HALTED' : 'ARMED'}</span></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Data-Source Health Table */}
       <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-4 sm:p-5 space-y-3">

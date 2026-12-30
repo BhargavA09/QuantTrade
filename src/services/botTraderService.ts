@@ -170,8 +170,7 @@ export interface BotStrategyInfo {
 export interface BotConfig {
   watchlist: string[];
   strategyId: string;
-  executionMode: 'PAPER' | 'LIVE';
-  liveConfirmed: boolean;
+  executionMode: 'SIMULATION_PAPER_ONLY' | string;
   pollIntervalSec: number;
   initialCapital: number;
   cash: number;
@@ -202,12 +201,30 @@ export interface BotConfig {
   catalystVetoEnabled?: boolean;
 }
 
-export interface BotBrokerStatus {
-  provider: string;
-  configured: boolean;
-  paperEndpoint?: boolean;
-  endpointLabel?: string;
-  keyHint?: string;
+export interface BotCycleDiagnostic {
+  symbol: string;
+  price: number | null;
+  currentQty?: number;
+  signal: string;
+  score: number | null;
+  threshold: number | null;
+  probUpNext: number | null;
+  calibrationStatus: string;
+  sampleCount: number;
+  conditionsFired: string[];
+  gatesBlocked: string[];
+  action: 'ENTRY' | 'EXIT' | 'HOLD' | 'BLOCKED' | 'DATA_ERROR' | string;
+  reason: string;
+}
+
+export interface BotAiConditions {
+  title: string;
+  dataMode: string;
+  disclaimer: string;
+  triggers: Array<{ name: string; rule: string; activeValue: string }>;
+  activeWeights: Record<string, number>;
+  dataUsed: string[];
+  cannotDo: string[];
 }
 
 export interface BotPortfolioTotals {
@@ -298,8 +315,10 @@ export interface BotStatusResponse {
   success: boolean;
   error?: string;
   running: boolean;
-  executionMode: 'PAPER' | 'LIVE';
-  liveConfirmed: boolean;
+  executionMode: 'SIMULATION_PAPER_ONLY' | string;
+  modeLabel?: string;
+  brokerConnected?: boolean;
+  noBrokerNotice?: string;
   killSwitchTriggered: boolean;
   killSwitchLocked?: boolean;
   killSwitchReason: string;
@@ -309,7 +328,6 @@ export interface BotStatusResponse {
   dataErrors: Record<string, string>;
   config: BotConfig & { orderCooldownSec?: number; maxSpreadPct?: number };
   strategies: BotStrategyInfo[];
-  broker: BotBrokerStatus;
   portfolio: BotPortfolioTotals;
   metrics: BotMetrics & { avgWinUsd?: number; avgLossUsd?: number; expectancyUsd?: number };
   safetyRails?: {
@@ -318,6 +336,8 @@ export interface BotStatusResponse {
     dailyLossLimitPct: number;
     killSwitchLocked: boolean;
   };
+  aiConditions?: BotAiConditions;
+  lastCycleDiagnostics?: BotCycleDiagnostic[];
   positions: BotPosition[];
   latestSignals: BotEventRecord[];
   equityCurve: BotEquityPoint[];
@@ -335,13 +355,15 @@ export interface BotHistoryResponse {
 
 export interface BotTickResponse {
   success: boolean;
+  modeLabel?: string;
   tickNumber?: number;
   timestamp?: string;
   symbolsChecked?: number;
   signalsGenerated?: number;
   ordersSubmitted?: number;
   fillsExecuted?: number;
-  closedTrades?: number;
+  closedTrades?: BotClosedTrade[] | number;
+  cycleDiagnostics?: BotCycleDiagnostic[];
   killSwitchTriggered?: boolean;
   dataErrors?: Record<string, string>;
   error?: string;
@@ -350,6 +372,25 @@ export interface BotTickResponse {
 
 export interface BotBacktestResponse {
   success: boolean;
+  dataMode?: string;
+  modeLabel?: string;
+  executionRule?: string;
+  source?: string;
+  interval?: string;
+  dateFrom?: string;
+  dateTo?: string;
+  adjustedNote?: string;
+  survivorshipNote?: string;
+  corporateActionNote?: string;
+  riskFreeRatePct?: number;
+  periodsPerYear?: number;
+  commissionModel?: string;
+  slippageBps?: number;
+  spreadBpsAvg?: number;
+  buyHoldCostBasis?: string;
+  buyHoldFinalEquity?: number;
+  totalSpreadCost?: number;
+  dataQualityWarnings?: string[];
   error?: string;
   symbol?: string;
   strategyId?: string;
@@ -373,6 +414,8 @@ export interface BotBacktestResponse {
   trades?: Array<{
     entryTime?: string;
     exitTime?: string;
+    entryDate?: string;
+    exitDate?: string;
     side?: string;
     quantity?: number;
     entryPrice?: number;
@@ -380,6 +423,55 @@ export interface BotBacktestResponse {
     pnl?: number;
     pnlPct?: number;
     exitReason?: string;
+    reason?: string;
+  }>;
+}
+
+export interface PredictionLogSummary {
+  success?: boolean;
+  disclaimer?: string;
+  totalLogged: number;
+  openCount: number;
+  resolvedCount: number;
+  updatedCount?: number;
+  newlyResolvedCount?: number;
+  whatModelLearned?: string;
+  overall?: {
+    samples: number;
+    wins: number;
+    losses: number;
+    winRatePct: number | null;
+    avgReturnPct: number | null;
+    brierScore: number | null;
+    logLoss?: number | null;
+    ece?: number | null;
+    calibrationStatus?: string;
+  };
+  calibrationHistory?: Array<{
+    timestamp: string;
+    resolvedCount: number;
+    openCount: number;
+    brierScore: number | null;
+    ece: number | null;
+    logLoss: number | null;
+    winRatePct: number | null;
+    calibrationStatus: string;
+  }>;
+  recentOutcomes?: Array<{
+    id: string;
+    source?: string;
+    ticker: string;
+    direction: string;
+    setupType: string;
+    status: string;
+    entryPrice: number;
+    stopPrice: number;
+    tp1Price: number;
+    predictedWinProbPct: number;
+    realizedReturnPct: number | null;
+    decisionAction?: string;
+    decisionReason?: string;
+    loggedAt?: string;
   }>;
 }
 
@@ -530,3 +622,19 @@ export async function autoScanBotWatchlist(payload?: {
     timeoutMs: 22000,
   });
 }
+
+export async function getPredictionLog(): Promise<PredictionLogSummary> {
+  return defaultApiClient.fetchWithRetry<PredictionLogSummary>('/api/predictions/log', {
+    maxRetries: 1,
+    timeoutMs: 12000,
+  });
+}
+
+export async function evaluatePredictionLog(maxSymbols = 20): Promise<PredictionLogSummary> {
+  return defaultApiClient.post<PredictionLogSummary>(
+    '/api/predictions/evaluate',
+    { maxSymbols },
+    { maxRetries: 1, timeoutMs: 25000 }
+  );
+}
+
