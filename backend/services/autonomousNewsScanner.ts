@@ -256,7 +256,6 @@ class AutonomousNewsScannerService {
 
   constructor() {
     this.initializeEvents();
-    this.startConstantScanner();
   }
 
   private initializeEvents() {
@@ -294,12 +293,13 @@ class AutonomousNewsScannerService {
   /**
    * Starts a constant background scanning loop every 25 seconds
    */
-  private startConstantScanner() {
+  public startConstantScanner() {
     if (this.scanIntervalTimer) clearInterval(this.scanIntervalTimer);
 
     this.scanIntervalTimer = setInterval(() => {
       this.performAutonomousCycle();
     }, 25000);
+    this.scanIntervalTimer.unref?.();
   }
 
   /**
@@ -481,7 +481,7 @@ class AutonomousNewsScannerService {
 
     return {
       scanTimestamp: this.lastScanTimestamp,
-      isConstantScanning: true,
+      isConstantScanning: Boolean(this.scanIntervalTimer),
       scanCycle: this.scanCycle,
       monitoringStations: [
         "Wall Street (New York)",

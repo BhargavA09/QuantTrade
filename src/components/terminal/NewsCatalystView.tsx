@@ -53,7 +53,7 @@ function formatSafeExternalUrl(raw?: string): string | null {
   if (!raw) return null;
   try {
     const parsed = new URL(raw);
-    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+    if (parsed.protocol === 'https:') {
       return parsed.toString();
     }
     return null;
@@ -102,6 +102,7 @@ export const NewsCatalystView: React.FC<NewsCatalystViewProps> = ({ onSelectTick
   useEffect(() => {
     loadGlobalStream(false);
     const interval = setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
       loadGlobalStream(false);
     }, 45000);
     return () => clearInterval(interval);

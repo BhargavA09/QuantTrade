@@ -30,36 +30,36 @@ export interface IntelligentSearchResponse {
 }
 
 export const LSE_OPEN_INSTRUMENTS: IntelligentSearchItem[] = [
-  { ticker: 'NVDA', name: 'NVIDIA Corporation', category: 'US Tech', exchange: 'NASDAQ', price: 204.64, currency: 'USD', aliases: ['NVIDIA', 'NVDIA', 'CHIPS'] },
-  { ticker: 'AAPL', name: 'Apple Inc.', category: 'US Tech', exchange: 'NASDAQ', price: 234.80, currency: 'USD', aliases: ['APPLE', 'APPL', 'IPHONE'] },
-  { ticker: 'MSFT', name: 'Microsoft Corporation', category: 'US Tech', exchange: 'NASDAQ', price: 428.20, currency: 'USD', aliases: ['MICROSOFT', 'AZURE'] },
-  { ticker: 'TSLA', name: 'Tesla, Inc.', category: 'US Tech', exchange: 'NASDAQ', price: 248.50, currency: 'USD', aliases: ['TESLA', 'TSAL', 'EV'] },
-  { ticker: 'AMZN', name: 'Amazon.com Inc.', category: 'US Tech', exchange: 'NASDAQ', price: 196.25, currency: 'USD', aliases: ['AMAZON', 'AMAZN', 'AWS'] },
-  { ticker: 'GOOGL', name: 'Alphabet Inc.', category: 'US Tech', exchange: 'NASDAQ', price: 178.40, currency: 'USD', aliases: ['GOOGLE', 'ALPHABET', 'GOOG'] },
-  { ticker: 'META', name: 'Meta Platforms Inc.', category: 'US Tech', exchange: 'NASDAQ', price: 585.20, currency: 'USD', aliases: ['META', 'FACEBOOK', 'FB'] },
-  { ticker: 'PLTR', name: 'Palantir Technologies', category: 'AI & Defense', exchange: 'NYSE', price: 44.60, currency: 'USD', aliases: ['PALANTIR', 'AI'] },
-  { ticker: 'AMD', name: 'Advanced Micro Devices', category: 'Semiconductors', exchange: 'NASDAQ', price: 156.40, currency: 'USD', aliases: ['AMD', 'RYZEN'] },
-  { ticker: 'COIN', name: 'Coinbase Global Inc.', category: 'Crypto Platform', exchange: 'NASDAQ', price: 214.80, currency: 'USD', aliases: ['COINBASE', 'COIN'] },
-  { ticker: 'SPY', name: 'SPDR S&P 500 ETF', category: 'Index ETF', exchange: 'NYSE Arca', price: 586.46, currency: 'USD', aliases: ['S&P 500', 'SP500', 'SPY'] },
-  { ticker: 'QQQ', name: 'Invesco QQQ Trust', category: 'Index ETF', exchange: 'NASDAQ', price: 494.50, currency: 'USD', aliases: ['NASDAQ 100', 'QQQ'] },
-  { ticker: 'SHEL.L', name: 'Shell plc', category: 'Energy', exchange: 'LSE (UK)', price: 39.27, currency: 'GBP', aliases: ['SHELL', 'SHEL', 'OIL UK'] },
-  { ticker: 'AZN.L', name: 'AstraZeneca PLC', category: 'Healthcare', exchange: 'LSE (UK)', price: 124.50, currency: 'GBP', aliases: ['ASTRAZENECA', 'AZN'] },
-  { ticker: 'HSBA.L', name: 'HSBC Holdings plc', category: 'Financials', exchange: 'LSE (UK)', price: 6.80, currency: 'GBP', aliases: ['HSBC', 'HSBA'] },
-  { ticker: 'BP.L', name: 'BP p.l.c.', category: 'Energy', exchange: 'LSE (UK)', price: 4.10, currency: 'GBP', aliases: ['BP', 'BRITISH PETROLEUM'] },
-  { ticker: 'SHOP.TO', name: 'Shopify Inc.', category: 'E-Commerce', exchange: 'TSX (Canada)', price: 112.40, currency: 'CAD', aliases: ['SHOPIFY', 'SHOP', 'TSX:SHOP'] },
-  { ticker: 'RY.TO', name: 'Royal Bank of Canada', category: 'Financials', exchange: 'TSX (Canada)', price: 168.20, currency: 'CAD', aliases: ['ROYAL BANK', 'RBC', 'RY'] },
-  { ticker: 'TD.TO', name: 'Toronto-Dominion Bank', category: 'Financials', exchange: 'TSX (Canada)', price: 86.50, currency: 'CAD', aliases: ['TD', 'TD BANK', 'TORONTO DOMINION'] },
-  { ticker: 'ENB.TO', name: 'Enbridge Inc.', category: 'Energy', exchange: 'TSX (Canada)', price: 54.15, currency: 'CAD', aliases: ['ENBRIDGE', 'ENB'] },
-  { ticker: 'ASML.AS', name: 'ASML Holding NV', category: 'Semiconductors', exchange: 'Euronext AMS', price: 685.20, currency: 'EUR', aliases: ['ASML', 'LITHOGRAPHY'] },
-  { ticker: 'GC=F', name: 'Gold Futures (COMEX)', category: 'Precious Metals', exchange: 'COMEX', price: 2685.40, currency: 'USD', aliases: ['GOLD', 'XAU', 'GOLD FUTURES'] },
-  { ticker: 'SI=F', name: 'Silver Futures', category: 'Precious Metals', exchange: 'COMEX', price: 32.40, currency: 'USD', aliases: ['SILVER', 'XAG'] },
-  { ticker: 'CL=F', name: 'Crude Oil WTI', category: 'Energy Futures', exchange: 'NYMEX', price: 71.20, currency: 'USD', aliases: ['OIL', 'CRUDE', 'WTI'] },
-  { ticker: 'BTC-USD', name: 'Bitcoin USD', category: 'Digital Asset', exchange: 'Crypto', price: 68450.00, currency: 'USD', aliases: ['BITCOIN', 'BTC', 'CRYPTO'] },
-  { ticker: 'ETH-USD', name: 'Ethereum USD', category: 'Digital Asset', exchange: 'Crypto', price: 2640.00, currency: 'USD', aliases: ['ETHEREUM', 'ETH'] },
-  { ticker: 'SOL-USD', name: 'Solana USD', category: 'Digital Asset', exchange: 'Crypto', price: 168.50, currency: 'USD', aliases: ['SOLANA', 'SOL'] },
-  { ticker: 'PSEC', name: 'Prospect Capital Corp', category: 'Financials', exchange: 'NASDAQ', price: 1.62, currency: 'USD', aliases: ['PSEC', 'PROSPECT'] },
-  { ticker: 'PLUG', name: 'Plug Power Inc.', category: 'Clean Energy', exchange: 'NASDAQ', price: 1.40, currency: 'USD', aliases: ['PLUG POWER', 'PLUG', 'HYDROGEN'] },
-  { ticker: 'SNDL', name: 'SNDL Inc.', category: 'Penny Stocks', exchange: 'NASDAQ', price: 1.30, currency: 'USD', aliases: ['SUNDIAL', 'SNDL'] },
+  { ticker: 'NVDA', name: 'NVIDIA Corporation', category: 'US Tech', exchange: 'NASDAQ', currency: 'USD', aliases: ['NVIDIA', 'NVDIA', 'CHIPS'] },
+  { ticker: 'AAPL', name: 'Apple Inc.', category: 'US Tech', exchange: 'NASDAQ', currency: 'USD', aliases: ['APPLE', 'APPL', 'IPHONE'] },
+  { ticker: 'MSFT', name: 'Microsoft Corporation', category: 'US Tech', exchange: 'NASDAQ', currency: 'USD', aliases: ['MICROSOFT', 'AZURE'] },
+  { ticker: 'TSLA', name: 'Tesla, Inc.', category: 'US Tech', exchange: 'NASDAQ', currency: 'USD', aliases: ['TESLA', 'TSAL', 'EV'] },
+  { ticker: 'AMZN', name: 'Amazon.com Inc.', category: 'US Tech', exchange: 'NASDAQ', currency: 'USD', aliases: ['AMAZON', 'AMAZN', 'AWS'] },
+  { ticker: 'GOOGL', name: 'Alphabet Inc.', category: 'US Tech', exchange: 'NASDAQ', currency: 'USD', aliases: ['GOOGLE', 'ALPHABET', 'GOOG'] },
+  { ticker: 'META', name: 'Meta Platforms Inc.', category: 'US Tech', exchange: 'NASDAQ', currency: 'USD', aliases: ['META', 'FACEBOOK', 'FB'] },
+  { ticker: 'PLTR', name: 'Palantir Technologies', category: 'AI & Defense', exchange: 'NYSE', currency: 'USD', aliases: ['PALANTIR', 'AI'] },
+  { ticker: 'AMD', name: 'Advanced Micro Devices', category: 'Semiconductors', exchange: 'NASDAQ', currency: 'USD', aliases: ['AMD', 'RYZEN'] },
+  { ticker: 'COIN', name: 'Coinbase Global Inc.', category: 'Crypto Platform', exchange: 'NASDAQ', currency: 'USD', aliases: ['COINBASE', 'COIN'] },
+  { ticker: 'SPY', name: 'SPDR S&P 500 ETF', category: 'Index ETF', exchange: 'NYSE Arca', currency: 'USD', aliases: ['S&P 500', 'SP500', 'SPY'] },
+  { ticker: 'QQQ', name: 'Invesco QQQ Trust', category: 'Index ETF', exchange: 'NASDAQ', currency: 'USD', aliases: ['NASDAQ 100', 'QQQ'] },
+  { ticker: 'SHEL.L', name: 'Shell plc', category: 'Energy', exchange: 'LSE (UK)', currency: 'GBp', aliases: ['SHELL', 'SHEL', 'OIL UK'] },
+  { ticker: 'AZN.L', name: 'AstraZeneca PLC', category: 'Healthcare', exchange: 'LSE (UK)', currency: 'GBp', aliases: ['ASTRAZENECA', 'AZN'] },
+  { ticker: 'HSBA.L', name: 'HSBC Holdings plc', category: 'Financials', exchange: 'LSE (UK)', currency: 'GBp', aliases: ['HSBC', 'HSBA'] },
+  { ticker: 'BP.L', name: 'BP p.l.c.', category: 'Energy', exchange: 'LSE (UK)', currency: 'GBp', aliases: ['BP', 'BRITISH PETROLEUM'] },
+  { ticker: 'SHOP.TO', name: 'Shopify Inc.', category: 'E-Commerce', exchange: 'TSX (Canada)', currency: 'CAD', aliases: ['SHOPIFY', 'SHOP', 'TSX:SHOP'] },
+  { ticker: 'RY.TO', name: 'Royal Bank of Canada', category: 'Financials', exchange: 'TSX (Canada)', currency: 'CAD', aliases: ['ROYAL BANK', 'RBC', 'RY'] },
+  { ticker: 'TD.TO', name: 'Toronto-Dominion Bank', category: 'Financials', exchange: 'TSX (Canada)', currency: 'CAD', aliases: ['TD', 'TD BANK', 'TORONTO DOMINION'] },
+  { ticker: 'ENB.TO', name: 'Enbridge Inc.', category: 'Energy', exchange: 'TSX (Canada)', currency: 'CAD', aliases: ['ENBRIDGE', 'ENB'] },
+  { ticker: 'ASML.AS', name: 'ASML Holding NV', category: 'Semiconductors', exchange: 'Euronext AMS', currency: 'EUR', aliases: ['ASML', 'LITHOGRAPHY'] },
+  { ticker: 'GC=F', name: 'Gold Futures (COMEX)', category: 'Precious Metals', exchange: 'COMEX', currency: 'USD', aliases: ['GOLD', 'XAU', 'GOLD FUTURES'] },
+  { ticker: 'SI=F', name: 'Silver Futures', category: 'Precious Metals', exchange: 'COMEX', currency: 'USD', aliases: ['SILVER', 'XAG'] },
+  { ticker: 'CL=F', name: 'Crude Oil WTI', category: 'Energy Futures', exchange: 'NYMEX', currency: 'USD', aliases: ['OIL', 'CRUDE', 'WTI'] },
+  { ticker: 'BTC-USD', name: 'Bitcoin USD', category: 'Digital Asset', exchange: 'Crypto', currency: 'USD', aliases: ['BITCOIN', 'BTC', 'CRYPTO'] },
+  { ticker: 'ETH-USD', name: 'Ethereum USD', category: 'Digital Asset', exchange: 'Crypto', currency: 'USD', aliases: ['ETHEREUM', 'ETH'] },
+  { ticker: 'SOL-USD', name: 'Solana USD', category: 'Digital Asset', exchange: 'Crypto', currency: 'USD', aliases: ['SOLANA', 'SOL'] },
+  { ticker: 'PSEC', name: 'Prospect Capital Corp', category: 'Financials', exchange: 'NASDAQ', currency: 'USD', aliases: ['PSEC', 'PROSPECT'] },
+  { ticker: 'PLUG', name: 'Plug Power Inc.', category: 'Clean Energy', exchange: 'NASDAQ', currency: 'USD', aliases: ['PLUG POWER', 'PLUG', 'HYDROGEN'] },
+  { ticker: 'SNDL', name: 'SNDL Inc.', category: 'Penny Stocks', exchange: 'NASDAQ', currency: 'USD', aliases: ['SUNDIAL', 'SNDL'] },
   { ticker: 'BA', name: 'The Boeing Company', category: 'Aerospace & Defense', exchange: 'NYSE', currency: 'USD', aliases: ['BOEING', 'BOING', 'THE BOEING COMPANY', 'AIRPLANES', 'JETS'] },
   { ticker: 'LMT', name: 'Lockheed Martin Corp.', category: 'Aerospace & Defense', exchange: 'NYSE', currency: 'USD', aliases: ['LOCKHEED', 'LOCKHEED MARTIN', 'DEFENSE'] },
   { ticker: 'RTX', name: 'RTX Corporation', category: 'Aerospace & Defense', exchange: 'NYSE', currency: 'USD', aliases: ['RAYTHEON', 'RTX'] },
@@ -161,11 +161,11 @@ export function findNearestRelevantMatch(query: string, limit: number = 6): Inte
   if (!rawClean) {
     return {
       query: '',
-      resolvedTicker: 'NVDA',
+      resolvedTicker: '',
       exactMatch: null,
       didYouMean: null,
       nearestMatches: [],
-      source: 'London Strategic Edge Open Universe (londonstrategicedge.com)'
+      source: 'Open Instrument Master'
     };
   }
 
@@ -226,11 +226,12 @@ export function findNearestRelevantMatch(query: string, limit: number = 6): Inte
 
   scoredList.sort((a, b) => b.similarityScore - a.similarityScore);
   const topMatches = scoredList.slice(0, limit);
-  const didYouMean = (!exact && topMatches.length > 0 && topMatches[0].similarityScore >= 60)
+  // Never auto-substitute a fuzzy match as resolvedTicker — only surface it as an explicit "Did you mean?" choice.
+  const didYouMean = (!exact && topMatches.length > 0 && topMatches[0].similarityScore >= 65)
     ? topMatches[0].item
     : null;
 
-  const resolvedTicker = exact ? exact.ticker : (didYouMean ? didYouMean.ticker : rawClean);
+  const resolvedTicker = exact ? exact.ticker : '';
 
   return {
     query: rawClean,
@@ -238,6 +239,6 @@ export function findNearestRelevantMatch(query: string, limit: number = 6): Inte
     exactMatch: exact || null,
     didYouMean,
     nearestMatches: topMatches,
-    source: 'London Strategic Edge Open Universe (londonstrategicedge.com)'
+    source: 'Open Instrument Master'
   };
 }

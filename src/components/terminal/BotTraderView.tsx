@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Bot,
@@ -153,6 +153,12 @@ export const BotTraderView: React.FC<BotTraderViewProps> = ({
 
   // Config form state
   const [cfgDirty, setCfgDirty] = useState<boolean>(false);
+  const cfgDirtyRef = useRef<boolean>(false);
+  const mountedRef = useRef<boolean>(true);
+  const statusPollInFlightRef = useRef<boolean>(false);
+  const actionInFlightRef = useRef<string | null>(null);
+  const btInFlightRef = useRef<boolean>(false);
+  const predInFlightRef = useRef<boolean>(false);
   const [watchlistText, setWatchlistText] = useState<string>('');
   const [strategyId, setStrategyId] = useState<string>('composite_brain');
   const [pollIntervalSec, setPollIntervalSec] = useState<number>(60);
@@ -218,18 +224,34 @@ export const BotTraderView: React.FC<BotTraderViewProps> = ({
     setMaxPositionsPerSector(cfg.maxPositionsPerSector ?? 2);
     setCatalystVetoEnabled(cfg.catalystVetoEnabled !== false);
     setCfgDirty(false);
+    cfgDirtyRef.current = false;
+  }, []);
+
+  useEffect(() => {
+    cfgDirtyRef.current = cfgDirty;
+  }, [cfgDirty]);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
   }, []);
 
   const loadStatus = useCallback(
     async (opts?: { silent?: boolean; forceSyncCfg?: boolean }) => {
-      if (!opts?.silent) setLoading(true);
+      if (opts?.silent && statusPollInFlightRef.current) return;
+      if (opts?.silent) statusPollInFlightRef.current = true;
+      else setLoading(true);
       try {
         const res = await getBotStatus();
+        if (!mountedRef.current) return;
         setStatus(res);
-        if (res.config && (opts?.forceSyncCfg || !cfgDirty)) {
+        if (res.config && (opts?.forceSyncCfg || !cfgDirtyRef.current)) {
           syncFormFromConfig(res.config);
         }
       } catch (err) {
+        if (!mountedRef.current) return;
         if (!opts?.silent) {
           setBanner({
             kind: 'error',
@@ -237,17 +259,20 @@ export const BotTraderView: React.FC<BotTraderViewProps> = ({
           });
         }
       } finally {
-        if (!opts?.silent) setLoading(false);
+        if (opts?.silent) statusPollInFlightRef.current = false;
+        else if (mountedRef.current) setLoading(false);
       }
     },
-    [cfgDirty, syncFormFromConfig]
+    [syncFormFromConfig]
   );
 
   const loadHistory = useCallback(async (type: EventFilter) => {
     try {
       const res = await getBotHistory(100, type);
+      if (!mountedRef.current) return;
       setHistory(res);
     } catch (err) {
+      if (!mountedRef.current) return;
       setBanner({
         kind: 'error',
         text: err instanceof Error ? err.message : 'Failed to load event history.',
@@ -260,11 +285,13 @@ export const BotTraderView: React.FC<BotTraderViewProps> = ({
     setPredError(null);
     try {
       const res = await getPredictionLog();
+      if (!mountedRef.current) return;
       setPredictionLog(res);
     } catch (err) {
+      if (!mountedRef.current) return;
       setPredError(err instanceof Error ? err.message : 'Failed to load prediction log.');
     } finally {
-      setPredLoading(false);
+      if (mountedRef.current) setPredLoading(false);
     }
   }, []);
 
@@ -278,10 +305,11 @@ export const BotTraderView: React.FC<BotTraderViewProps> = ({
     }
   }, [status?.lastCycleDiagnostics]);
 
-  // Poll every 15s ONLY while bot is actively running
+  // Poll every 15s ONLY while bot is actively running and tab is visible (no overlap)
   useEffect(() => {
     if (!status?.running) return;
     const id = window.setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
       void loadStatus({ silent: true });
     }, 15000);
     return () => window.clearInterval(id);
@@ -304,11 +332,15 @@ export const BotTraderView: React.FC<BotTraderViewProps> = ({
   }, [selectedTicker]);
 
   const handleToggleRun = async () => {
-    if (!status) return;
-    setBusyAction(status.running ? 'stop' : 'start');
+    if (!status || actionInFlightRef.current) return;
+    const wasRunning = Boolean(status.running);
+    const key = wasRunning ? 'stop' : 'start';
+    actionInFlightRef.current = key;
+    setBusyAction(key);
     setBanner(null);
     try {
-      const res = status.running ? await stopBot() : await startBot();
+      const res = wasRunning ? await stopBot() : await startBot();
+      if (!mountedRef.current) return;
       if (!res.success) {
         setBanner({ kind: 'error', text: res.error || 'Failed to change bot run state.' });
       } else {
@@ -316,21 +348,27 @@ export const BotTraderView: React.FC<BotTraderViewProps> = ({
         else await loadStatus({ silent: true });
         setBanner({
           kind: 'ok',
-          text: status.running ? 'Bot Trader paused.' : 'Bot Trader started.',
+          text: wasRunning ? 'Bot Trader paused.' : 'Bot Trader started.',
         });
       }
     } catch (err) {
-      setBanner({ kind: 'error', text: err instanceof Error ? err.message : 'Action failed.' });
+      if (mountedRef.current) {
+        setBanner({ kind: 'error', text: err instanceof Error ? err.message : 'Action failed.' });
+      }
     } finally {
-      setBusyAction(null);
+      actionInFlightRef.current = null;
+      if (mountedRef.current) setBusyAction(null);
     }
   };
 
   const handleResetKillSwitch = async () => {
+    if (actionInFlightRef.current) return;
+    actionInFlightRef.current = 'unlock-kill-switch';
     setBusyAction('unlock-kill-switch');
     setBanner(null);
     try {
       const res = await resetBotKillSwitch();
+      if (!mountedRef.current) return;
       if (!res.success) {
         setBanner({ kind: 'error', text: res.error || 'Failed to reset daily loss lock.' });
       } else {
@@ -339,17 +377,23 @@ export const BotTraderView: React.FC<BotTraderViewProps> = ({
         setBanner({ kind: 'ok', text: 'Daily loss kill switch reset. Review risk limits before restarting.' });
       }
     } catch (err) {
-      setBanner({ kind: 'error', text: err instanceof Error ? err.message : 'Failed to reset kill switch.' });
+      if (mountedRef.current) {
+        setBanner({ kind: 'error', text: err instanceof Error ? err.message : 'Failed to reset kill switch.' });
+      }
     } finally {
-      setBusyAction(null);
+      actionInFlightRef.current = null;
+      if (mountedRef.current) setBusyAction(null);
     }
   };
 
   const handleRunTick = async () => {
+    if (actionInFlightRef.current) return;
+    actionInFlightRef.current = 'tick';
     setBusyAction('tick');
     setBanner(null);
     try {
       const res = await runBotTick(true);
+      if (!mountedRef.current) return;
       if (!res.success) {
         setBanner({ kind: 'error', text: res.error || 'Cycle failed.' });
       } else {
@@ -372,64 +416,97 @@ export const BotTraderView: React.FC<BotTraderViewProps> = ({
         }
       }
     } catch (err) {
-      setBanner({ kind: 'error', text: err instanceof Error ? err.message : 'Cycle execution failed.' });
+      if (mountedRef.current) {
+        setBanner({ kind: 'error', text: err instanceof Error ? err.message : 'Cycle execution failed.' });
+      }
     } finally {
-      setBusyAction(null);
+      actionInFlightRef.current = null;
+      if (mountedRef.current) setBusyAction(null);
     }
   };
 
   const handleEvaluatePredictions = async () => {
+    if (predInFlightRef.current) return;
+    predInFlightRef.current = true;
     setPredLoading(true);
     setPredError(null);
     try {
       const res = await evaluatePredictionLog();
+      if (!mountedRef.current) return;
       setPredictionLog(res);
       setBanner({
         kind: 'ok',
         text: `Prediction evaluation complete: ${res.newlyResolvedCount ?? res.updatedCount ?? 0} newly resolved against subsequent real market bars.`,
       });
     } catch (err) {
-      setPredError(err instanceof Error ? err.message : 'Evaluation failed.');
+      if (mountedRef.current) {
+        setPredError(err instanceof Error ? err.message : 'Evaluation failed.');
+      }
     } finally {
-      setPredLoading(false);
+      predInFlightRef.current = false;
+      if (mountedRef.current) setPredLoading(false);
     }
   };
 
   const handleSaveConfig = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (actionInFlightRef.current) return;
     const watchlist = parseWatchlist(watchlistText);
     if (watchlist.length === 0) {
       setBanner({ kind: 'error', text: 'Watchlist must contain at least one valid ticker.' });
       return;
     }
-    const clampedPoll = Math.max(15, Math.min(300, Math.round(pollIntervalSec || 60)));
+    const validateRange = (raw: number, label: string, min: number, max: number): number | null => {
+      if (!Number.isFinite(raw) || raw < min || raw > max) {
+        setBanner({ kind: 'error', text: `${label} must be between ${min} and ${max}.` });
+        return null;
+      }
+      return raw;
+    };
+    const vPoll = validateRange(Number(pollIntervalSec), 'Poll Interval', 15, 300);
+    const vMaxPosPct = validateRange(Number(maxPositionPct), 'Max Position (%)', 2, 50);
+    const vMaxOpen = validateRange(Number(maxOpenPositions), 'Max Open Positions', 1, 20);
+    const vDailyLimPct = validateRange(Number(dailyLossLimitPct), 'Daily Loss Limit (%)', 0.5, 25);
+    const vStopAtr = validateRange(Number(stopAtrMult), 'ATR Stop Multiplier', 0.5, 8);
+    const vTpAtr = validateRange(Number(takeProfitAtrMult), 'ATR Take-Profit Multiplier', 0.5, 12);
+    const vSlippage = validateRange(Number(slippageBps), 'Slippage (bps)', 0, 100);
+    const vTp1Atr = validateRange(Number(tp1AtrMult), 'TP1 (ATR×)', 0.5, 6);
+    const vMaxSector = validateRange(Number(maxPositionsPerSector), 'Max / Sector', 1, 10);
+    if (
+      vPoll === null || vMaxPosPct === null || vMaxOpen === null || vDailyLimPct === null ||
+      vStopAtr === null || vTpAtr === null || vSlippage === null || vTp1Atr === null || vMaxSector === null
+    ) {
+      return;
+    }
+    actionInFlightRef.current = 'config';
     setBusyAction('config');
     setBanner(null);
     try {
       const res = await updateBotConfig({
         watchlist,
         strategyId,
-        pollIntervalSec: clampedPoll,
+        pollIntervalSec: Math.round(vPoll),
         // Convert percentage inputs (e.g. 15 -> 0.15, 3 -> 0.03) to backend decimals
-        maxPositionPct: Math.max(0.02, Math.min(0.50, (Number(maxPositionPct) || 15) / 100)),
-        maxOpenPositions: Math.max(1, Math.min(20, Math.round(Number(maxOpenPositions) || 4))),
-        dailyLossLimitPct: Math.max(0.005, Math.min(0.25, (Number(dailyLossLimitPct) || 3) / 100)),
-        stopAtrMult: Math.max(0.5, Math.min(8, Number(stopAtrMult) || 2)),
-        takeProfitAtrMult: Math.max(0.5, Math.min(12, Number(takeProfitAtrMult) || 3)),
-        slippageBps: Math.max(0, Math.min(100, Number(slippageBps) || 5)),
+        maxPositionPct: Number((vMaxPosPct / 100).toFixed(4)),
+        maxOpenPositions: Math.round(vMaxOpen),
+        dailyLossLimitPct: Number((vDailyLimPct / 100).toFixed(4)),
+        stopAtrMult: Number(vStopAtr.toFixed(2)),
+        takeProfitAtrMult: Number(vTpAtr.toFixed(2)),
+        slippageBps: Number(vSlippage.toFixed(2)),
         allowShort,
         autoLearningFeedback,
         autoScanUniverse,
         autoScanExcludePopular,
         partialTpEnabled,
-        tp1AtrMult: Math.max(0.5, Math.min(6, Number(tp1AtrMult) || 1.5)),
+        tp1AtrMult: Number(vTp1Atr.toFixed(2)),
         trailingStopEnabled,
         sessionGuardEnabled,
         eodFlattenEnabled,
         regimeFilterEnabled,
-        maxPositionsPerSector: Math.max(1, Math.min(10, Math.round(Number(maxPositionsPerSector) || 2))),
+        maxPositionsPerSector: Math.round(vMaxSector),
         catalystVetoEnabled,
       });
+      if (!mountedRef.current) return;
       if (!res.success) {
         setBanner({ kind: 'error', text: res.error || 'Failed to save configuration.' });
       } else {
@@ -440,14 +517,18 @@ export const BotTraderView: React.FC<BotTraderViewProps> = ({
         setBanner({ kind: 'ok', text: 'Bot strategy and risk configuration saved.' });
       }
     } catch (err) {
-      setBanner({ kind: 'error', text: err instanceof Error ? err.message : 'Save failed.' });
+      if (mountedRef.current) {
+        setBanner({ kind: 'error', text: err instanceof Error ? err.message : 'Save failed.' });
+      }
     } finally {
-      setBusyAction(null);
+      actionInFlightRef.current = null;
+      if (mountedRef.current) setBusyAction(null);
     }
   };
 
   const handleManualOrder = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (actionInFlightRef.current) return;
     const sym = sanitizeTicker(orderSymbol);
     const qty = Math.floor(Number(orderQty));
     if (!sym || !Number.isFinite(qty) || qty <= 0) {
@@ -459,6 +540,7 @@ export const BotTraderView: React.FC<BotTraderViewProps> = ({
       setBanner({ kind: 'error', text: 'Enter a valid limit price for LMT orders.' });
       return;
     }
+    actionInFlightRef.current = 'order';
     setBusyAction('order');
     setBanner(null);
     try {
@@ -470,6 +552,7 @@ export const BotTraderView: React.FC<BotTraderViewProps> = ({
         limitPrice: lmtVal,
         strategyId,
       });
+      if (!mountedRef.current) return;
       if (!res.success) {
         setBanner({ kind: 'error', text: res.error || 'Order rejected.' });
       } else {
@@ -479,9 +562,12 @@ export const BotTraderView: React.FC<BotTraderViewProps> = ({
         if (subTab === 'events') void loadHistory(eventFilter);
       }
     } catch (err) {
-      setBanner({ kind: 'error', text: err instanceof Error ? err.message : 'Order failed.' });
+      if (mountedRef.current) {
+        setBanner({ kind: 'error', text: err instanceof Error ? err.message : 'Order failed.' });
+      }
     } finally {
-      setBusyAction(null);
+      actionInFlightRef.current = null;
+      if (mountedRef.current) setBusyAction(null);
     }
   };
 
@@ -551,6 +637,7 @@ export const BotTraderView: React.FC<BotTraderViewProps> = ({
 
   const handleRunBacktest = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (btInFlightRef.current) return;
     const sym = sanitizeTicker(btSymbol);
     if (!sym) {
       setBtError('Enter a valid ticker symbol.');
@@ -558,6 +645,7 @@ export const BotTraderView: React.FC<BotTraderViewProps> = ({
     }
     const cap = Number(btCapital);
     const slip = Number(btSlippageBps);
+    btInFlightRef.current = true;
     setBtLoading(true);
     setBtError(null);
     try {
@@ -568,6 +656,7 @@ export const BotTraderView: React.FC<BotTraderViewProps> = ({
         initialCapital: Number.isFinite(cap) && cap >= 1000 ? cap : 100000,
         slippageBps: Number.isFinite(slip) && slip >= 0 ? slip : 5,
       });
+      if (!mountedRef.current) return;
       if (!res.success || res.error) {
         setBtError(res.error || 'Backtest failed.');
         setBtResult(null);
@@ -575,10 +664,13 @@ export const BotTraderView: React.FC<BotTraderViewProps> = ({
         setBtResult(res);
       }
     } catch (err) {
-      setBtError(err instanceof Error ? err.message : 'Backtest request failed.');
-      setBtResult(null);
+      if (mountedRef.current) {
+        setBtError(err instanceof Error ? err.message : 'Backtest request failed.');
+        setBtResult(null);
+      }
     } finally {
-      setBtLoading(false);
+      btInFlightRef.current = false;
+      if (mountedRef.current) setBtLoading(false);
     }
   };
 
@@ -1021,7 +1113,7 @@ export const BotTraderView: React.FC<BotTraderViewProps> = ({
               <span className="text-zinc-400 block mb-1">Max Position (%)</span>
               <input
                 type="number"
-                min={1}
+                min={2}
                 max={50}
                 step={0.5}
                 value={maxPositionPct}
@@ -1085,7 +1177,7 @@ export const BotTraderView: React.FC<BotTraderViewProps> = ({
               <input
                 type="number"
                 min={0.5}
-                max={10}
+                max={8}
                 step={0.25}
                 value={stopAtrMult}
                 onChange={(e) => {
@@ -1101,7 +1193,7 @@ export const BotTraderView: React.FC<BotTraderViewProps> = ({
               <input
                 type="number"
                 min={0.5}
-                max={15}
+                max={12}
                 step={0.25}
                 value={takeProfitAtrMult}
                 onChange={(e) => {

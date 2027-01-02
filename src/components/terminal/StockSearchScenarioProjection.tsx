@@ -45,6 +45,7 @@ import {
 import { quantTraderBrain } from '../../services/QuantTraderBrain';
 import { findNearestRelevantMatch, IntelligentSearchResponse } from '../../utils/intelligentSearch';
 import { livePriceStreamService } from '../../services/api/livePriceStreamService';
+import { resolveCurrencyDisplay } from '../../utils/currencyFormat';
 
 interface StockSearchScenarioProjectionProps {
   initialTicker?: string;
@@ -52,11 +53,11 @@ interface StockSearchScenarioProjectionProps {
 }
 
 const REGIONAL_QUICK_TICKERS: Record<string, { label: string; icon: string; tickers: string[] }> = {
-  'ALL': { label: 'All Global', icon: '🌐', tickers: ['NVDA', 'AAPL', 'BA', 'TSLA', 'SPY', 'SHOP.TO', 'SHEL.L', 'ASML.AS', '7203.T', '0700.HK', 'PLUG', 'BTC-USD', 'GC=F'] },
+  'ALL': { label: 'All Global', icon: '🌐', tickers: ['NVDA', 'AAPL', 'BA', 'TSLA', 'SPY', 'SHOP.TO', 'SHEL.L', 'ASML.AS', 'RELIANCE.NS', '7203.T', '0700.HK', '005930.KS', 'BTC-USD'] },
   'US': { label: 'US Equities', icon: '🇺🇸', tickers: ['NVDA', 'AAPL', 'MSFT', 'AMZN', 'GOOGL', 'META', 'TSLA', 'BA', 'LMT', 'JPM', 'V', 'WMT', 'COST', 'DIS', 'KO', 'LLY', 'XOM', 'AVGO', 'NFLX', 'PLTR', 'AMD', 'COIN', 'SPY', 'QQQ'] },
   'TSX': { label: 'Canadian (TSX)', icon: '🇨🇦', tickers: ['SHOP.TO', 'RY.TO', 'TD.TO', 'ENB.TO', 'CNR.TO', 'CP.TO', 'BMO.TO', 'BNS.TO', 'SU.TO', 'CNQ.TO', 'XIU.TO'] },
-  'EUROPE': { label: 'European', icon: '🇪🇺', tickers: ['SHEL.L', 'AZN.L', 'ASML.AS', 'MC.PA', 'AIR.PA', 'SAP.DE', 'SIE.DE'] },
-  'ASIA': { label: 'Asia-Pacific', icon: '🌏', tickers: ['7203.T', '6758.T', '0700.HK', '9988.HK', 'BHP.AX', 'CBA.AX'] },
+  'EUROPE': { label: 'European', icon: '🇪🇺', tickers: ['SHEL.L', 'AZN.L', 'ASML.AS', 'MC.PA', 'AIR.PA', 'SAP.DE', 'SIE.DE', 'NESN.SW'] },
+  'ASIA': { label: 'Asia-Pacific', icon: '🌏', tickers: ['RELIANCE.NS', 'TCS.NS', '7203.T', '6758.T', '0700.HK', '9988.HK', '005930.KS', 'BHP.AX', 'CBA.AX'] },
   'PENNY': { label: 'Penny Stocks (< $5)', icon: '🪙', tickers: ['PLUG', 'SNDL', 'SOFI', 'MARA', 'DNA', 'LCID', 'RIOT', 'CLOV', 'OPEN'] },
   'CRYPTO': { label: 'Crypto & Commodities', icon: '⚡', tickers: ['BTC-USD', 'ETH-USD', 'SOL-USD', 'GC=F', 'SI=F', 'CL=F'] }
 };
@@ -128,6 +129,7 @@ export const StockSearchScenarioProjection: React.FC<StockSearchScenarioProjecti
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [data, setData] = useState<StockProjectionIntelligence | null>(null);
+  const [forecastHorizon, setForecastHorizon] = useState<number>(30);
   const [activeScenarioTab, setActiveScenarioTab] = useState<'baseCase' | 'bullCase' | 'bearCase'>('baseCase');
   const [lastRefreshedTime, setLastRefreshedTime] = useState<string>('Live Connected');
   const [recentSearches, setRecentSearches] = useState<string[]>(() => {
@@ -211,8 +213,9 @@ export const StockSearchScenarioProjection: React.FC<StockSearchScenarioProjecti
   useEffect(() => {
     if (!isAutoScanningNoise) return;
     const interval = setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
       setNoiseScanTick(t => t + 1);
-    }, 12000);
+    }, 30000);
     return () => clearInterval(interval);
   }, [isAutoScanningNoise]);
 
@@ -316,15 +319,9 @@ export const StockSearchScenarioProjection: React.FC<StockSearchScenarioProjecti
     return cleanStr;
   };
 
-  const getCurrencySymbol = (ticker: string): string => {
-    if (ticker.endsWith('.TO') || ticker.endsWith('.V')) return 'C$';
-    if (ticker.endsWith('.L')) return '£';
-    if (ticker.endsWith('.AS') || ticker.endsWith('.PA') || ticker.endsWith('.DE')) return '€';
-    if (ticker.endsWith('.T')) return '¥';
-    if (ticker.endsWith('.HK')) return 'HK$';
-    if (ticker.endsWith('.AX')) return 'A$';
-    if (ticker.endsWith('.NS')) return '₹';
-    return '$';
+  const getCurrencySymbol = (ticker: string, rawCurrency?: string | null): string => {
+    const info = resolveCurrencyDisplay(ticker, rawCurrency);
+    return info.isMinorUnit ? 'GBp ' : info.symbol;
   };
 
   const formatCashFlow = (val: number): string => {
@@ -345,10 +342,11 @@ export const StockSearchScenarioProjection: React.FC<StockSearchScenarioProjecti
   const searchRequestSeqRef = React.useRef(0);
   const projectionReqSeqRef = React.useRef(0);
 
-  const loadTickerProjection = async (ticker: string) => {
+  const loadTickerProjection = async (ticker: string, daysOverride?: number) => {
     const raw = ticker.trim();
     if (!raw) return;
     const reqId = ++projectionReqSeqRef.current;
+    const daysToUse = daysOverride ?? forecastHorizon;
 
     // Resolve company name locally first (e.g. "BOEING" -> "BA")
     let clean = resolveTickerSymbol(raw).trim().toUpperCase();
@@ -360,7 +358,7 @@ export const StockSearchScenarioProjection: React.FC<StockSearchScenarioProjecti
     setData(prev => (prev?.ticker?.toUpperCase() === clean ? prev : null));
     livePriceStreamService.setPrimaryTicker(clean);
     try {
-      const result = await fetchStockProjectionIntelligence(clean);
+      const result = await fetchStockProjectionIntelligence(clean, { days: daysToUse });
       if (reqId !== projectionReqSeqRef.current) return;
       const resolvedClean = (result.ticker || clean).trim().toUpperCase();
       setData({ ...result, ticker: resolvedClean });
@@ -388,8 +386,9 @@ export const StockSearchScenarioProjection: React.FC<StockSearchScenarioProjecti
       }
     } catch (err: any) {
       if (reqId !== projectionReqSeqRef.current) return;
-      console.error('Failed to load projection intelligence:', err);
-      setError(`Failed to fetch live projection intelligence for ${clean}.`);
+      // Clear stale projection/recommendation data on fetch failure so bad outputs are never shown next to an error.
+      setData(null);
+      setError(`Live projection intelligence is UNAVAILABLE for ${clean}. No cached or synthetic recommendation is displayed.`);
     } finally {
       if (reqId === projectionReqSeqRef.current) {
         setLoading(false);
@@ -397,22 +396,29 @@ export const StockSearchScenarioProjection: React.FC<StockSearchScenarioProjecti
     }
   };
 
-  // Auto-search any ticker across global exchanges with live multi-API quote hydration (no stale snapshot prices)
+  const searchDebounceRef = useRef<number | null>(null);
+
+  // Auto-search any ticker across global exchanges with debounced live quote hydration
   const handleInputChange = async (val: string) => {
     setSearchInput(val);
     const clean = val.trim().toUpperCase();
     const reqId = ++searchRequestSeqRef.current;
+    if (searchDebounceRef.current) {
+      window.clearTimeout(searchDebounceRef.current);
+      searchDebounceRef.current = null;
+    }
     if (!clean || clean.length < 1) {
       setSearchResults([]);
       setIntelligentSearchInfo(null);
+      setIsSearching(false);
       return;
     }
 
-    // Intelligent Fuzzy & Nearest-Match Resolution (London Strategic Edge Open Universe)
+    // Intelligent Fuzzy & Nearest-Match Resolution (suggestions only — never auto-selected)
     const fuzzy = findNearestRelevantMatch(clean, 8);
     setIntelligentSearchInfo(fuzzy);
 
-    // 1. Instant symbol/name match (<1ms), overlaying only verified live stream ticks (never stale catalog prices)
+    // 1. Instant local match (<1ms), overlaying only verified live stream ticks
     const localMatches = EXPANDED_STOCK_DATABASE
       .filter(s => s.ticker.startsWith(clean) || s.ticker.includes(clean) || s.name.toUpperCase().includes(clean))
       .slice(0, 8)
@@ -431,7 +437,6 @@ export const StockSearchScenarioProjection: React.FC<StockSearchScenarioProjecti
         };
       });
 
-    // Convert fuzzy nearest matches from London Strategic Edge
     const fuzzyItems = fuzzy.nearestMatches.map(m => {
       const liveTick = livePriceStreamService.getLatestTick(m.item.ticker);
       return {
@@ -461,69 +466,76 @@ export const StockSearchScenarioProjection: React.FC<StockSearchScenarioProjecti
 
     setSearchResults(initialCombined.slice(0, 10));
 
-    // 2. Fetch live global search quotes & hydrate any remaining local/fuzzy symbols via /api/market/quotes
-    try {
-      setIsSearching(true);
-      const res = await fetch(`/api/stock/search?q=${encodeURIComponent(clean)}`);
-      if (reqId !== searchRequestSeqRef.current) return;
-
-      let merged: any[] = [...initialCombined];
-      if (res.ok) {
-        const json = await res.json();
-        const quotes = json.quotes || json.results || [];
-        if (Array.isArray(quotes) && quotes.length > 0) {
-          const seen = new Set<string>();
-          const nextMerged: any[] = [];
-          [...quotes, ...initialCombined].forEach(q => {
-            const sym = (q.symbol || q.ticker || '').toUpperCase();
-            if (sym && !seen.has(sym)) {
-              seen.add(sym);
-              nextMerged.push(q);
-            }
-          });
-          merged = nextMerged.slice(0, 10);
-          setSearchResults(merged);
-        }
-      }
-
-      // Hydrate any rows still missing live prices (e.g., local fuzzy matches not returned by Yahoo search)
-      const missingSyms = merged
-        .filter(item => !(Number(item.currentPrice ?? item.price) > 0))
-        .map(item => (item.symbol || item.ticker || '').toUpperCase())
-        .filter(Boolean)
-        .slice(0, 10);
-
-      if (missingSyms.length > 0) {
-        const qRes = await fetch(`/api/market/quotes?tickers=${encodeURIComponent(missingSyms.join(','))}`);
+    // 2. Debounced live global search (260ms) to avoid hammering upstream endpoints on every keystroke
+    searchDebounceRef.current = window.setTimeout(async () => {
+      try {
+        setIsSearching(true);
+        const res = await fetch(`/api/stock/search?q=${encodeURIComponent(clean)}`);
         if (reqId !== searchRequestSeqRef.current) return;
-        if (qRes.ok) {
-          const qJson = await qRes.json();
-          const liveMap = qJson?.quotes || {};
-          setSearchResults(prev => prev.map(item => {
-            const sym = (item.symbol || item.ticker || '').toUpperCase();
-            const lq = liveMap[sym];
-            if (lq && Number(lq.currentPrice ?? lq.price) > 0) {
-              const p = Number(lq.currentPrice ?? lq.price);
-              return {
-                ...item,
-                currentPrice: p,
-                price: p,
-                change: lq.change ?? item.change ?? 0,
-                changePercent: lq.changePercent ?? item.changePercent ?? 0
-              };
-            }
-            return item;
-          }));
+
+        let merged: any[] = [...initialCombined];
+        if (res.ok) {
+          const json = await res.json();
+          const quotes = json.quotes || json.results || [];
+          if (Array.isArray(quotes) && quotes.length > 0) {
+            const seen = new Set<string>();
+            const nextMerged: any[] = [];
+            [...quotes, ...initialCombined].forEach(q => {
+              const sym = (q.symbol || q.ticker || '').toUpperCase();
+              if (sym && !seen.has(sym)) {
+                seen.add(sym);
+                nextMerged.push(q);
+              }
+            });
+            merged = nextMerged.slice(0, 10);
+            setSearchResults(merged);
+          }
+        }
+
+        const missingSyms = merged
+          .filter(item => !(Number(item.currentPrice ?? item.price) > 0))
+          .map(item => (item.symbol || item.ticker || '').toUpperCase())
+          .filter(Boolean)
+          .slice(0, 10);
+
+        if (missingSyms.length > 0) {
+          const qRes = await fetch(`/api/market/quotes?tickers=${encodeURIComponent(missingSyms.join(','))}`);
+          if (reqId !== searchRequestSeqRef.current) return;
+          if (qRes.ok) {
+            const qJson = await qRes.json();
+            const liveMap = qJson?.quotes || {};
+            setSearchResults(prev => prev.map(item => {
+              const sym = (item.symbol || item.ticker || '').toUpperCase();
+              const lq = liveMap[sym];
+              if (lq && Number(lq.currentPrice ?? lq.price) > 0) {
+                const p = Number(lq.currentPrice ?? lq.price);
+                return {
+                  ...item,
+                  currentPrice: p,
+                  price: p,
+                  change: lq.change ?? item.change ?? 0,
+                  changePercent: lq.changePercent ?? item.changePercent ?? 0
+                };
+              }
+              return item;
+            }));
+          }
+        }
+      } catch {
+        // ignore search error
+      } finally {
+        if (reqId === searchRequestSeqRef.current) {
+          setIsSearching(false);
         }
       }
-    } catch {
-      // ignore search error
-    } finally {
-      if (reqId === searchRequestSeqRef.current) {
-        setIsSearching(false);
-      }
-    }
+    }, 260);
   };
+
+  useEffect(() => {
+    return () => {
+      if (searchDebounceRef.current) window.clearTimeout(searchDebounceRef.current);
+    };
+  }, []);
 
   useEffect(() => {
     const target = initialTicker || getSavedTicker();
@@ -543,16 +555,14 @@ export const StockSearchScenarioProjection: React.FC<StockSearchScenarioProjecti
     if (!raw) return;
     const upper = raw.toUpperCase();
 
-    const preferredFromDropdown = searchResults.find((it) =>
-      ['EQUITY', 'ETF', 'INDEX', 'CRYPTOCURRENCY'].includes(String(it?.quoteType || 'EQUITY').toUpperCase())
-    ) || searchResults[0];
+    // Never auto-substitute a fuzzy match on submit — only exact alias maps or the literal entered ticker.
     const localResolved = resolveTickerSymbol(raw);
-    let targetTicker = (preferredFromDropdown?.symbol || preferredFromDropdown?.ticker || '').toUpperCase();
-    if (!targetTicker && localResolved !== upper) {
-      targetTicker = localResolved;
-    }
-    if (!targetTicker) {
-      targetTicker = (await searchTicker(raw)) || localResolved || upper;
+    const targetTicker = localResolved || upper;
+    if (!/^[A-Z0-9.\-=^]{1,16}$/.test(targetTicker)) {
+      setData(null);
+      setActiveTicker(upper);
+      setError(`Invalid ticker format "${upper.slice(0, 24)}". Enter a valid exchange symbol or click a suggestion below.`);
+      return;
     }
     loadTickerProjection(targetTicker);
   };
@@ -882,14 +892,14 @@ export const StockSearchScenarioProjection: React.FC<StockSearchScenarioProjecti
                 )}
               </div>
               <span className="text-[11px] text-zinc-400 truncate block font-mono tabular-nums">
-                {calibration && calibration.bid > 0 && calibration.ask > 0
-                  ? `Bid ${currSym}${calibration.bid.toFixed(priceDecimals)} · Ask ${currSym}${calibration.ask.toFixed(priceDecimals)} (${calibration.spreadBps} bps)`
+                {calibration && (calibration.bid ?? 0) > 0 && (calibration.ask ?? 0) > 0
+                  ? `Bid ${currSym}${(calibration.bid ?? 0).toFixed(priceDecimals)} · Ask ${currSym}${(calibration.ask ?? 0).toFixed(priceDecimals)} (${calibration.spreadBps ?? 0} bps)`
                   : `${data.companyName} · ${lastRefreshedTime}`}
               </span>
             </div>
 
             <div className="p-3.5 rounded-xl bg-zinc-900/80 border border-zinc-800 space-y-1">
-              <span className="text-[10px] text-zinc-400 uppercase font-semibold tracking-wider block">30D Expected Median</span>
+              <span className="text-[10px] text-zinc-400 uppercase font-semibold tracking-wider block">{mc?.daysAhead || forecastHorizon}D Expected Median</span>
               <div className="text-2xl font-bold text-emerald-400 font-mono tabular-nums">
                 {currSym}{mc?.expectedPriceMedian ? mc.expectedPriceMedian.toFixed(priceDecimals) : '---'}
               </div>
@@ -925,7 +935,7 @@ export const StockSearchScenarioProjection: React.FC<StockSearchScenarioProjecti
             </div>
 
             <div className="p-3.5 rounded-xl bg-zinc-900/80 border border-zinc-800 space-y-1 col-span-2 sm:col-span-1">
-              <span className="text-[10px] text-zinc-400 uppercase font-semibold tracking-wider block">30D Value at Risk (95%)</span>
+              <span className="text-[10px] text-zinc-400 uppercase font-semibold tracking-wider block">{mc?.daysAhead || forecastHorizon}D Value at Risk (95%)</span>
               <div className="text-2xl font-bold text-rose-400 font-mono tabular-nums">
                 {mc?.var95Pct.toFixed(1)}%
               </div>
@@ -974,6 +984,74 @@ export const StockSearchScenarioProjection: React.FC<StockSearchScenarioProjecti
                     : `${calibration.reliabilityScore}%`}
                 </span>
               </div>
+            </div>
+          )}
+
+          {/* 2C. Mamdani Fuzzy Logic Regime & Rule Modifiers */}
+          {data.fuzzyLogic && (
+            <div className="rounded-xl bg-zinc-900/70 border border-indigo-500/25 p-4 space-y-3">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div className="space-y-0.5">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <Sparkles className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
+                    <span className="text-xs font-bold text-white">Fuzzy Logic Regime Controller</span>
+                    <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-indigo-500/15 border border-indigo-500/30 text-indigo-300">
+                      {data.fuzzyLogic.regime}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-zinc-400">
+                    Centroid-defuzzified Mamdani rules modulating Monte Carlo drift, volatility, and jump intensity ({data.fuzzyLogic.ruleCountActive ?? data.fuzzyLogic.activeRules.length}/{data.fuzzyLogic.ruleCountEvaluated ?? 12} rules active).
+                  </p>
+                </div>
+                <div className="text-[10px] font-mono text-zinc-400 uppercase tracking-wider shrink-0">
+                  Heuristic Conviction: <span className="text-indigo-300 font-bold">{Math.round(data.fuzzyLogic.confidenceScore * 100)}%</span>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs font-mono tabular-nums">
+                <div className="p-2.5 rounded-lg bg-zinc-950/70 border border-zinc-800">
+                  <span className="text-[10px] font-sans uppercase text-zinc-500 block">Fuzzy Drift Mod</span>
+                  <span className={`text-sm font-bold ${data.fuzzyLogic.driftAdjustmentPct >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+                    {data.fuzzyLogic.driftAdjustmentPct >= 0 ? '+' : ''}{data.fuzzyLogic.driftAdjustmentPct.toFixed(2)}%
+                  </span>
+                </div>
+                <div className="p-2.5 rounded-lg bg-zinc-950/70 border border-zinc-800">
+                  <span className="text-[10px] font-sans uppercase text-zinc-500 block">Volatility Scale</span>
+                  <span className="text-sm font-bold text-amber-300">
+                    {data.fuzzyLogic.volatilityMultiplier.toFixed(2)}x
+                  </span>
+                </div>
+                <div className="p-2.5 rounded-lg bg-zinc-950/70 border border-zinc-800">
+                  <span className="text-[10px] font-sans uppercase text-zinc-500 block">Jump Intensity</span>
+                  <span className="text-sm font-bold text-cyan-300">
+                    {data.fuzzyLogic.jumpIntensityMultiplier.toFixed(2)}x
+                  </span>
+                </div>
+                <div className="p-2.5 rounded-lg bg-zinc-950/70 border border-zinc-800">
+                  <span className="text-[10px] font-sans uppercase text-zinc-500 block">vs Baseline GBM</span>
+                  <span className={`text-sm font-bold ${(mc?.baselineComparison?.deltaPct ?? 0) >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+                    {mc?.baselineComparison
+                      ? `${mc.baselineComparison.deltaPct >= 0 ? '+' : ''}${mc.baselineComparison.deltaPct.toFixed(2)}%`
+                      : '—'}
+                  </span>
+                </div>
+              </div>
+
+              {data.fuzzyLogic.activeRules && data.fuzzyLogic.activeRules.length > 0 && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 pt-1">
+                  {data.fuzzyLogic.activeRules.slice(0, 6).map((rule) => (
+                    <div key={rule.id} className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-zinc-950/60 border border-zinc-800/80 text-[11px]">
+                      <span className="text-zinc-300 truncate">
+                        <span className="font-mono text-indigo-400 mr-1">{rule.id}</span>
+                        {rule.name}
+                      </span>
+                      <span className="font-mono text-emerald-400 shrink-0 tabular-nums">
+                        {Math.round(rule.strength * 100)}%
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
           )}
 
@@ -1312,9 +1390,31 @@ export const StockSearchScenarioProjection: React.FC<StockSearchScenarioProjecti
             {mc && fanChartData.length > 0 && (
               <div className="space-y-3 pt-2">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
-                  <span className="text-xs font-semibold text-zinc-300">
-                    Monte Carlo 30-Day Percentile Confidence Fan ({calibration?.simulationsCount || 1000} paths)
-                  </span>
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="text-xs font-semibold text-zinc-300">
+                      Fuzzy Monte Carlo {mc.daysAhead}-Day Percentile Fan ({calibration?.simulationsCount || mc.paths || 1000} paths)
+                    </span>
+                    <div className="inline-flex items-center gap-1 bg-zinc-950 border border-zinc-800 rounded-lg p-0.5">
+                      {[7, 14, 30, 60, 90, 180].map((d) => (
+                        <button
+                          key={d}
+                          type="button"
+                          disabled={loading}
+                          onClick={() => {
+                            setForecastHorizon(d);
+                            loadTickerProjection(data.ticker, d);
+                          }}
+                          className={`px-1.5 py-0.5 rounded text-[10px] font-mono transition-colors ${
+                            (mc.daysAhead || forecastHorizon) === d
+                              ? 'bg-indigo-600 text-white'
+                              : 'text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800'
+                          }`}
+                        >
+                          {d}D
+                        </button>
+                      ))}
+                    </div>
+                  </div>
                   <div className="flex items-center gap-3 flex-wrap font-mono text-[11px] tabular-nums">
                     <span className="text-emerald-400">P95 Bull: {currSym}{mc.targetHigh95.toFixed(priceDecimals)}</span>
                     <span className="text-indigo-300">P50 Median: {currSym}{mc.expectedPriceMedian.toFixed(priceDecimals)}</span>
@@ -1400,7 +1500,7 @@ export const StockSearchScenarioProjection: React.FC<StockSearchScenarioProjecti
                     <div className="flex items-center gap-3 flex-wrap text-zinc-400">
                       <span>Shaded: 5th–95th (outer) · 25th–75th IQR (inner)</span>
                     </div>
-                    <span>Horizon: +30 Trading Days</span>
+                    <span>Horizon: +{mc.daysAhead} Trading Days</span>
                   </div>
                 </div>
               </div>

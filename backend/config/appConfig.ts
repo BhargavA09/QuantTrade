@@ -31,8 +31,19 @@ export const corsConfig: CorsOptions = {
   },
   credentials: true,
   methods: ["GET", "POST", "PUT", "DELETE", "OPTIONS"],
-  allowedHeaders: ["Content-Type", "Authorization", "X-Requested-With", "X-Broker-Session"]
+  allowedHeaders: ["Content-Type", "Authorization", "X-Requested-With"]
 };
+
+export function requireTrustedOrigin(req: any, res: any, next: any) {
+  if (req.method === "GET" || req.method === "HEAD" || req.method === "OPTIONS") {
+    return next();
+  }
+  const origin = req.headers?.origin;
+  if (origin && !isTrustedOrigin(String(origin))) {
+    return res.status(403).json({ error: "Untrusted request origin." });
+  }
+  next();
+}
 
 // Active rate limiter for general public API endpoints
 export const generalLimiter = rateLimit({
@@ -40,10 +51,6 @@ export const generalLimiter = rateLimit({
   max: 600,
   standardHeaders: true,
   legacyHeaders: false,
-  skip: (req) => {
-    const ip = req.ip || req.socket.remoteAddress || "";
-    return ip.includes("127.0.0.1") || ip.includes("::1") || ip === "localhost";
-  },
   message: { error: "Too many requests, please try again shortly." }
 });
 

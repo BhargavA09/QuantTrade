@@ -2,10 +2,11 @@ import { describe, expect, it } from 'vitest';
 import { findNearestRelevantMatch, calculateSimilarity } from './intelligentSearch';
 
 describe('intelligentSearch', () => {
-  it('resolves Boeing typos like boing to BA with bounded 0-100 score', () => {
+  it('surfaces Boeing typo suggestions like boing as did-you-mean without auto-substituting', () => {
     const res = findNearestRelevantMatch('boing', 6);
-    expect(res.resolvedTicker).toBe('BA');
+    expect(res.resolvedTicker).toBe('');
     expect(res.nearestMatches.length).toBeGreaterThan(0);
+    expect(res.nearestMatches.some((m) => m.item.ticker === 'BA')).toBe(true);
     for (const m of res.nearestMatches) {
       expect(m.similarityScore).toBeGreaterThanOrEqual(0);
       expect(m.similarityScore).toBeLessThanOrEqual(100);
@@ -19,8 +20,9 @@ describe('intelligentSearch', () => {
     expect(calculateSimilarity('NVDA', 'NVDA')).toBe(100);
   });
 
-  it('passes through unknown ticker strings cleanly', () => {
+  it('does not auto-substitute unknown ticker strings as a resolved match', () => {
     const res = findNearestRelevantMatch('XYZQ', 5);
-    expect(res.resolvedTicker).toBe('XYZQ');
+    expect(res.resolvedTicker).toBe('');
+    expect(res.exactMatch).toBeNull();
   });
 });

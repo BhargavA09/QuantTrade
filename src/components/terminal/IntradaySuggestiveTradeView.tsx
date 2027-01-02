@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -17,7 +17,6 @@ import {
 } from '../../services/api/marketWideScannerService';
 import { autoScanBotWatchlist } from '../../services/botTraderService';
 import { quantTraderBrain } from '../../services/QuantTraderBrain';
-import { findNearestRelevantMatch } from '../../utils/intelligentSearch';
 import { livePriceStreamService, LivePriceTick } from '../../services/api/livePriceStreamService';
 import { IntradayScanHeader } from './intraday/IntradayScanHeader';
 import { IntradayPickCard } from './intraday/IntradayPickCard';
@@ -67,20 +66,47 @@ export const IntradaySuggestiveTradeView: React.FC<IntradaySuggestiveTradeViewPr
     setTimeout(() => setToastMessage((cur) => (cur === msg ? null : cur)), 4500);
   }, []);
 
+  const scanAbortRef = useRef<AbortController | null>(null);
+
+  const cancelScan = useCallback(() => {
+    if (scanAbortRef.current) {
+      scanAbortRef.current.abort();
+      scanAbortRef.current = null;
+    }
+    setLoading(false);
+    setRefreshing(false);
+    setScanError('Scan cancelled. Click Rescan to try again.');
+  }, []);
+
   const runScan = useCallback(
     async (opts?: { forceRefresh?: boolean }) => {
+      if (scanAbortRef.current) {
+        scanAbortRef.current.abort();
+      }
+      const controller = new AbortController();
+      scanAbortRef.current = controller;
+      const timeoutId = window.setTimeout(() => controller.abort(), 15000);
+
       if (opts?.forceRefresh) setRefreshing(true);
       else setLoading(true);
       setScanError(null);
       try {
-        const res = await fetchMarketWideIntradayPicks({
-          mode: activeMode,
-          limit: 16,
-          excludePopular,
-          minDollarVol: minDollarVolM * 1_000_000,
-          deepVerify: true,
-          refresh: Boolean(opts?.forceRefresh),
-        });
+        const res = await Promise.race([
+          fetchMarketWideIntradayPicks({
+            mode: activeMode,
+            limit: 16,
+            excludePopular,
+            minDollarVol: minDollarVolM * 1_000_000,
+            deepVerify: true,
+            refresh: Boolean(opts?.forceRefresh),
+          }),
+          new Promise<never>((_, reject) => {
+            controller.signal.addEventListener('abort', () => {
+              reject(new DOMException('Scan timed out or was cancelled.', 'AbortError'));
+            }, { once: true });
+          }),
+        ]);
+        if (controller.signal.aborted) return;
         if (!res.success) {
           throw new Error(res.error || 'Market scan failed');
         }
@@ -97,10 +123,20 @@ export const IntradaySuggestiveTradeView: React.FC<IntradaySuggestiveTradeViewPr
           );
         }
       } catch (err: any) {
-        setScanError(err?.message || 'Unable to scan market right now.');
+        if (scanAbortRef.current === controller) {
+          setScanError(
+            err?.name === 'AbortError'
+              ? 'Market scan timed out after 15s (upstream feed busy). Click Retry to rescan.'
+              : err?.message || 'Unable to scan market right now.'
+          );
+        }
       } finally {
-        setLoading(false);
-        setRefreshing(false);
+        window.clearTimeout(timeoutId);
+        if (scanAbortRef.current === controller) {
+          scanAbortRef.current = null;
+          setLoading(false);
+          setRefreshing(false);
+        }
       }
     },
     [activeMode, excludePopular, minDollarVolM, showToast]
@@ -108,6 +144,12 @@ export const IntradaySuggestiveTradeView: React.FC<IntradaySuggestiveTradeViewPr
 
   useEffect(() => {
     void runScan();
+    return () => {
+      if (scanAbortRef.current) {
+        scanAbortRef.current.abort();
+        scanAbortRef.current = null;
+      }
+    };
   }, [runScan]);
 
   useEffect(() => {
@@ -163,9 +205,11 @@ export const IntradaySuggestiveTradeView: React.FC<IntradaySuggestiveTradeViewPr
     }
 
     let cancelled = false;
-    const fuzzy = findNearestRelevantMatch(q, 1);
-    const target = (fuzzy.resolvedTicker || q).trim().toUpperCase();
-    if (!/^[A-Z0-9.\-=^]{1,12}$/.test(target)) return;
+    const target = q;
+    if (!/^[A-Z0-9.\-=^]{1,12}$/.test(target)) {
+      setCustomPick(null);
+      return;
+    }
 
     const timer = setTimeout(async () => {
       setCustomLoading(true);
@@ -183,8 +227,9 @@ export const IntradaySuggestiveTradeView: React.FC<IntradaySuggestiveTradeViewPr
             const stopPct = ((entry - stop) / Math.max(1e-6, entry)) * 100;
             const tp1Pct = ((tp1 - entry) / Math.max(1e-6, entry)) * 100;
             const tp2Pct = ((tp2 - entry) / Math.max(1e-6, entry)) * 100;
-            const wr = Number(json?.empiricalBacktest?.winRatePct ?? 50) / 100;
-            const ev = Number((wr * (0.5 * tp1Pct + 0.5 * tp2Pct) - (1 - wr) * stopPct - 0.14).toFixed(2));
+            const hasMeasuredWr = typeof json?.empiricalBacktest?.winRatePct === 'number' && Number.isFinite(json.empiricalBacktest.winRatePct);
+            const wr = hasMeasuredWr ? Number(json.empiricalBacktest.winRatePct) / 100 : null;
+            const ev = wr !== null ? Number((wr * (0.5 * tp1Pct + 0.5 * tp2Pct) - (1 - wr) * stopPct - 0.14).toFixed(2)) : 0;
             setCustomPick({
               ticker: target,
               name: json.ticker || target,
@@ -224,7 +269,7 @@ export const IntradaySuggestiveTradeView: React.FC<IntradaySuggestiveTradeViewPr
               stopRiskPct: Number(stopPct.toFixed(2)),
               riskRewardRatio: json.riskRewardRatio || '1 : 1.7',
               riskRewardNumeric: (tp2 - entry) / Math.max(1e-6, entry - stop),
-              winProbEstPct: Number((wr * 100).toFixed(1)),
+              winProbEstPct: wr !== null ? Number((wr * 100).toFixed(1)) : 0,
               expectedValuePct: ev,
               roundtripCostPct: 0.14,
               recommendedAllocPct: 5.0,
@@ -471,20 +516,32 @@ export const IntradaySuggestiveTradeView: React.FC<IntradaySuggestiveTradeViewPr
 
       {/* Picks Grid */}
       {loading ? (
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-          {[0, 1, 2, 3].map((idx) => (
-            <div
-              key={idx}
-              className="rounded-2xl bg-zinc-900/60 border border-zinc-800 p-5 space-y-4 animate-pulse"
+        <div className="space-y-3">
+          <div className="flex items-center justify-between px-3 py-2 rounded-xl bg-zinc-900 border border-zinc-800 text-xs font-mono text-zinc-300">
+            <span>Scanning market feeds (15s timeout)…</span>
+            <button
+              type="button"
+              onClick={cancelScan}
+              className="px-3 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-rose-300 border border-zinc-700 font-semibold"
             >
-              <div className="flex justify-between">
-                <div className="h-6 w-32 bg-zinc-800 rounded" />
-                <div className="h-6 w-28 bg-zinc-800 rounded" />
+              Cancel Scan
+            </button>
+          </div>
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+            {[0, 1, 2, 3].map((idx) => (
+              <div
+                key={idx}
+                className="rounded-2xl bg-zinc-900/60 border border-zinc-800 p-5 space-y-4 animate-pulse"
+              >
+                <div className="flex justify-between">
+                  <div className="h-6 w-32 bg-zinc-800 rounded" />
+                  <div className="h-6 w-28 bg-zinc-800 rounded" />
+                </div>
+                <div className="h-24 bg-zinc-950 rounded-xl border border-zinc-800/80" />
+                <div className="h-12 bg-zinc-950/60 rounded-xl" />
               </div>
-              <div className="h-24 bg-zinc-950 rounded-xl border border-zinc-800/80" />
-              <div className="h-12 bg-zinc-950/60 rounded-xl" />
-            </div>
-          ))}
+            ))}
+          </div>
         </div>
       ) : displayedPicks.length === 0 ? (
         <div className="p-12 text-center rounded-2xl bg-zinc-900/60 border border-zinc-800 space-y-2 font-mono">

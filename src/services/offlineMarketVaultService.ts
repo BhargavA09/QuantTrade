@@ -23,6 +23,7 @@ export interface VaultQuote {
   low: number;
   volume: number;
   timestamp: string;
+  currency?: string;
   isOfflineCached: boolean;
   cachedAtMs: number;
 }
@@ -145,7 +146,8 @@ class OfflineMarketVaultService {
         high: data.quote.high,
         low: data.quote.low,
         volume: data.quote.volume,
-        timestamp: data.quote.timestamp || new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+        timestamp: data.quote.timestamp || new Date().toISOString(),
+        currency: (data.quote as any).currency,
         isOfflineCached: false,
         cachedAtMs: Date.now()
       };
@@ -174,13 +176,23 @@ class OfflineMarketVaultService {
     const cleanSym = ticker.toUpperCase();
     try {
       const stored = localStorage.getItem(`${this.STORAGE_PREFIX}quote_${cleanSym}`);
-      if (stored) {
-        const parsed = JSON.parse(stored) as VaultQuote;
-        return {
-          ...parsed,
-          isOfflineCached: !this.networkHealth.isOnline || (Date.now() - parsed.cachedAtMs > 60000)
-        };
+      if (!stored) return null;
+      const parsed = JSON.parse(stored);
+      if (
+        !parsed ||
+        typeof parsed !== 'object' ||
+        typeof parsed.ticker !== 'string' ||
+        !Number.isFinite(parsed.price) ||
+        parsed.price <= 0 ||
+        !Number.isFinite(parsed.cachedAtMs)
+      ) {
+        localStorage.removeItem(`${this.STORAGE_PREFIX}quote_${cleanSym}`);
+        return null;
       }
+      return {
+        ...(parsed as VaultQuote),
+        isOfflineCached: !this.networkHealth.isOnline || (Date.now() - parsed.cachedAtMs > 60000)
+      };
     } catch (e) {
       console.warn("Error reading quote from vault:", e);
     }
@@ -196,9 +208,16 @@ class OfflineMarketVaultService {
     const cleanSym = ticker.toUpperCase();
     try {
       const stored = localStorage.getItem(`${this.STORAGE_PREFIX}bars_${cleanSym}`);
-      if (stored) {
-        return JSON.parse(stored);
+      if (!stored) return null;
+      const parsed = JSON.parse(stored);
+      if (!Array.isArray(parsed)) {
+        localStorage.removeItem(`${this.STORAGE_PREFIX}bars_${cleanSym}`);
+        return null;
       }
+      const validBars = parsed.filter(
+        (b) => b && typeof b === 'object' && Number.isFinite(b.close ?? b.price) && (b.close ?? b.price) > 0
+      );
+      return validBars.length > 0 ? validBars : null;
     } catch (e) {
       console.warn("Error reading bars from vault:", e);
     }

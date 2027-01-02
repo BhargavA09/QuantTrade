@@ -6,10 +6,11 @@
  * 
  * Standards & Cybersecurity Controls:
  *   - Symmetric Cipher: AES-256-GCM (Authenticated Encryption with 128-bit tag)
- *   - Key Derivation Function: PBKDF2 (100,000 iterations, HMAC-SHA-256, 128-bit salt)
+ *   - Key Derivation Function: PBKDF2 (600,000 iterations, HMAC-SHA-256, 128-bit salt)
  *   - Initialization Vector: Cryptographically secure 96-bit random IV per operation
  *   - Zero Plaintext at Rest: Storage only holds AES-256 ciphertext, salt, and IV
- *   - Memory Hygiene: Cryptographic memory purge on lock, tab blur, or inactivity timeout
+ *   - Memory Hygiene: Clears in-memory key references on lock, unload, or inactivity timeout
+ *   - Note: Browser-based storage cannot protect against compromised devices or malicious extensions.
  * =============================================================================
  */
 
@@ -25,6 +26,7 @@ export interface VaultKeyItem {
 
 export interface EncryptedVaultPayload {
   version: number;
+  iterations?: number;
   salt: string; // Base64
   iv: string;   // Base64
   ciphertext: string; // Base64
@@ -59,7 +61,8 @@ export interface PassphraseEntropyResult {
 }
 
 const STORAGE_KEY = 'quant_institutional_security_vault_v1';
-const PBKDF2_ROUNDS = 100000;
+const PBKDF2_ROUNDS_V2 = 600000;
+const LEGACY_PBKDF2_ROUNDS_V1 = 100000;
 
 class SecurityVaultService {
   private inMemoryKeys: Record<string, VaultKeyItem> | null = null;
@@ -189,20 +192,20 @@ class SecurityVaultService {
    * Initializes a brand new encrypted vault
    */
   public async setupVault(masterPassphrase: string, autoLockMinutes: number = 5): Promise<boolean> {
-    if (!masterPassphrase || masterPassphrase.length < 6) {
-      throw new Error('Master passphrase must be at least 6 characters in length');
+    if (!masterPassphrase || masterPassphrase.length < 10) {
+      throw new Error('Master passphrase must be at least 10 characters in length');
     }
 
     const salt = window.crypto.getRandomValues(new Uint8Array(16));
-    const derivedKey = await this.deriveKeyFromPassphrase(masterPassphrase, salt);
-    
+    const derivedKey = await this.deriveKeyFromPassphrase(masterPassphrase, salt, PBKDF2_ROUNDS_V2);
+
     this.currentDerivedKey = derivedKey;
     this.inMemoryKeys = {};
-    this.autoLockMinutes = autoLockMinutes;
+    this.autoLockMinutes = Math.max(1, Math.min(60, Math.round(autoLockMinutes) || 5));
 
-    await this.persistEncrypted(salt, derivedKey, {});
+    await this.persistEncrypted(salt, derivedKey, {}, PBKDF2_ROUNDS_V2);
     this.resetAutoLockTimer();
-    this.logSecurityEvent('VAULT_INIT', 'Institutional AES-256 Vault initialized with PBKDF2 salt derivation', 'INFO');
+    this.logSecurityEvent('VAULT_INIT', 'AES-256-GCM Vault initialized with PBKDF2-SHA256 (600,000 iterations)', 'INFO');
     this.notify();
     return true;
   }
@@ -227,9 +230,14 @@ class SecurityVaultService {
     const iv = this.base64ToBuffer(payload.iv);
     const ciphertext = this.base64ToBuffer(payload.ciphertext);
 
+    const iterations =
+      typeof payload.iterations === 'number' && payload.iterations >= LEGACY_PBKDF2_ROUNDS_V1
+        ? payload.iterations
+        : LEGACY_PBKDF2_ROUNDS_V1;
+
     let derivedKey: CryptoKey;
     try {
-      derivedKey = await this.deriveKeyFromPassphrase(masterPassphrase, new Uint8Array(salt));
+      derivedKey = await this.deriveKeyFromPassphrase(masterPassphrase, new Uint8Array(salt), iterations);
       const decryptedBuffer = await window.crypto.subtle.decrypt(
         { name: 'AES-GCM', iv: new Uint8Array(iv) },
         derivedKey,
@@ -240,8 +248,8 @@ class SecurityVaultService {
       const parsedKeys = JSON.parse(jsonStr);
 
       this.currentDerivedKey = derivedKey;
-      this.inMemoryKeys = parsedKeys;
-      this.autoLockMinutes = payload.autoLockMinutes || 5;
+      this.inMemoryKeys = parsedKeys && typeof parsedKeys === 'object' ? parsedKeys : {};
+      this.autoLockMinutes = Math.max(1, Math.min(60, Number(payload.autoLockMinutes) || 5));
       this.resetAutoLockTimer();
 
       this.logSecurityEvent('VAULT_UNLOCK', 'Vault successfully unlocked into hardware-isolated memory enclave', 'INFO');
@@ -287,10 +295,7 @@ class SecurityVaultService {
     if (this.autoLockTimer) clearTimeout(this.autoLockTimer);
     if (this.countdownTimer) clearInterval(this.countdownTimer);
 
-    if (this.autoLockMinutes <= 0) {
-      this.secondsRemaining = 999999;
-      return;
-    }
+    this.autoLockMinutes = Math.max(1, Math.min(60, Math.round(this.autoLockMinutes) || 5));
 
     this.secondsRemaining = this.autoLockMinutes * 60;
     this.countdownTimer = setInterval(() => {
@@ -384,17 +389,26 @@ class SecurityVaultService {
     if (!this.currentDerivedKey || !this.inMemoryKeys) return;
     const raw = localStorage.getItem(STORAGE_KEY);
     let saltBuffer: Uint8Array;
+    let iterations = PBKDF2_ROUNDS_V2;
     if (raw) {
       const parsed = JSON.parse(raw);
       saltBuffer = new Uint8Array(this.base64ToBuffer(parsed.salt));
+      iterations = typeof parsed.iterations === 'number' && parsed.iterations >= LEGACY_PBKDF2_ROUNDS_V1
+        ? parsed.iterations
+        : LEGACY_PBKDF2_ROUNDS_V1;
     } else {
       saltBuffer = window.crypto.getRandomValues(new Uint8Array(16));
     }
 
-    await this.persistEncrypted(saltBuffer, this.currentDerivedKey, this.inMemoryKeys);
+    await this.persistEncrypted(saltBuffer, this.currentDerivedKey, this.inMemoryKeys, iterations);
   }
 
-  private async persistEncrypted(salt: Uint8Array, key: CryptoKey, keysData: Record<string, VaultKeyItem>): Promise<void> {
+  private async persistEncrypted(
+    salt: Uint8Array,
+    key: CryptoKey,
+    keysData: Record<string, VaultKeyItem>,
+    iterations: number = PBKDF2_ROUNDS_V2
+  ): Promise<void> {
     const iv = window.crypto.getRandomValues(new Uint8Array(12));
     const enc = new TextEncoder();
     const dataBuffer = enc.encode(JSON.stringify(keysData));
@@ -406,7 +420,8 @@ class SecurityVaultService {
     );
 
     const payload: EncryptedVaultPayload = {
-      version: 1,
+      version: iterations >= PBKDF2_ROUNDS_V2 ? 2 : 1,
+      iterations,
       salt: this.bufferToBase64(salt),
       iv: this.bufferToBase64(iv),
       ciphertext: this.bufferToBase64(new Uint8Array(ciphertextBuffer)),
@@ -421,7 +436,11 @@ class SecurityVaultService {
   /**
    * Derives an AES-GCM 256-bit key from passphrase using PBKDF2
    */
-  private async deriveKeyFromPassphrase(passphrase: string, salt: Uint8Array): Promise<CryptoKey> {
+  private async deriveKeyFromPassphrase(
+    passphrase: string,
+    salt: Uint8Array,
+    iterations: number = PBKDF2_ROUNDS_V2
+  ): Promise<CryptoKey> {
     const enc = new TextEncoder();
     const passphraseKey = await window.crypto.subtle.importKey(
       'raw',
@@ -435,7 +454,7 @@ class SecurityVaultService {
       {
         name: 'PBKDF2',
         salt,
-        iterations: PBKDF2_ROUNDS,
+        iterations,
         hash: 'SHA-256'
       },
       passphraseKey,
@@ -461,7 +480,13 @@ class SecurityVaultService {
   public async importEncryptedBackup(jsonStr: string, passphraseToVerify: string): Promise<boolean> {
     try {
       const parsed = JSON.parse(jsonStr);
-      if (!parsed.salt || !parsed.iv || !parsed.ciphertext) {
+      if (
+        !parsed ||
+        typeof parsed !== 'object' ||
+        typeof parsed.salt !== 'string' ||
+        typeof parsed.iv !== 'string' ||
+        typeof parsed.ciphertext !== 'string'
+      ) {
         throw new Error('Invalid vault archive structure.');
       }
       // Save temporarily to test passphrase

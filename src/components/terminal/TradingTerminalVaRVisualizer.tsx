@@ -58,34 +58,60 @@ export const TradingTerminalVaRVisualizer: React.FC<TradingTerminalVaRVisualizer
 
   const svgRef = useRef<SVGSVGElement | null>(null);
 
-  // 1. Calculate actual empirical daily return series for the active ticker
+  // 1. Calculate actual empirical daily return series for the active ticker (no fabricated fallbacks)
   const returnSeries = useMemo(() => {
-    if (!chartBars || chartBars.length < 2) {
-      // Realistic high-fidelity fallback return series if bars are initializing
-      return [
-        0.012, -0.008, 0.024, -0.015, 0.006, 0.031, -0.019, 0.008,
-        -0.012, 0.018, -0.025, 0.014, 0.009, -0.007, 0.022, -0.011,
-        0.015, -0.018, 0.004, -0.006, 0.019, -0.014
-      ];
+    if (!chartBars || chartBars.length < 4) {
+      return [];
     }
 
     const returns: number[] = [];
     for (let i = 1; i < chartBars.length; i++) {
-      const prevPrice = chartBars[i - 1].price || chartBars[i - 1].close || currentPrice;
-      const currPrice = chartBars[i].price || chartBars[i].close || currentPrice;
-      if (prevPrice > 0) {
+      const prevPrice = chartBars[i - 1].price || chartBars[i - 1].close || 0;
+      const currPrice = chartBars[i].price || chartBars[i].close || 0;
+      if (prevPrice > 0 && currPrice > 0) {
         const ret = (currPrice - prevPrice) / prevPrice;
-        if (!isNaN(ret) && isFinite(ret)) {
+        if (Number.isFinite(ret)) {
           returns.push(ret);
         }
       }
     }
 
-    return returns.length >= 3 ? returns : [0.01, -0.01, 0.015, -0.012, 0.008, -0.009];
-  }, [chartBars, currentPrice]);
+    return returns.length >= 3 ? returns : [];
+  }, [chartBars]);
+
+  const hasSufficientData = returnSeries.length >= 3 && currentPrice > 0;
 
   // 2. Compute statistical moments and downside risk metrics
   const stats = useMemo(() => {
+    if (!hasSufficientData) {
+      return {
+        n: returnSeries.length,
+        mean: 0,
+        stdDev: 0,
+        annualizedVol: 0,
+        skewness: 0,
+        excessKurtosis: 0,
+        zNormal: confidenceLevel === 0.95 ? 1.64485 : 2.32635,
+        zCF: confidenceLevel === 0.95 ? 1.64485 : 2.32635,
+        parametricVaRPct: 0,
+        modifiedVaRPct: 0,
+        empiricalVaRPct: 0,
+        activeVaRPct: 0,
+        cVaRPct: 0,
+        cvarIsApprox: true,
+        positionCapital: 0,
+        positionDollarVaR: 0,
+        positionDollarCVaR: 0,
+        portfolioDollarVaR: 0,
+        annualizedDownsideVol: 0,
+        sortinoRatio: 0,
+        maxDdPct: 0,
+        actualStop: 0,
+        stopDistancePct: 0,
+        stopLossCoverage: 0
+      };
+    }
+
     const n = returnSeries.length;
     const mean = returnSeries.reduce((acc, r) => acc + r, 0) / n;
 
@@ -138,7 +164,8 @@ export const TradingTerminalVaRVisualizer: React.FC<TradingTerminalVaRVisualizer
     // Expected Shortfall (CVaR / Conditional VaR): average loss when tail risk exceeds VaR cutoff
     const tailCutoffReturn = -(activeVaRPct / horizonScale);
     const tailLosses = sortedReturns.filter(r => r <= tailCutoffReturn);
-    const cVaRPct = tailLosses.length > 0
+    const cvarIsApprox = tailLosses.length === 0;
+    const cVaRPct = !cvarIsApprox
       ? Math.abs(tailLosses.reduce((a, b) => a + b, 0) / tailLosses.length) * horizonScale
       : activeVaRPct * 1.32;
 
@@ -192,22 +219,23 @@ export const TradingTerminalVaRVisualizer: React.FC<TradingTerminalVaRVisualizer
       empiricalVaRPct: empiricalVaRPct * 100,
       activeVaRPct: activeVaRPct * 100,
       cVaRPct: cVaRPct * 100,
+      cvarIsApprox,
       positionCapital,
       positionDollarVaR,
       positionDollarCVaR,
       portfolioDollarVaR,
       annualizedDownsideVol,
       sortinoRatio,
-      maxDdPct: Math.max(1.8, maxDdPct),
+      maxDdPct,
       actualStop,
       stopDistancePct,
       stopLossCoverage
     };
-  }, [returnSeries, confidenceLevel, horizonDays, methodology, currentPrice, suggestedShares, portfolioCapital, kellyAllocationPct, suggestedStopLoss, chartBars]);
+  }, [hasSufficientData, returnSeries, confidenceLevel, horizonDays, methodology, currentPrice, suggestedShares, portfolioCapital, kellyAllocationPct, suggestedStopLoss, chartBars]);
 
   // 3. D3.js: Render Interactive Value-at-Risk Distribution Curve
   useEffect(() => {
-    if (!svgRef.current) return;
+    if (!svgRef.current || !hasSufficientData || stats.stdDev <= 0) return;
 
     const svg = d3.select(svgRef.current);
     svg.selectAll('*').remove();
@@ -439,7 +467,21 @@ export const TradingTerminalVaRVisualizer: React.FC<TradingTerminalVaRVisualizer
         setHoveredPoint(null);
       });
 
-  }, [stats, confidenceLevel, horizonDays, methodology]);
+  }, [hasSufficientData, stats, confidenceLevel, horizonDays, methodology]);
+
+  if (!hasSufficientData) {
+    return (
+      <div className="rounded-2xl bg-zinc-900/70 border border-zinc-800 p-6 text-center space-y-2 shadow-xl">
+        <div className="flex items-center justify-center gap-2 text-amber-400">
+          <AlertTriangle className="w-4 h-4" />
+          <h3 className="text-sm font-bold text-white">Value at Risk (VaR) — Insufficient Historical Data</h3>
+        </div>
+        <p className="text-xs text-zinc-400 max-w-lg mx-auto">
+          At least 4 verified historical price bars and a valid positive spot price are required to compute VaR and Expected Shortfall for <strong className="text-zinc-200">{ticker}</strong>. No synthetic fallback returns are used.
+        </p>
+      </div>
+    );
+  }
 
   return (
     <div className="rounded-2xl bg-zinc-900/70 border border-zinc-800 p-5 space-y-4 shadow-xl">
@@ -556,13 +598,13 @@ export const TradingTerminalVaRVisualizer: React.FC<TradingTerminalVaRVisualizer
 
         <div className="p-2.5 rounded-xl bg-zinc-950/70 border border-zinc-800/80">
           <span className="text-[10px] uppercase font-bold text-zinc-500 block mb-0.5">
-            Expected Shortfall (CVaR)
+            {horizonDays}D Expected Shortfall (CVaR)
           </span>
           <div className="text-base font-black text-rose-300 font-mono">
             -{stats.cVaRPct.toFixed(2)}%
           </div>
           <span className="text-[10px] text-zinc-400 block font-mono">
-            -${stats.positionDollarCVaR.toLocaleString(undefined, { maximumFractionDigits: 0 })} tail mean
+            -${stats.positionDollarCVaR.toLocaleString(undefined, { maximumFractionDigits: 0 })} {stats.cvarIsApprox ? '(parametric est.)' : 'tail mean'}
           </span>
         </div>
 

@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect, useCallback, useRef } from 'react';
+import React, { useState, useMemo, useEffect, useCallback, useRef, Suspense, lazy } from 'react';
 import { 
   ResponsiveContainer, 
   ComposedChart, 
@@ -70,29 +70,34 @@ import {
 } from '../../services/api/analysisService';
 import { offlineMarketVaultService } from '../../services/offlineMarketVaultService';
 import { livePriceStreamService, LivePriceTick } from '../../services/api/livePriceStreamService';
-import OptionsSimulation from '../OptionsSimulation';
-import { TimeVolMomentumOptionsEngine } from '../quant/TimeVolMomentumOptionsEngine';
-import { StockSearchScenarioProjection } from './StockSearchScenarioProjection';
-import { TradingTerminalVaRVisualizer } from './TradingTerminalVaRVisualizer';
-import { TradingTerminalDeltaGammaGauge } from './TradingTerminalDeltaGammaGauge';
-import { MultiLegOptionsStrategyBuilder } from './MultiLegOptionsStrategyBuilder';
-import { MarketMicrostructureVolumeProfile } from './MarketMicrostructureVolumeProfile';
-import { MacroStressTestingEngine } from './MacroStressTestingEngine';
-import { InstitutionalRiskTearSheet } from './InstitutionalRiskTearSheet';
-import { TechnicalPatternScannerUtility } from './TechnicalPatternScannerUtility';
-import { MarketSentimentHeatmap } from './MarketSentimentHeatmap';
-import { MarketSentimentGauge } from './MarketSentimentGauge';
-import { StrategyBacktestingModule } from './StrategyBacktestingModule';
-import { VolumeLensOrderFlowView } from './VolumeLensOrderFlowView';
-import { FourierSignalFilteringChart } from './FourierSignalFilteringChart';
-import { LondonStrategicEdgeView } from './LondonStrategicEdgeView';
-import { IntradaySuggestiveTradeView } from './IntradaySuggestiveTradeView';
+import { rateLimitBus } from '../../services/api/rateLimitBus';
+
+const OptionsSimulation = lazy(() => import('../OptionsSimulation'));
+const TimeVolMomentumOptionsEngine = lazy(() => import('../quant/TimeVolMomentumOptionsEngine').then(m => ({ default: m.TimeVolMomentumOptionsEngine })));
+const StockSearchScenarioProjection = lazy(() => import('./StockSearchScenarioProjection').then(m => ({ default: m.StockSearchScenarioProjection })));
+const TradingTerminalVaRVisualizer = lazy(() => import('./TradingTerminalVaRVisualizer').then(m => ({ default: m.TradingTerminalVaRVisualizer })));
+const TradingTerminalDeltaGammaGauge = lazy(() => import('./TradingTerminalDeltaGammaGauge').then(m => ({ default: m.TradingTerminalDeltaGammaGauge })));
+const MultiLegOptionsStrategyBuilder = lazy(() => import('./MultiLegOptionsStrategyBuilder').then(m => ({ default: m.MultiLegOptionsStrategyBuilder })));
+const MarketMicrostructureVolumeProfile = lazy(() => import('./MarketMicrostructureVolumeProfile').then(m => ({ default: m.MarketMicrostructureVolumeProfile })));
+const MacroStressTestingEngine = lazy(() => import('./MacroStressTestingEngine').then(m => ({ default: m.MacroStressTestingEngine })));
+const InstitutionalRiskTearSheet = lazy(() => import('./InstitutionalRiskTearSheet').then(m => ({ default: m.InstitutionalRiskTearSheet })));
+const TechnicalPatternScannerUtility = lazy(() => import('./TechnicalPatternScannerUtility').then(m => ({ default: m.TechnicalPatternScannerUtility })));
+const MarketSentimentHeatmap = lazy(() => import('./MarketSentimentHeatmap').then(m => ({ default: m.MarketSentimentHeatmap })));
+const MarketSentimentGauge = lazy(() => import('./MarketSentimentGauge').then(m => ({ default: m.MarketSentimentGauge })));
+const StrategyBacktestingModule = lazy(() => import('./StrategyBacktestingModule').then(m => ({ default: m.StrategyBacktestingModule })));
+const VolumeLensOrderFlowView = lazy(() => import('./VolumeLensOrderFlowView').then(m => ({ default: m.VolumeLensOrderFlowView })));
+const FourierSignalFilteringChart = lazy(() => import('./FourierSignalFilteringChart').then(m => ({ default: m.FourierSignalFilteringChart })));
+const LondonStrategicEdgeView = lazy(() => import('./LondonStrategicEdgeView').then(m => ({ default: m.LondonStrategicEdgeView })));
+const IntradaySuggestiveTradeView = lazy(() => import('./IntradaySuggestiveTradeView').then(m => ({ default: m.IntradaySuggestiveTradeView })));
 import { detectAutomatedPatterns } from '../../utils/patternRecognition';
 import { computeHighFrequencyAnalysis, HighFrequencyMetrics } from '../../services/api/signalProcessing';
 import { findNearestRelevantMatch } from '../../utils/intelligentSearch';
 import { searchTicker } from '../../services/api/marketService';
 import { resolveTickerSymbol } from '../../services/api/symbols';
 import { fetchIntelligentSearch } from '../../utils/searchCache';
+import { resolveCurrencyDisplay, formatMarketPrice } from '../../utils/currencyFormat';
+import { computeMarketWeather } from '../../utils/marketWeather';
+import { MarketWeatherPanel } from './MarketWeatherPanel';
 
 interface TradingTerminalViewProps {
   selectedTicker: string;
@@ -155,8 +160,10 @@ export const TradingTerminalView: React.FC<TradingTerminalViewProps> = ({
   const [showChartPatterns, setShowChartPatterns] = useState<boolean>(false);
   const [showChartSentimentHeatmap, setShowChartSentimentHeatmap] = useState<boolean>(false);
   const [showChartBacktest, setShowChartBacktest] = useState<boolean>(false);
-  const [showFourierFilter, setShowFourierFilter] = useState<boolean>(true);
-  const [showSentimentGauge, setShowSentimentGauge] = useState<boolean>(true);
+  const [showFourierFilter, setShowFourierFilter] = useState<boolean>(false);
+  const [showSentimentGauge, setShowSentimentGauge] = useState<boolean>(false);
+  const [showDeltaGammaPanel, setShowDeltaGammaPanel] = useState<boolean>(false);
+  const [isLoadingNews, setIsLoadingNews] = useState<boolean>(false);
 
   // Chart state & Indicator toggles
   const [showIndicators, setShowIndicators] = useState({
@@ -182,8 +189,8 @@ export const TradingTerminalView: React.FC<TradingTerminalViewProps> = ({
   // Continuous Data Correction Engine State
   const [correctionReport, setCorrectionReport] = useState<ContinuousCorrectionReport | null>(null);
   const [isCorrectingLive, setIsCorrectingLive] = useState<boolean>(false);
-  const [autoSyncSec, setAutoSyncSec] = useState<number>(3); // 1s, 3s, 5s, 10s, 0 (paused)
-  const [syncCountdown, setSyncCountdown] = useState<number>(3);
+  const [autoSyncSec, setAutoSyncSec] = useState<number>(0); // 0 = paused on cold load; user opts in
+  const [syncCountdown, setSyncCountdown] = useState<number>(0);
   const [correctionHistory, setCorrectionHistory] = useState<Array<{
     time: string;
     correctedPrice: number;
@@ -212,11 +219,11 @@ export const TradingTerminalView: React.FC<TradingTerminalViewProps> = ({
   const [streamingPriceTick, setStreamingPriceTick] = useState<LivePriceTick | null>(null);
   const [priceFlash, setPriceFlash] = useState<'UP' | 'DOWN' | null>(null);
   const [streamStatus, setStreamStatus] = useState({
-    connected: true,
-    activeTickersCount: 9,
-    avgLatencyMs: 38,
-    lastTickTime: 'Live Streaming',
-    sourceCount: 3
+    connected: false,
+    activeTickersCount: 0,
+    avgLatencyMs: 0,
+    lastTickTime: 'Paused',
+    sourceCount: 0
   });
 
   useEffect(() => {
@@ -284,9 +291,7 @@ export const TradingTerminalView: React.FC<TradingTerminalViewProps> = ({
       if (reqId !== correctionReqRef.current) return;
       const resolvedSym = (rep?.ticker || cleanTarget).toUpperCase();
       if (rep && rep.success && Number(rep.correctedPrice) > 0) {
-        if (resolvedSym !== cleanTarget && cleanTarget === activeTickerRef.current) {
-          onSelectTicker(resolvedSym);
-        }
+        if (resolvedSym !== cleanTarget) return;
         setCorrectionReport({ ...rep, ticker: resolvedSym });
         setLastLiveSyncTime(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }));
         setCorrectionHistory(prev => {
@@ -310,61 +315,108 @@ export const TradingTerminalView: React.FC<TradingTerminalViewProps> = ({
     }
   }, [onSelectTicker]);
 
-  // Fetch real-time live market quote, historical candles, and live news wires (sequence-guarded)
+  // On-demand news loader (deferred off cold load to stay within single-request startup budget)
+  const loadNewsForTicker = useCallback(async (ticker: string) => {
+    const cleanTarget = ticker.trim().toUpperCase();
+    setIsLoadingNews(true);
+    try {
+      const newsData = await fetchLiveMarketNews(cleanTarget);
+      if (activeTickerRef.current === cleanTarget) {
+        setLiveNews(Array.isArray(newsData) ? newsData : []);
+      }
+    } catch {
+      // keep empty state honestly
+    } finally {
+      setIsLoadingNews(false);
+    }
+  }, []);
+
+  // Fetch single primary live asset payload (quote + OHLCV bars in ONE request).
+  // News, global quotes radar, and continuous correction are deferred until requested.
   const loadLiveFeed = useCallback(async (ticker: string) => {
     const cleanTarget = ticker.trim().toUpperCase();
     const reqId = ++liveFeedReqRef.current;
     setIsLoadingLive(true);
     setLiveLoadError(null);
     try {
-      // 1. Fetch real live candles & spot quote from backend
       const assetData = await fetchLiveAssetData(cleanTarget);
       if (reqId !== liveFeedReqRef.current) return;
       if (assetData && Number(assetData.quote?.currentPrice) > 0 && assetData.dataMode !== 'UNAVAILABLE') {
         const resolvedSym = (assetData.ticker || assetData.quote?.ticker || cleanTarget).toUpperCase();
-        setLiveAssetData({ ...assetData, ticker: resolvedSym });
-        if (resolvedSym !== cleanTarget && cleanTarget === activeTickerRef.current) {
-          onSelectTicker(resolvedSym);
+        if (resolvedSym !== cleanTarget) {
+          setLiveAssetData(null);
+          setLiveLoadError(`Feed mismatch rejected for ${cleanTarget} (returned ${resolvedSym}).`);
+          setLastLiveSyncTime('Unavailable');
+          return;
         }
+        setLiveAssetData({ ...assetData, ticker: resolvedSym });
         setLastLiveSyncTime(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }));
       } else {
-        setLiveAssetData(null);
-        setLiveLoadError(`Live price feed unavailable for ${cleanTarget}. No mock or previous-ticker price was substituted.`);
-        setLastLiveSyncTime('Unavailable');
-      }
-
-      // 2. Fetch real live news headlines for ticker from live RSS wires
-      const newsData = await fetchLiveMarketNews(cleanTarget);
-      if (reqId !== liveFeedReqRef.current) return;
-      setLiveNews(Array.isArray(newsData) ? newsData : []);
-
-      // 3. Fetch global live quotes map for the global commodities radar
-      const quotesData = await fetchGlobalLiveQuotes();
-      if (reqId !== liveFeedReqRef.current) return;
-      if (quotesData && Object.keys(quotesData).length > 0) {
-        setLiveQuotesMap(prev => ({ ...prev, ...quotesData }));
+        const cachedFallback = offlineMarketVaultService.getLiveAssetDataFallback(cleanTarget);
+        if (cachedFallback) {
+          setLiveAssetData({ ...cachedFallback, dataMode: 'CACHED', isLiveMarketData: false } as any);
+          setLiveLoadError(`Live feed unavailable for ${cleanTarget}. Showing cached browser snapshot.`);
+          setLastLiveSyncTime('Cached');
+        } else {
+          setLiveAssetData(null);
+          setLiveLoadError(`Live price feed unavailable for ${cleanTarget}. No mock or previous-ticker price was substituted.`);
+          setLastLiveSyncTime('Unavailable');
+        }
       }
     } catch (e: any) {
       console.warn('Error loading live market data:', e);
       if (reqId === liveFeedReqRef.current) {
-        setLiveLoadError(e?.message || `Live price feed unavailable for ${cleanTarget}.`);
-        setLastLiveSyncTime('Unavailable');
+        const cachedFallback = offlineMarketVaultService.getLiveAssetDataFallback(cleanTarget);
+        if (cachedFallback) {
+          setLiveAssetData({ ...cachedFallback, dataMode: 'CACHED', isLiveMarketData: false } as any);
+          setLiveLoadError(
+            e?.status === 429
+              ? `Rate limit reached (HTTP 429) for ${cleanTarget}. Showing cached browser snapshot — click Retry when ready.`
+              : `Live feed unavailable for ${cleanTarget}. Showing cached browser snapshot.`
+          );
+          setLastLiveSyncTime('Cached');
+        } else {
+          setLiveLoadError(e?.message || `Live price feed unavailable for ${cleanTarget}.`);
+          setLastLiveSyncTime('Unavailable');
+        }
       }
     } finally {
       if (reqId === liveFeedReqRef.current) {
         setIsLoadingLive(false);
       }
     }
-  }, [onSelectTicker]);
+  }, []);
 
-  // Clear previous ticker state immediately & fetch fresh data on ticker change
+  // Respond to manual user Retry triggered from Offline/429 banner
+  useEffect(() => {
+    return rateLimitBus.onUserRetry(() => {
+      const sym = activeTickerRef.current;
+      if (/^[A-Z0-9.\-=^]{1,20}$/.test(sym)) {
+        loadLiveFeed(sym);
+      }
+    });
+  }, [loadLiveFeed]);
+
+  // Load global quotes / continuous correction lazily when user opens those sub-tabs
+  useEffect(() => {
+    if (activeSubTab === 'global_radar' && Object.keys(liveQuotesMap).length === 0) {
+      fetchGlobalLiveQuotes()
+        .then((quotesData) => {
+          if (quotesData && Object.keys(quotesData).length > 0) {
+            setLiveQuotesMap(prev => ({ ...prev, ...quotesData }));
+          }
+        })
+        .catch(() => {});
+    }
+    if (activeSubTab === 'correction' && !correctionReport && !isCorrectingLive) {
+      loadContinuousCorrection(selectedTicker);
+    }
+  }, [activeSubTab, selectedTicker, correctionReport, isCorrectingLive, loadContinuousCorrection, liveQuotesMap]);
+
+  // Clear previous ticker state immediately & fetch fresh data (1 request max on cold load)
   useEffect(() => {
     const cleanSym = selectedTicker.trim().toUpperCase();
-    const resolved = resolveTickerSymbol(cleanSym);
-    if (resolved && resolved !== cleanSym && !/\s/.test(resolved)) {
-      onSelectTicker(resolved);
-      return;
-    }
+    const isValidSyntax = /^[A-Z0-9.\-=^]{1,20}$/.test(cleanSym);
 
     setLiveAssetData(prev => (prev?.ticker?.toUpperCase() === cleanSym ? prev : null));
     setCorrectionReport(prev => (prev?.ticker?.toUpperCase() === cleanSym ? prev : null));
@@ -372,22 +424,29 @@ export const TradingTerminalView: React.FC<TradingTerminalViewProps> = ({
     setLiveLoadError(null);
     setCorrectionHistory([]);
     setLiveNews([]);
+
+    if (!isValidSyntax) {
+      setLiveLoadError(`Invalid ticker format: "${cleanSym.slice(0, 24)}". Enter a valid symbol (e.g. AAPL, SHOP.TO, SHEL.L).`);
+      setLastLiveSyncTime('Unavailable');
+      return;
+    }
+
     setLastLiveSyncTime('Syncing…');
-
     loadLiveFeed(cleanSym);
-    loadContinuousCorrection(cleanSym);
-  }, [selectedTicker, loadLiveFeed, loadContinuousCorrection, onSelectTicker]);
+  }, [selectedTicker, loadLiveFeed]);
 
-  // Continuous streaming loop with user-controlled frequency
+  // Continuous streaming loop with user-controlled frequency (paused when tab is hidden)
   useEffect(() => {
     if (autoSyncSec <= 0) return;
-    setSyncCountdown(autoSyncSec);
+    const effectiveInterval = Math.max(5, autoSyncSec);
+    setSyncCountdown(effectiveInterval);
 
     const timer = setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
       setSyncCountdown(prev => {
         if (prev <= 1) {
           loadContinuousCorrection(selectedTicker);
-          return autoSyncSec;
+          return effectiveInterval;
         }
         return prev - 1;
       });
@@ -543,16 +602,10 @@ export const TradingTerminalView: React.FC<TradingTerminalViewProps> = ({
     };
   }, [selectedTicker, liveAssetData, correctionReport, globalUniverse, streamingPriceTick, liveQuotesMap, networkHealth.isOnline]);
 
-  // Currency symbol resolution based on international exchange ticker notation
-  const getCurrencySymbol = useCallback((ticker: string): string => {
-    if (ticker.endsWith('.TO') || ticker.endsWith('.V')) return 'C$';
-    if (ticker.endsWith('.L')) return '£';
-    if (ticker.endsWith('.AS') || ticker.endsWith('.PA') || ticker.endsWith('.DE')) return '€';
-    if (ticker.endsWith('.T')) return '¥';
-    if (ticker.endsWith('.HK')) return 'HK$';
-    if (ticker.endsWith('.AX')) return 'A$';
-    if (ticker.endsWith('.NS')) return '₹';
-    return '$';
+  // Currency symbol/unit resolution preserving LSE pence (GBp/GBX) vs GBP pounds (£)
+  const getCurrencySymbol = useCallback((ticker: string, currency?: string): string => {
+    const info = resolveCurrencyDisplay(ticker, currency);
+    return info.symbol || `${info.code} `;
   }, []);
 
   // Expanded regional quick-switch ticker universe
@@ -880,6 +933,33 @@ export const TradingTerminalView: React.FC<TradingTerminalViewProps> = ({
     return detectAutomatedPatterns(chartBars);
   }, [chartBars]);
 
+  // Transparent Market Weather / Regime synthesis from existing terminal state (no new feeds or placeholders)
+  const marketWeather = useMemo(() => {
+    const newsScores = liveNews
+      .map((item) => item?.sentiment_score)
+      .filter((s): s is number => typeof s === 'number' && Number.isFinite(s));
+    const topPattern = detectedChartPatterns[0];
+    return computeMarketWeather({
+      ticker: stockMeta.ticker,
+      currentPrice,
+      changePercent: stockMeta.changePercent,
+      quoteVolume: stockMeta.volume,
+      bars: chartBars,
+      hasHistoricalCandles,
+      kalmanTrendDrift: currentPrice > 0 ? quantSignal.kalmanTrendDrift : null,
+      // Intentionally omit hardcoded GARCH fallback so Volatility reflects real historical OHLCV bars only
+      garchVolatilityRisk: null,
+      signalConfidence: currentPrice > 0 ? quantSignal.confidence : null,
+      signalIsBullish: currentPrice > 0 ? quantSignal.isBullish : null,
+      detectedPatternBias: topPattern?.bias ?? null,
+      detectedPatternName: topPattern?.name ?? null,
+      detectedPatternConfidence: topPattern?.confidence ?? null,
+      newsSentimentScores: newsScores.length > 0 ? newsScores : null,
+      dataMode: stockMeta.dataMode,
+      sourceLabel: stockMeta.sourceLabel
+    });
+  }, [stockMeta, currentPrice, chartBars, hasHistoricalCandles, quantSignal, detectedChartPatterns, liveNews]);
+
   // Strategy for inspected global market asset in the Global Radar sub-tab
   const inspectedAssetData = useMemo(() => {
     const item = globalUniverse.find(g => g.ticker === inspectedGlobalAsset) || globalUniverse[0];
@@ -1019,6 +1099,11 @@ export const TradingTerminalView: React.FC<TradingTerminalViewProps> = ({
 
   // Execute Theoretical Paper Simulation Order (no brokerage connection)
   const handleExecute = async (type: 'LONG' | 'SHORT') => {
+    if (!Number.isFinite(currentPrice) || currentPrice <= 0 || stockMeta.dataMode === 'UNAVAILABLE') {
+      setTradeMessage(`Paper ${type} blocked: no validated price available for ${selectedTicker}.`);
+      setTimeout(() => setTradeMessage(null), 5000);
+      return;
+    }
 
     const trade = quantTraderBrain.executeOrder(
       selectedTicker,
@@ -1026,7 +1111,7 @@ export const TradingTerminalView: React.FC<TradingTerminalViewProps> = ({
       currentPrice,
       quantSignal.setupName
     );
-    setTradeMessage(`Paper ${type} ${trade.quantity} units of ${selectedTicker} @ $${trade.entryPrice.toFixed(2)} (Half-Kelly: ${(trade.kellyFraction * 100).toFixed(1)}%)`);
+    setTradeMessage(`SIMULATED PAPER ${type} ${trade.quantity} units of ${selectedTicker} @ ${formatMarketPrice(trade.entryPrice, selectedTicker, stockMeta.currency)} (no real order placed)`);
     setTimeout(() => setTradeMessage(null), 5000);
   };
 
@@ -1366,23 +1451,19 @@ export const TradingTerminalView: React.FC<TradingTerminalViewProps> = ({
                 setIsSearchOpen(true);
               }}
               onFocus={() => setIsSearchOpen(true)}
-              onKeyDown={async (e) => {
+              onKeyDown={(e) => {
                 if (e.key === 'Enter' && searchQuery.trim()) {
                   const raw = searchQuery.trim();
                   const upper = raw.toUpperCase();
-                  const preferredRemote = remoteSearchResults.find((it) =>
-                    ['EQUITY', 'ETF', 'INDEX', 'CRYPTOCURRENCY'].includes(String(it?.quoteType || 'EQUITY').toUpperCase())
-                  ) || remoteSearchResults[0];
-                  const localResolved = resolveTickerSymbol(raw);
-                  let target = (preferredRemote?.symbol || preferredRemote?.ticker || '').toUpperCase();
-                  if (!target && localResolved !== upper) {
-                    target = localResolved;
-                  }
-                  if (!target) {
-                    target = (await searchTicker(raw)) || localResolved || upper;
-                  }
+                  const localExact = resolveTickerSymbol(raw);
+                  // Never auto-substitute a fuzzy match on submit — only accept exact symbol/known exact alias
+                  const target = (localExact && /^[A-Z0-9.\-=^]{1,20}$/.test(localExact))
+                    ? localExact
+                    : upper;
                   onSelectTicker(target);
-                  livePriceStreamService.setPrimaryTicker(target);
+                  if (/^[A-Z0-9.\-=^]{1,20}$/.test(target)) {
+                    livePriceStreamService.setPrimaryTicker(target);
+                  }
                   setActiveSubTab('projection');
                   setIsSearchOpen(false);
                   setSearchQuery('');
@@ -1392,23 +1473,18 @@ export const TradingTerminalView: React.FC<TradingTerminalViewProps> = ({
               className="w-full min-h-[38px] bg-zinc-950 border border-zinc-800 rounded-xl pl-9 pr-20 py-1.5 text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-emerald-500 transition-colors font-mono"
             />
             <button
-              onClick={async () => {
+              onClick={() => {
                 if (searchQuery.trim()) {
                   const raw = searchQuery.trim();
                   const upper = raw.toUpperCase();
-                  const preferredRemote = remoteSearchResults.find((it) =>
-                    ['EQUITY', 'ETF', 'INDEX', 'CRYPTOCURRENCY'].includes(String(it?.quoteType || 'EQUITY').toUpperCase())
-                  ) || remoteSearchResults[0];
-                  const localResolved = resolveTickerSymbol(raw);
-                  let target = (preferredRemote?.symbol || preferredRemote?.ticker || '').toUpperCase();
-                  if (!target && localResolved !== upper) {
-                    target = localResolved;
-                  }
-                  if (!target) {
-                    target = (await searchTicker(raw)) || localResolved || upper;
-                  }
+                  const localExact = resolveTickerSymbol(raw);
+                  const target = (localExact && /^[A-Z0-9.\-=^]{1,20}$/.test(localExact))
+                    ? localExact
+                    : upper;
                   onSelectTicker(target);
-                  livePriceStreamService.setPrimaryTicker(target);
+                  if (/^[A-Z0-9.\-=^]{1,20}$/.test(target)) {
+                    livePriceStreamService.setPrimaryTicker(target);
+                  }
                   setActiveSubTab('projection');
                   setIsSearchOpen(false);
                   setSearchQuery('');
@@ -1508,21 +1584,17 @@ export const TradingTerminalView: React.FC<TradingTerminalViewProps> = ({
               })}
               
               <div 
-                onClick={async () => {
+                onClick={() => {
                   const raw = searchQuery.trim();
                   const upper = raw.toUpperCase();
-                  const preferredRemote = remoteSearchResults.find((it) =>
-                    ['EQUITY', 'ETF', 'INDEX', 'CRYPTOCURRENCY'].includes(String(it?.quoteType || 'EQUITY').toUpperCase())
-                  ) || remoteSearchResults[0];
-                  const localResolved = resolveTickerSymbol(raw);
-                  const target =
-                    (preferredRemote?.symbol || preferredRemote?.ticker || '').toUpperCase() ||
-                    (localResolved !== upper ? localResolved : '') ||
-                    (await searchTicker(raw)) ||
-                    localResolved ||
-                    upper;
+                  const localExact = resolveTickerSymbol(raw);
+                  const target = (localExact && /^[A-Z0-9.\-=^]{1,20}$/.test(localExact))
+                    ? localExact
+                    : upper;
                   onSelectTicker(target);
-                  livePriceStreamService.setPrimaryTicker(target);
+                  if (/^[A-Z0-9.\-=^]{1,20}$/.test(target)) {
+                    livePriceStreamService.setPrimaryTicker(target);
+                  }
                   setActiveSubTab('projection');
                   setIsSearchOpen(false);
                   setSearchQuery('');
@@ -1572,11 +1644,21 @@ export const TradingTerminalView: React.FC<TradingTerminalViewProps> = ({
 
           {/* Clean single-line stream telemetry */}
           <div className="flex items-center gap-2 text-[11px] font-mono tabular-nums text-zinc-400 shrink-0 whitespace-nowrap">
-            <span className="text-emerald-400 font-medium">
-              {streamStatus.sourceCount} free feeds synced
+            <span className={streamStatus.connected && stockMeta.dataMode === 'LIVE' ? 'text-emerald-400 font-medium' : 'text-amber-400 font-medium'}>
+              {streamStatus.connected && stockMeta.dataMode === 'LIVE'
+                ? `${Math.max(1, streamStatus.sourceCount)} live feed${streamStatus.sourceCount === 1 ? '' : 's'} active`
+                : stockMeta.dataMode === 'CACHED'
+                  ? 'Cached snapshot'
+                  : stockMeta.dataMode === 'STALE'
+                    ? 'Stale feed'
+                    : 'Stream idle / unavailable'}
             </span>
-            <span aria-hidden="true">·</span>
-            <span>{streamStatus.avgLatencyMs}ms</span>
+            {streamStatus.avgLatencyMs > 0 && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span>{streamStatus.avgLatencyMs}ms</span>
+              </>
+            )}
           </div>
         </div>
 
@@ -1634,7 +1716,7 @@ export const TradingTerminalView: React.FC<TradingTerminalViewProps> = ({
             }`}>
               <span className="text-xl font-bold text-white">
                 {currentPrice > 0
-                  ? `${getCurrencySymbol(stockMeta.ticker)}${currentPrice.toFixed(currentPrice < 5 ? 3 : 2)}`
+                  ? formatMarketPrice(currentPrice, stockMeta.ticker, stockMeta.currency)
                   : isLoadingLive
                     ? 'Syncing…'
                     : 'Unavailable'}
@@ -1819,6 +1901,9 @@ export const TradingTerminalView: React.FC<TradingTerminalViewProps> = ({
       {/* ========================================================================= */}
       {activeSubTab === 'chart' && (
         <div className="space-y-6 w-full min-w-0">
+          {/* Market Weather / Regime Conditions Board */}
+          <MarketWeatherPanel weather={marketWeather} />
+
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
             {/* Left 8 Cols: Real Live Technical Chart */}
             <div className="lg:col-span-8 min-w-0 rounded-2xl bg-zinc-900/60 border border-zinc-800 p-4 sm:p-5 space-y-4 shadow-xl">
@@ -2152,16 +2237,20 @@ export const TradingTerminalView: React.FC<TradingTerminalViewProps> = ({
                 <div className="grid grid-cols-2 gap-2">
                   <button
                     type="button"
+                    disabled={currentPrice <= 0 || stockMeta.dataMode === 'UNAVAILABLE'}
                     onClick={() => handleExecute('LONG')}
-                    className="min-h-[42px] py-2.5 px-4 rounded-xl text-xs font-bold uppercase tracking-wider bg-emerald-600 hover:bg-emerald-500 text-white flex items-center justify-center gap-1.5 transition-colors"
+                    title={currentPrice <= 0 ? 'Disabled: no validated price available' : 'Simulate a paper long entry (no real order)'}
+                    className="min-h-[42px] py-2.5 px-4 rounded-xl text-xs font-bold uppercase tracking-wider bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 disabled:cursor-not-allowed text-white flex items-center justify-center gap-1.5 transition-colors"
                   >
                     <TrendingUp className="w-4 h-4" />
                     <span>Sim Buy / Long</span>
                   </button>
                   <button
                     type="button"
+                    disabled={currentPrice <= 0 || stockMeta.dataMode === 'UNAVAILABLE'}
                     onClick={() => handleExecute('SHORT')}
-                    className="min-h-[42px] py-2.5 px-4 rounded-xl text-xs font-bold uppercase tracking-wider bg-rose-600 hover:bg-rose-500 text-white flex items-center justify-center gap-1.5 transition-colors"
+                    title={currentPrice <= 0 ? 'Disabled: no validated price available' : 'Simulate a paper short entry (no real order)'}
+                    className="min-h-[42px] py-2.5 px-4 rounded-xl text-xs font-bold uppercase tracking-wider bg-rose-600 hover:bg-rose-500 disabled:opacity-40 disabled:cursor-not-allowed text-white flex items-center justify-center gap-1.5 transition-colors"
                   >
                     <TrendingDown className="w-4 h-4" />
                     <span>Sim Sell / Short</span>
@@ -2175,16 +2264,18 @@ export const TradingTerminalView: React.FC<TradingTerminalViewProps> = ({
           </div>
 
           {/* Real-Time Value-at-Risk (VaR) & Downside Risk Metrics Visualizer */}
-          <TradingTerminalVaRVisualizer
-            ticker={selectedTicker}
-            currentPrice={currentPrice}
-            chartBars={chartBars}
-            suggestedStopLoss={quantSignal.stopLoss}
-            suggestedShares={quantSignal.suggestedSharesOrContracts}
-            portfolioCapital={brainState.stats.capital}
-            kellyAllocationPct={quantSignal.halfKellyAllocationPct}
-            garchRisk={quantSignal.garchVolatilityRisk}
-          />
+          <Suspense fallback={<div className="rounded-2xl bg-zinc-900/50 border border-zinc-800 p-4 text-xs font-mono text-zinc-500">Loading VaR visualizer…</div>}>
+            <TradingTerminalVaRVisualizer
+              ticker={selectedTicker}
+              currentPrice={currentPrice}
+              chartBars={chartBars}
+              suggestedStopLoss={quantSignal.stopLoss}
+              suggestedShares={quantSignal.suggestedSharesOrContracts}
+              portfolioCapital={brainState.stats.capital}
+              kellyAllocationPct={quantSignal.halfKellyAllocationPct}
+              garchRisk={quantSignal.garchVolatilityRisk}
+            />
+          </Suspense>
 
           {/* Conditional Volume Profile & Market Microstructure (when toggled on chart) */}
           {showChartVolumeProfile && (
@@ -2248,15 +2339,33 @@ export const TradingTerminalView: React.FC<TradingTerminalViewProps> = ({
             />
           )}
 
-          {/* Real-Time Delta-Gamma Risk Sensitivity & Dynamic Hedging Gauge */}
-          <TradingTerminalDeltaGammaGauge
-            selectedTicker={selectedTicker}
-            currentPrice={currentPrice}
-            activeTrades={brainState.activeTrades}
-            onNavigateToBrain={onNavigateToBrain}
-          />
+          {/* Real-Time Delta-Gamma Risk Sensitivity & Dynamic Hedging Gauge (on demand) */}
+          {showDeltaGammaPanel ? (
+            <Suspense fallback={<div className="rounded-2xl bg-zinc-900/50 border border-zinc-800 p-4 text-xs font-mono text-zinc-500">Loading Delta-Gamma panel…</div>}>
+              <TradingTerminalDeltaGammaGauge
+                selectedTicker={selectedTicker}
+                currentPrice={currentPrice}
+                activeTrades={brainState.activeTrades}
+                onNavigateToBrain={onNavigateToBrain}
+              />
+            </Suspense>
+          ) : (
+            <div className="rounded-2xl bg-zinc-900/50 border border-zinc-800 p-4 flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h3 className="text-sm font-semibold text-zinc-100">Delta-Gamma Risk Sensitivity &amp; Paper Hedge</h3>
+                <p className="text-xs text-zinc-500">Loaded on demand to minimize startup requests.</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowDeltaGammaPanel(true)}
+                className="px-3 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-xs font-semibold text-zinc-100"
+              >
+                Load Panel
+              </button>
+            </div>
+          )}
 
-          {/* Real-Time Live News Wires for Active Asset */}
+          {/* Real-Time Live News Wires for Active Asset (loaded on demand) */}
           <div className="rounded-2xl bg-zinc-900/60 border border-zinc-800 p-5 space-y-3 shadow-xl">
             <div className="flex items-center justify-between border-b border-zinc-800 pb-3">
               <div className="flex items-center gap-2">
@@ -2265,14 +2374,19 @@ export const TradingTerminalView: React.FC<TradingTerminalViewProps> = ({
                   Financial News Wire: {selectedTicker} &amp; Macro Catalysts
                 </h3>
               </div>
-              <span className="text-[11px] font-mono text-emerald-400">
-                Live RSS &amp; Wire Feeds
-              </span>
+              <button
+                type="button"
+                onClick={() => loadNewsForTicker(selectedTicker)}
+                disabled={isLoadingNews}
+                className="px-2.5 py-1 rounded-md bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-[11px] font-medium text-emerald-300 disabled:opacity-50"
+              >
+                {isLoadingNews ? 'Loading…' : liveNews.length > 0 ? 'Refresh News' : 'Load News'}
+              </button>
             </div>
 
             {liveNews.length === 0 ? (
               <div className="text-xs text-zinc-500 font-mono py-2">
-                Scanning live news wires for {selectedTicker}...
+                {isLoadingNews ? `Fetching live news wires for ${selectedTicker}…` : 'News headlines are deferred on startup to reduce rate-limit load. Click "Load News" to fetch.'}
               </div>
             ) : (
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
@@ -2299,11 +2413,11 @@ export const TradingTerminalView: React.FC<TradingTerminalViewProps> = ({
 
                     <div className="flex items-center justify-between pt-2 border-t border-zinc-800/60 text-[10px] font-mono text-zinc-500">
                       <span>{item.pubDate ? new Date(item.pubDate).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : 'Just now'}</span>
-                      {item.link && (
+                      {item.link && /^https:\/\//i.test(item.link) && (
                         <a 
                           href={item.link} 
                           target="_blank" 
-                          rel="noreferrer" 
+                          rel="noopener noreferrer" 
                           className="text-indigo-400 hover:text-indigo-300 flex items-center gap-1"
                         >
                           Source <ExternalLink className="w-2.5 h-2.5" />
@@ -2827,25 +2941,11 @@ export const TradingTerminalView: React.FC<TradingTerminalViewProps> = ({
                       );
                     })
                   ) : (
-                    // Default fallback visual rows if initial response pending
-                    [
-                      { name: 'Yahoo Finance v8 Primary', type: 'Direct Real-Time Exchange Stream', price: currentPrice, lat: 215, weight: '33.5%' },
-                      { name: 'Yahoo Secondary Cluster 2', type: 'Cross-Validation Node (5m)', price: currentPrice, lat: 198, weight: '34.2%' },
-                      { name: 'Yahoo High-Freq Spark API', type: 'Sub-second Ticker Stream', price: currentPrice, lat: 185, weight: '32.3%' }
-                    ].map((row, idx) => (
-                      <tr key={idx} className="hover:bg-zinc-800/40">
-                        <td className="py-3 px-3 font-bold text-white flex items-center gap-2">
-                          <span className="w-2 h-2 rounded-full bg-emerald-400" />
-                          {row.name}
-                        </td>
-                        <td className="py-3 px-3 text-zinc-400">{row.type}</td>
-                        <td className="py-3 px-3 text-right font-black text-white">${row.price.toFixed(2)}</td>
-                        <td className="py-3 px-3 text-right text-zinc-500">+$0.0000</td>
-                        <td className="py-3 px-3 text-center text-teal-400">{row.lat} ms</td>
-                        <td className="py-3 px-3 text-center font-bold text-zinc-300">{row.weight}</td>
-                        <td className="py-3 px-3 text-right text-emerald-400 font-bold">VERIFIED ACCURATE</td>
-                      </tr>
-                    ))
+                    <tr>
+                      <td colSpan={7} className="py-6 px-3 text-center text-zinc-400">
+                        No live multi-source calibration rows available yet. Click &ldquo;Force Continuous Correction&rdquo; to query free feeds.
+                      </td>
+                    </tr>
                   )}
                 </tbody>
               </table>
@@ -3446,11 +3546,15 @@ export const TradingTerminalView: React.FC<TradingTerminalViewProps> = ({
       {/* ========================================================================= */}
       {/* INSTITUTIONAL RISK TEAR SHEET MODAL                                        */}
       {/* ========================================================================= */}
-      <InstitutionalRiskTearSheet
-        isOpen={isTearSheetOpen}
-        onClose={() => setIsTearSheetOpen(false)}
-        selectedTicker={selectedTicker}
-      />
+      {isTearSheetOpen && (
+        <Suspense fallback={null}>
+          <InstitutionalRiskTearSheet
+            isOpen={isTearSheetOpen}
+            onClose={() => setIsTearSheetOpen(false)}
+            selectedTicker={selectedTicker}
+          />
+        </Suspense>
+      )}
 
     </div>
   );

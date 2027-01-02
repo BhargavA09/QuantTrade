@@ -182,10 +182,27 @@ class QuantLedgerStore:
                         take_profit REAL,
                         commission_paid REAL NOT NULL DEFAULT 0.0,
                         mode TEXT NOT NULL DEFAULT 'PAPER',
+                        tp1_price REAL,
+                        tp1_hit INTEGER NOT NULL DEFAULT 0,
+                        high_water_mark REAL,
+                        entry_atr REAL,
+                        sector TEXT NOT NULL DEFAULT 'Equities',
                         updated_at TEXT NOT NULL
                     )
                     """
                 )
+                # Non-destructive migration for pre-existing bot_positions tables
+                cur.execute("PRAGMA table_info(bot_positions)")
+                existing_cols = {str(row[1]) for row in cur.fetchall()}
+                for col_name, col_def in (
+                    ("tp1_price", "REAL"),
+                    ("tp1_hit", "INTEGER NOT NULL DEFAULT 0"),
+                    ("high_water_mark", "REAL"),
+                    ("entry_atr", "REAL"),
+                    ("sector", "TEXT NOT NULL DEFAULT 'Equities'"),
+                ):
+                    if col_name not in existing_cols:
+                        cur.execute(f"ALTER TABLE bot_positions ADD COLUMN {col_name} {col_def}")
                 cur.execute(
                     """
                     CREATE TABLE IF NOT EXISTS bot_orders (
@@ -705,7 +722,8 @@ class QuantLedgerStore:
                     """
                     SELECT id, symbol, side, quantity, entry_price, current_price,
                            entry_time, strategy_id, stop_loss, take_profit,
-                           commission_paid, mode
+                           commission_paid, mode, tp1_price, tp1_hit,
+                           high_water_mark, entry_atr, sector
                     FROM bot_positions
                     ORDER BY symbol ASC
                     """
@@ -726,6 +744,11 @@ class QuantLedgerStore:
                         "takeProfit": float(r[9]) if r[9] is not None else None,
                         "commissionPaid": float(r[10]),
                         "mode": str(r[11]),
+                        "tp1Price": float(r[12]) if r[12] is not None else 0.0,
+                        "tp1Hit": bool(r[13]),
+                        "highWaterMark": float(r[14]) if r[14] is not None else float(r[4]),
+                        "entryAtr": float(r[15]) if r[15] is not None else 0.0,
+                        "sector": str(r[16] or "Equities"),
                     })
                 return out
             finally:
@@ -738,6 +761,9 @@ class QuantLedgerStore:
         now_ts = self._now_iso()
         stop_loss = pos.get("stopLoss")
         take_profit = pos.get("takeProfit")
+        tp1_price = pos.get("tp1Price")
+        high_water_mark = pos.get("highWaterMark")
+        entry_atr = pos.get("entryAtr")
         with self._lock:
             conn = self._connect()
             try:
@@ -747,9 +773,10 @@ class QuantLedgerStore:
                     INSERT INTO bot_positions (
                         symbol, id, side, quantity, entry_price, current_price,
                         entry_time, strategy_id, stop_loss, take_profit,
-                        commission_paid, mode, updated_at
+                        commission_paid, mode, tp1_price, tp1_hit,
+                        high_water_mark, entry_atr, sector, updated_at
                     )
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     ON CONFLICT(symbol) DO UPDATE SET
                         id = excluded.id,
                         side = excluded.side,
@@ -762,6 +789,11 @@ class QuantLedgerStore:
                         take_profit = excluded.take_profit,
                         commission_paid = excluded.commission_paid,
                         mode = excluded.mode,
+                        tp1_price = excluded.tp1_price,
+                        tp1_hit = excluded.tp1_hit,
+                        high_water_mark = excluded.high_water_mark,
+                        entry_atr = excluded.entry_atr,
+                        sector = excluded.sector,
                         updated_at = excluded.updated_at
                     """,
                     (
@@ -777,6 +809,11 @@ class QuantLedgerStore:
                         _safe_float(take_profit, 0.0) if take_profit is not None else None,
                         _safe_float(pos.get("commissionPaid", 0.0), 0.0),
                         _safe_str(pos.get("mode", "PAPER"), 16).upper(),
+                        _safe_float(tp1_price, 0.0) if tp1_price is not None else None,
+                        1 if bool(pos.get("tp1Hit", False)) else 0,
+                        _safe_float(high_water_mark, 0.0) if high_water_mark is not None else None,
+                        _safe_float(entry_atr, 0.0) if entry_atr is not None else None,
+                        _safe_str(pos.get("sector", "Equities"), 64) or "Equities",
                         now_ts,
                     ),
                 )

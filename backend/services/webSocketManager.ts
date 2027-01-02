@@ -60,6 +60,7 @@ export class WebSocketManager {
 
   private safeSend(ws: WebSocket, payload: string) {
     if (ws.readyState !== WebSocket.OPEN) return;
+    if (ws.bufferedAmount > 64 * 1024) return;
     try {
       ws.send(payload);
     } catch {
@@ -87,18 +88,7 @@ export class WebSocketManager {
   }
 
   private init() {
-    // Prime core Stock, Bond, and Futures market benchmarks on startup for instant zero-latency availability
-    const coreBenchmarks = [
-      '^GSPC', '^DJI', '^IXIC', '^RUT',
-      'ES=F', 'NQ=F', 'YM=F', 'RTY=F',
-      'CL=F', 'BZ=F', 'NG=F', 'GC=F', 'SI=F', 'HG=F',
-      'ZB=F', 'ZN=F', 'ZF=F', 'ZT=F', '^TNX', '^TYX', '^FVX', '^IRX',
-      'TLT', 'IEF', 'BND', 'SPY', 'QQQ',
-      'DX-Y.NYB', 'EURUSD=X', 'JPY=X', 'GBPUSD=X',
-      'BTC-USD', 'ETH-USD', 'SOL-USD', 'BTC=F',
-      'NVDA', 'AAPL', 'MSFT', 'TSLA'
-    ];
-    getAccurateBatchQuotes(coreBenchmarks).catch(() => {});
+    // Do not burst-poll 40 symbols on startup before any client subscribes.
 
     this.wss.on("connection", (ws: WebSocket) => {
       this.subscriptions.set(ws, new Set());
@@ -179,15 +169,16 @@ export class WebSocketManager {
     }, HEARTBEAT_INTERVAL_MS);
     this.heartbeatInterval.unref?.();
 
-    // 1. Live WebSocket broadcast loop (3.0 seconds) emitting exact synced prices
+    // 1. Live WebSocket broadcast loop (5.0 seconds) emitting exact cached quotes only to active subscribers
     this.broadcastInterval = setInterval(() => {
+      if (this.wss.clients.size === 0) return;
       const activeTickers = new Set<string>();
       this.subscriptions.forEach(subs => subs.forEach(t => activeTickers.add(t)));
       if (activeTickers.size === 0) return;
 
       for (const ticker of activeTickers) {
         const tick = generateLiveMicroTick(ticker);
-        if (tick) {
+        if (tick && tick.price > 0) {
           const payload = JSON.stringify({
             type: "PRICE_UPDATE",
             ticker: tick.ticker,
@@ -218,21 +209,23 @@ export class WebSocketManager {
           });
         }
       }
-    }, 3000);
+    }, 5000);
+    this.broadcastInterval.unref?.();
 
-    // 2. Real multi-source live sync (every 5 seconds)
+    // 2. Real multi-source live sync (every 15 seconds, only subscribed tickers when clients exist)
     this.syncInterval = setInterval(async () => {
+      if (this.wss.clients.size === 0) return;
       try {
         const activeTickers = new Set<string>();
         this.subscriptions.forEach(subs => subs.forEach(t => activeTickers.add(t)));
-        ['^GSPC', '^DJI', '^IXIC', '^RUT', '^TNX', '^TYX', '^FVX', '^IRX', 'TLT', 'IEF', 'BND', 'SPY', 'QQQ', 'BTC-USD', 'ETH-USD'].forEach(t => activeTickers.add(t));
         if (activeTickers.size > 0) {
-          await getAccurateBatchQuotes(Array.from(activeTickers));
+          await getAccurateBatchQuotes(Array.from(activeTickers).slice(0, 20));
         }
       } catch {
         // Keep sync loop alive across transient upstream failures
       }
-    }, 5000);
+    }, 15000);
+    this.syncInterval.unref?.();
   }
 
   public close() {

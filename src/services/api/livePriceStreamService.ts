@@ -14,6 +14,8 @@ import { offlineMarketVaultService } from '../offlineMarketVaultService';
 import { intradayStrategyEngine } from '../intradayStrategyEngine';
 import { quantTraderBrain } from '../QuantTraderBrain';
 
+import { rateLimitBus } from './rateLimitBus';
+
 export interface LivePriceTick {
   ticker: string;
   name: string;
@@ -49,20 +51,72 @@ class LivePriceStreamService {
   private ws: WebSocket | null = null;
   private tickListeners: Set<TickListener> = new Set();
   private statusListeners: Set<StreamStatusListener> = new Set();
-  private subscribedTickers: Set<string> = new Set([
-    'NVDA', 'SHOP.TO', 'PLUG', 'SNDL', 'PSEC', 'SOFI', 'MARA', 'DNA', 'TSLA', 'AAPL', 'MSFT', 'PLTR', 'SPY', 'QQQ', 'BTC-USD', 'GC=F'
-  ]);
+  private subscribedTickers: Set<string> = new Set(['NVDA']);
   private primaryTicker: string = 'NVDA';
   private lastPrices: Map<string, number> = new Map();
   private latestTicks: Map<string, LivePriceTick> = new Map();
   private isConnected: boolean = false;
+  private streamingEnabled: boolean = false;
   private pollInterval: any = null;
   private reconnectTimer: any = null;
-  private lastTickMs: number = Date.now();
-  private latencyHistory: number[] = [32, 45, 28, 51];
+  private wsReconnectTimer: any = null;
+  private backoffMs: number = 15000;
+  private lastTickMs: number = 0;
+  private latencyHistory: number[] = [];
+  private activeSources: Set<string> = new Set();
 
   constructor() {
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', () => {
+        if (document.hidden) {
+          this.pauseStreaming();
+        } else if (this.streamingEnabled && !rateLimitBus.getState().isRateLimited) {
+          this.startStreaming();
+        }
+      });
+    }
+    // Cold-load protection: NEVER open WebSocket, SSE, or polling timers automatically on import.
+    // Streaming is strictly opt-in via enableStreaming().
+  }
+
+  public isStreamingEnabled(): boolean {
+    return this.streamingEnabled;
+  }
+
+  public enableStreaming(): void {
+    this.streamingEnabled = true;
+    this.backoffMs = 15000;
     this.startStreaming();
+  }
+
+  public disableStreaming(): void {
+    this.streamingEnabled = false;
+    this.pauseStreaming();
+  }
+
+  private pauseStreaming() {
+    if (this.eventSource) {
+      this.eventSource.close();
+      this.eventSource = null;
+    }
+    if (this.ws) {
+      try { this.ws.close(); } catch {}
+      this.ws = null;
+    }
+    if (this.pollInterval) {
+      clearInterval(this.pollInterval);
+      this.pollInterval = null;
+    }
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+    if (this.wsReconnectTimer) {
+      clearTimeout(this.wsReconnectTimer);
+      this.wsReconnectTimer = null;
+    }
+    this.isConnected = false;
+    this.notifyStatus();
   }
 
   public getLatestTick(ticker: string): LivePriceTick | undefined {
@@ -102,15 +156,16 @@ class LivePriceStreamService {
     const cleanList = tickers.map(t => t.trim().toUpperCase()).filter(Boolean);
     const hasNew = this.promoteTickersToFront(cleanList);
 
+    if (!this.streamingEnabled) return;
+
     cleanList.forEach(clean => {
       if (this.ws && this.ws.readyState === WebSocket.OPEN) {
         this.ws.send(JSON.stringify({ type: 'SUBSCRIBE', ticker: clean }));
       }
     });
 
-    if (hasNew) {
-      this.fetchImmediateTick(cleanList.slice(0, 25).join(','));
-      this.restartStream();
+    if (hasNew && !rateLimitBus.getState().isRateLimited) {
+      this.fetchImmediateTick(cleanList.slice(0, 15).join(','));
     }
   }
 
@@ -118,19 +173,32 @@ class LivePriceStreamService {
     const clean = ticker.trim().toUpperCase();
     if (!clean) return;
     this.primaryTicker = clean;
-    const hasNew = this.promoteTickersToFront([clean]);
+    this.promoteTickersToFront([clean]);
+
+    if (!this.streamingEnabled) return;
+
     if (this.ws && this.ws.readyState === WebSocket.OPEN) {
       this.ws.send(JSON.stringify({ type: 'SUBSCRIBE', ticker: clean }));
     }
-    this.fetchImmediateTick(clean);
-    if (hasNew) {
-      this.restartStream();
+    if (!rateLimitBus.getState().isRateLimited) {
+      this.fetchImmediateTick(clean);
     }
   }
 
   private async fetchImmediateTick(tickerCsv: string) {
+    if (!this.streamingEnabled) return;
+    if (typeof document !== 'undefined' && document.hidden) return;
     try {
       const res = await fetch(`/api/market/live-stream-ticks?tickers=${encodeURIComponent(tickerCsv)}`);
+      if (res.status === 429) {
+        this.disableStreaming();
+        rateLimitBus.reportRateLimit({
+          status: 429,
+          message: 'Live price stream paused due to rate limit (HTTP 429). Click Retry when ready.',
+          endpoint: '/api/market/live-stream-ticks',
+        });
+        return;
+      }
       if (res.ok) {
         const json = await res.json();
         if (json.ticks && json.ticks.length > 0) {
@@ -144,6 +212,8 @@ class LivePriceStreamService {
 
   private initWebSocket() {
     if (typeof window === 'undefined') return;
+    if (!this.streamingEnabled || rateLimitBus.getState().isRateLimited) return;
+    if (typeof document !== 'undefined' && document.hidden) return;
     try {
       if (this.ws) {
         this.ws.close();
@@ -154,8 +224,9 @@ class LivePriceStreamService {
 
       this.ws.onopen = () => {
         this.isConnected = true;
+        this.backoffMs = 15000;
         this.notifyStatus();
-        Array.from(this.subscribedTickers).slice(0, 30).forEach(t => {
+        Array.from(this.subscribedTickers).slice(0, 20).forEach(t => {
           this.ws?.send(JSON.stringify({ type: 'SUBSCRIBE', ticker: t }));
         });
       };
@@ -163,19 +234,20 @@ class LivePriceStreamService {
       this.ws.onmessage = (event) => {
         try {
           const data = JSON.parse(event.data);
-          if (data.type === 'PRICE_UPDATE' && data.ticker && data.price) {
+          if (data.type === 'PRICE_UPDATE' && data.ticker && Number.isFinite(data.price) && data.price > 0) {
             this.dispatchTick({
               ticker: data.ticker,
               name: data.name || data.ticker,
               price: data.price,
-              change: data.change || 0,
-              changePercent: data.changePercent || 0,
-              volume: data.volume || 15000000,
-              high: data.high || data.price * 1.01,
-              low: data.low || data.price * 0.99,
-              currency: data.currency || (data.ticker.endsWith('.TO') ? 'CAD' : 'USD'),
-              exchange: data.exchange || (data.ticker.endsWith('.TO') ? 'TSX' : 'US'),
-              latencyMs: 18,
+              change: Number.isFinite(data.change) ? data.change : 0,
+              changePercent: Number.isFinite(data.changePercent) ? data.changePercent : 0,
+              volume: Number.isFinite(data.volume) ? data.volume : 0,
+              high: Number.isFinite(data.high) && data.high > 0 ? data.high : data.price,
+              low: Number.isFinite(data.low) && data.low > 0 ? data.low : data.price,
+              currency: data.currency || (data.ticker.endsWith('.TO') ? 'CAD' : (data.ticker.endsWith('.L') ? 'GBp' : 'USD')),
+              exchange: data.exchange || (data.ticker.endsWith('.TO') ? 'TSX' : (data.ticker.endsWith('.L') ? 'LSE' : 'US')),
+              source: data.source || 'Live WS Feed',
+              latencyMs: Number.isFinite(data.latencyMs) ? data.latencyMs : 0,
               timestamp: data.timestamp || new Date().toISOString()
             });
           }
@@ -183,21 +255,26 @@ class LivePriceStreamService {
       };
 
       this.ws.onerror = () => {
-        // Will rely on EventSource & fast polling
+        // Will rely on SSE or user retry
       };
 
       this.ws.onclose = () => {
-        setTimeout(() => this.initWebSocket(), 6000);
+        if (!this.streamingEnabled || rateLimitBus.getState().isRateLimited) return;
+        if (typeof document !== 'undefined' && document.hidden) return;
+        if (this.wsReconnectTimer) clearTimeout(this.wsReconnectTimer);
+        const delay = Math.min(60000, this.backoffMs + Math.random() * 1500);
+        this.wsReconnectTimer = setTimeout(() => this.initWebSocket(), delay);
       };
     } catch {}
   }
 
   private startStreaming() {
     if (typeof window === 'undefined') return;
+    if (!this.streamingEnabled || rateLimitBus.getState().isRateLimited) return;
 
     this.initWebSocket();
 
-    const tickerParam = Array.from(this.subscribedTickers).slice(0, 28).join(',');
+    const tickerParam = Array.from(this.subscribedTickers).slice(0, 20).join(',');
     const streamUrl = `/api/market/stream?tickers=${encodeURIComponent(tickerParam)}`;
 
     try {
@@ -229,56 +306,63 @@ class LivePriceStreamService {
       this.eventSource.onerror = () => {
         this.eventSource?.close();
         this.eventSource = null;
-
+        if (!this.streamingEnabled || rateLimitBus.getState().isRateLimited) return;
         this.startPollingFallback();
       };
     } catch {
-      this.startPollingFallback();
+      if (this.streamingEnabled && !rateLimitBus.getState().isRateLimited) {
+        this.startPollingFallback();
+      }
     }
   }
 
   private startPollingFallback() {
     if (this.pollInterval) clearInterval(this.pollInterval);
+    if (!this.streamingEnabled || rateLimitBus.getState().isRateLimited) return;
+    if (typeof document !== 'undefined' && document.hidden) return;
 
+    const intervalMs = Math.max(15000, this.backoffMs);
     this.pollInterval = setInterval(async () => {
+      if (!this.streamingEnabled || rateLimitBus.getState().isRateLimited) {
+        this.pauseStreaming();
+        return;
+      }
+      if (typeof document !== 'undefined' && document.hidden) return;
       try {
-        const tickerParam = Array.from(this.subscribedTickers).slice(0, 28).join(',');
+        const tickerParam = Array.from(this.subscribedTickers).slice(0, 15).join(',');
         const res = await fetch(`/api/market/live-stream-ticks?tickers=${encodeURIComponent(tickerParam)}`);
+        if (res.status === 429) {
+          this.disableStreaming();
+          rateLimitBus.reportRateLimit({
+            status: 429,
+            message: 'Live price polling stopped due to rate limit (HTTP 429). Click Retry when ready.',
+            endpoint: '/api/market/live-stream-ticks',
+          });
+          this.notifyStatus();
+          return;
+        }
         if (res.ok) {
           const json = await res.json();
           this.isConnected = true;
+          this.backoffMs = 15000;
           if (json.ticks && Array.isArray(json.ticks)) {
             json.ticks.forEach((t: LivePriceTick) => this.dispatchTick(t));
           }
+        } else {
+          this.isConnected = false;
         }
       } catch {
         this.isConnected = false;
       }
       this.notifyStatus();
-    }, 2500);
-
-    if (!this.reconnectTimer) {
-      this.reconnectTimer = setTimeout(() => {
-        this.reconnectTimer = null;
-        if (this.pollInterval) {
-          clearInterval(this.pollInterval);
-          this.pollInterval = null;
-        }
-        this.startStreaming();
-      }, 25000);
-    }
+    }, intervalMs);
   }
 
   private restartStream() {
-    if (this.eventSource) {
-      this.eventSource.close();
-      this.eventSource = null;
+    this.pauseStreaming();
+    if (this.streamingEnabled && !rateLimitBus.getState().isRateLimited) {
+      this.startStreaming();
     }
-    if (this.pollInterval) {
-      clearInterval(this.pollInterval);
-      this.pollInterval = null;
-    }
-    this.startStreaming();
   }
 
   private dispatchTick(tick: LivePriceTick) {
@@ -298,25 +382,33 @@ class LivePriceStreamService {
     };
     this.latestTicks.set(sym, fullTick);
 
-    // Update offline vault
-    offlineMarketVaultService.saveLiveAssetData(sym, {
-      ticker: sym,
-      quote: {
+    const tickSource = tick.source || 'Free Market Feed';
+    const isCachedTick = /cache|vault|stale|unavailable/i.test(tickSource) || Boolean((tick as any).isCached || (tick as any).isStale);
+    if (!isCachedTick && tick.source) {
+      this.activeSources.add(tick.source);
+    }
+
+    // Update offline vault only with verified non-cached ticks
+    if (!isCachedTick && Number.isFinite(tick.price) && tick.price > 0) {
+      offlineMarketVaultService.saveLiveAssetData(sym, {
         ticker: sym,
-        currentPrice: tick.price,
-        change: tick.change,
-        changePercent: tick.changePercent,
-        companyName: tick.name,
-        volume: tick.volume,
-        high: tick.high,
-        low: tick.low,
-        source: 'Free Live Multi-API Stream',
-        timestamp: tick.timestamp
-      },
-      bars: [],
-      isLiveMarketData: true,
-      exchangeTimestamp: tick.timestamp
-    });
+        quote: {
+          ticker: sym,
+          currentPrice: tick.price,
+          change: tick.change,
+          changePercent: tick.changePercent,
+          companyName: tick.name,
+          volume: tick.volume,
+          high: tick.high,
+          low: tick.low,
+          source: tickSource,
+          timestamp: tick.timestamp
+        } as any,
+        bars: [],
+        isLiveMarketData: true,
+        exchangeTimestamp: tick.timestamp
+      });
+    }
 
     // Real-time synchronization to Intraday Strategy Engine & Quant Trader Brain
     try {
@@ -325,7 +417,7 @@ class LivePriceStreamService {
     } catch {}
 
     this.lastTickMs = Date.now();
-    if (tick.latencyMs) {
+    if (tick.latencyMs && tick.latencyMs > 0) {
       this.latencyHistory = [tick.latencyMs, ...this.latencyHistory.slice(0, 7)];
     }
 
@@ -343,14 +435,16 @@ class LivePriceStreamService {
   private notifyStatus() {
     const avgLatency = this.latencyHistory.length > 0
       ? Math.round(this.latencyHistory.reduce((a, b) => a + b, 0) / this.latencyHistory.length)
-      : 35;
+      : 0;
 
     const status = {
       connected: this.isConnected,
       activeTickersCount: this.subscribedTickers.size,
       avgLatencyMs: avgLatency,
-      lastTickTime: new Date(this.lastTickMs).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
-      sourceCount: 3
+      lastTickTime: this.lastTickMs > 0
+        ? new Date(this.lastTickMs).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+        : 'Waiting',
+      sourceCount: this.activeSources.size
     };
 
     this.statusListeners.forEach(fn => {

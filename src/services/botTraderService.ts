@@ -523,6 +523,7 @@ export async function getBotStatus(): Promise<BotStatusResponse> {
   return defaultApiClient.fetchWithRetry<BotStatusResponse>('/api/bot/status', {
     maxRetries: 1,
     timeoutMs: 12000,
+    skipCache: true,
   });
 }
 
@@ -530,7 +531,7 @@ export async function getBotHistory(limit = 100, type = 'ALL'): Promise<BotHisto
   const params = new URLSearchParams({ limit: String(limit), type });
   return defaultApiClient.fetchWithRetry<BotHistoryResponse>(
     `/api/bot/history?${params.toString()}`,
-    { maxRetries: 1, timeoutMs: 12000 }
+    { maxRetries: 1, timeoutMs: 12000, skipCache: true }
   );
 }
 
@@ -627,6 +628,7 @@ export async function getPredictionLog(): Promise<PredictionLogSummary> {
   return defaultApiClient.fetchWithRetry<PredictionLogSummary>('/api/predictions/log', {
     maxRetries: 1,
     timeoutMs: 12000,
+    skipCache: true,
   });
 }
 

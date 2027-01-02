@@ -796,8 +796,11 @@ def _build_lagged_features(bars: List[Dict[str, Any]]) -> Tuple[List[List[float]
     Build lagged-return features per Ch. 11.2.1 without look-ahead bias:
       [Lag1, Lag2, Lag3, Ret5d, VolRatio] -> Direction of next bar (+1 / 0)
     """
-    closes = [float(b["adj_close"]) for b in bars]
-    vols = [float(b.get("volume") or 0.0) for b in bars]
+    closes = [
+        float(val) if (val := (_safe_float(b.get("adj_close")) if b.get("adj_close") is not None else _safe_float(b.get("close")))) is not None else 0.0
+        for b in bars
+    ]
+    vols = [float(_safe_float(b.get("volume")) or 0.0) for b in bars]
     features: List[List[float]] = []
     targets: List[int] = []
     dates: List[str] = []
@@ -830,8 +833,11 @@ def _build_lagged_features(bars: List[Dict[str, Any]]) -> Tuple[List[List[float]
 def _build_latest_feature_vector(bars: List[Dict[str, Any]]) -> Optional[List[float]]:
     if len(bars) < 21:
         return None
-    closes = [float(b["adj_close"]) for b in bars]
-    vols = [float(b.get("volume") or 0.0) for b in bars]
+    closes = [
+        float(val) if (val := (_safe_float(b.get("adj_close")) if b.get("adj_close") is not None else _safe_float(b.get("close")))) is not None else 0.0
+        for b in bars
+    ]
+    vols = [float(_safe_float(b.get("volume")) or 0.0) for b in bars]
     c0, c1, c2, c3, c5 = closes[-1], closes[-2], closes[-3], closes[-4], closes[-6]
     if min(c0, c1, c2, c3, c5) <= 0:
         return None

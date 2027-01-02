@@ -15,11 +15,16 @@ export const validateTicker = (req: Request, res: Response, next: NextFunction) 
  * Validates request payload size and JSON format
  */
 export const validateJsonPayload = (req: Request, res: Response, next: NextFunction) => {
-  if (req.method === "POST" || req.method === "PUT") {
-    if (!req.is("application/json") && req.headers["content-type"]?.includes("application/json") === false) {
-      // Allow multipart/form-data for uploads
-      if (req.headers["content-type"]?.includes("multipart/form-data")) {
-        return next();
+  if (req.method === "POST" || req.method === "PUT" || req.method === "PATCH") {
+    const contentLength = Number(req.headers["content-length"] || "0");
+    const contentType = String(req.headers["content-type"] || "").toLowerCase();
+    const hasBody = contentLength > 0 || Boolean(req.headers["transfer-encoding"]);
+    if (hasBody && contentType) {
+      const isJson = contentType.includes("application/json");
+      const isMultipart = contentType.includes("multipart/form-data");
+      const isForm = contentType.includes("application/x-www-form-urlencoded");
+      if (!isJson && !isMultipart && !isForm) {
+        return res.status(415).json({ error: "Unsupported Content-Type. Expected application/json." });
       }
     }
   }

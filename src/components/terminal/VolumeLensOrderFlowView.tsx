@@ -87,12 +87,13 @@ export const VolumeLensOrderFlowView: React.FC<VolumeLensOrderFlowViewProps> = (
 
   useEffect(() => {
     loadData();
-    // Refresh DOM / Footprint every 4 seconds for active simulation
+    // Refresh DOM / Footprint every 10 seconds when tab is visible
     const interval = setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
       fetchVolumeLensDOM(selectedTicker).then(d => {
         if (d) setDomLadder(d);
-      });
-    }, 4000);
+      }).catch(() => {});
+    }, 10000);
     return () => clearInterval(interval);
   }, [selectedTicker, activeTimeframe, loadData]);
 
@@ -113,14 +114,15 @@ export const VolumeLensOrderFlowView: React.FC<VolumeLensOrderFlowViewProps> = (
         tradingHours: '09:30-16:00 EST',
         settlement: 'Physical Delivery',
         activeMonth: 'SPOT',
-        basePrice: orderFlowData?.spotPrice || 150.0,
+        basePrice: orderFlowData?.spotPrice || 0,
         dailyVolumeAvg: 10000000,
         openInterest: 1000000
       }
     );
   }, [futuresUniverse, selectedTicker, orderFlowData]);
 
-  const currentPrice = orderFlowData?.spotPrice || currentSpec.basePrice;
+  const currentPrice = orderFlowData?.spotPrice && orderFlowData.spotPrice > 0 ? orderFlowData.spotPrice : currentSpec.basePrice;
+  const hasValidPrice = Number.isFinite(currentPrice) && currentPrice > 0;
 
   // Filtered futures list for search
   const filteredUniverse = useMemo(() => {
@@ -135,10 +137,14 @@ export const VolumeLensOrderFlowView: React.FC<VolumeLensOrderFlowViewProps> = (
     );
   }, [futuresUniverse, searchQuery]);
 
-  // Order Execution Simulation in DOM
+  // Paper Order Simulation in DOM (THEORETICAL / SIMULATED — no real money or orders placed)
   const handleExecuteOrder = (side: 'BUY' | 'SELL') => {
+    if (!hasValidPrice) {
+      setExecutionFeedback('Unavailable: no validated positive spot price for simulation.');
+      setTimeout(() => setExecutionFeedback(null), 4000);
+      return;
+    }
     const tickVal = currentSpec.tickValue;
-    const mult = currentSpec.contractMultiplier;
     const fillPrice = side === 'BUY' 
       ? (domLadder?.asks[domLadder.asks.length - 1]?.price || currentPrice) 
       : (domLadder?.bids[0]?.price || currentPrice);
@@ -178,7 +184,7 @@ export const VolumeLensOrderFlowView: React.FC<VolumeLensOrderFlowViewProps> = (
     );
 
     if (onTradeExecuted) {
-      onTradeExecuted(`VolumeLens Executed ${side} ${orderQty} contracts of ${selectedTicker} @ $${fillPrice.toFixed(2)}`);
+      onTradeExecuted(`VolumeLens SIMULATED PAPER ${side} ${orderQty} contracts of ${selectedTicker} @ $${fillPrice.toFixed(2)} (no real order)`);
     }
 
     setTimeout(() => setExecutionFeedback(null), 4500);
@@ -739,23 +745,28 @@ export const VolumeLensOrderFlowView: React.FC<VolumeLensOrderFlowViewProps> = (
                 </div>
               )}
 
-              {/* BUY / SELL Action Buttons */}
+              {/* BUY / SELL Simulated Paper Action Buttons */}
               <div className="grid grid-cols-2 gap-2 pt-1">
                 <button
                   onClick={() => handleExecuteOrder('BUY')}
-                  className="py-2.5 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs uppercase tracking-wider flex items-center justify-center gap-1.5 shadow-lg shadow-emerald-950/40 transition-all active:scale-95"
+                  disabled={!hasValidPrice}
+                  className="py-2.5 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 disabled:cursor-not-allowed text-white font-bold text-xs uppercase tracking-wider flex items-center justify-center gap-1.5 shadow-lg shadow-emerald-950/40 transition-all active:scale-95"
                 >
                   <TrendingUp className="w-4 h-4" />
-                  Buy MKT ({orderQty})
+                  Sim Buy ({orderQty})
                 </button>
                 <button
                   onClick={() => handleExecuteOrder('SELL')}
-                  className="py-2.5 px-3 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-bold text-xs uppercase tracking-wider flex items-center justify-center gap-1.5 shadow-lg shadow-rose-950/40 transition-all active:scale-95"
+                  disabled={!hasValidPrice}
+                  className="py-2.5 px-3 rounded-xl bg-rose-600 hover:bg-rose-500 disabled:opacity-40 disabled:cursor-not-allowed text-white font-bold text-xs uppercase tracking-wider flex items-center justify-center gap-1.5 shadow-lg shadow-rose-950/40 transition-all active:scale-95"
                 >
                   <TrendingDown className="w-4 h-4" />
-                  Sell MKT ({orderQty})
+                  Sim Sell ({orderQty})
                 </button>
               </div>
+              <p className="text-[10px] text-zinc-500 text-center">
+                THEORETICAL / SIMULATED — no real money, no orders placed.
+              </p>
 
               {/* Flatten Button */}
               {positionSide !== 'FLAT' && (
@@ -867,10 +878,11 @@ export const VolumeLensOrderFlowView: React.FC<VolumeLensOrderFlowViewProps> = (
 
               <button
                 onClick={() => handleExecuteOrder(orderFlowData.aiMentor.setup.bias === 'BULLISH' ? 'BUY' : 'SELL')}
-                className="w-full mt-2 py-2 rounded-lg bg-cyan-600 hover:bg-cyan-500 text-white font-bold text-xs uppercase tracking-wider flex items-center justify-center gap-1.5 transition-all shadow-md shadow-cyan-950/40"
+                disabled={!hasValidPrice}
+                className="w-full mt-2 py-2 rounded-lg bg-cyan-600 hover:bg-cyan-500 disabled:opacity-40 disabled:cursor-not-allowed text-white font-bold text-xs uppercase tracking-wider flex items-center justify-center gap-1.5 transition-all shadow-md shadow-cyan-950/40"
               >
                 <Zap className="w-3.5 h-3.5" />
-                Deploy {orderFlowData.aiMentor.setup.bias} Order Flow Setup
+                Simulate {orderFlowData.aiMentor.setup.bias} Paper Setup
               </button>
             </div>
 

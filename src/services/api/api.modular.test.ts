@@ -26,8 +26,8 @@ describe('Modular API Architecture', () => {
       expect(resolveTickerSymbol('spy')).toBe('SPY');
     });
 
-    it('defaults empty string to SPY benchmark', () => {
-      expect(resolveTickerSymbol('')).toBe('SPY');
+    it('returns empty string for empty input instead of silently defaulting to SPY', () => {
+      expect(resolveTickerSymbol('')).toBe('');
     });
   });
 

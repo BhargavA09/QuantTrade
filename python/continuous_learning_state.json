@@ -2,30 +2,30 @@
   "version": "2.4.0-ContinuousQuant",
   "engine_status": "AUTONOMOUS_ONLINE",
   "auto_learning_enabled": true,
-  "last_learning_time": "2026-12-30T06:40:30.785526+00:00",
+  "last_learning_time": "2026-12-30T16:58:21.875883+00:00",
   "learning_rate": 0.035,
   "momentum_decay": 0.92,
   "current_day": 16,
-  "total_epochs_trained": 17,
+  "total_epochs_trained": 18,
   "current_loss": 0.0146,
   "cumulative_accuracy": 81.0,
   "current_weights": {
-    "momentum": 0.291,
-    "mean_reversion": 0.2096,
-    "pattern_breakout": 0.1885,
-    "news_catalyst": 0.1878,
-    "volatility_penalty": 0.0845,
-    "order_flow": 0.0386
+    "momentum": 0.2837,
+    "mean_reversion": 0.2108,
+    "pattern_breakout": 0.1896,
+    "news_catalyst": 0.1889,
+    "volatility_penalty": 0.0882,
+    "order_flow": 0.0388
   },
   "factor_performance": {
     "momentum": {
       "sharpe": 1.94,
-      "win_rate": 50.0,
+      "win_rate": 33.33,
       "alpha_contribution": "+4.8%",
-      "trades": 2,
+      "trades": 3,
       "wins": 1,
-      "losses": 1,
-      "total_pnl": 91.96
+      "losses": 2,
+      "total_pnl": 89.11
     },
     "mean_reversion": {
       "sharpe": 1.42,
@@ -526,9 +526,27 @@
   ],
   "autopsy_dedup_keys": [
     "fp:d49aa9de8152ff1b422b3016",
-    "fp:f101424f9df57f5055adf20d"
+    "fp:f101424f9df57f5055adf20d",
+    "fp:d762e44478b6ceb9ac960ed9"
   ],
   "trade_autopsies": [
+    {
+      "id": "aut-1798649901875-2",
+      "timestamp": "2026-12-30T16:58:21.875859+00:00",
+      "ticker": "AAPL",
+      "direction": "LONG",
+      "strategy": "manual",
+      "factor": "momentum",
+      "is_win": false,
+      "pnl": -2.85,
+      "pnl_pct": -0.57,
+      "r_multiple": 0.0,
+      "exit_reason": "MANUAL_CLOSE",
+      "weight_before": 0.291,
+      "weight_after": 0.2837,
+      "weight_delta": -0.0073,
+      "lesson": "momentum damped (-0.0073); volatility penalty raised after MANUAL_CLOSE loss on AAPL."
+    },
     {
       "id": "aut-1798612830785-1",
       "timestamp": "2026-12-30T06:40:30.785485+00:00",
@@ -564,5 +582,5 @@
       "lesson": "momentum reinforced (+0.0068) after TEST_EXIT win on AAPL."
     }
   ],
-  "last_trade_win_rate": 50.0
+  "last_trade_win_rate": 33.33
 }

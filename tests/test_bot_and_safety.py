@@ -412,5 +412,261 @@ class TestPredictionLogAndTestLearnLoop(unittest.TestCase):
         self.assertEqual(len(ev_again["calibrationHistory"]), 1)
 
 
+class TestBotTraderEdgeCaseRegressions(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.db_path = str(Path(self.tmp.name) / "edge_ledger.db")
+        self.outcomes_path = str(Path(self.tmp.name) / "edge_outcomes.json")
+        self.orig_store = bte.ledger_store
+        self.orig_outcomes = sot.OUTCOMES_FILE
+        bte.ledger_store = QuantLedgerStore(self.db_path)
+        sot.OUTCOMES_FILE = self.outcomes_path
+        self.eng = bte.BotTraderEngine()
+
+    def tearDown(self):
+        self.eng.stop()
+        bte.ledger_store = self.orig_store
+        sot.OUTCOMES_FILE = self.orig_outcomes
+        self.tmp.cleanup()
+
+    def test_invalid_symbols_and_safe_int_inf_never_crash(self):
+        res_close = self.eng.close_position("INVALID SYMBOL!!")
+        self.assertFalse(res_close["success"])
+        self.assertIn("Invalid", res_close["error"])
+
+        res_wl = self.eng.update_config({"watchlist": ["SPY", "BAD TICKER!", "AAPL"]})
+        self.assertTrue(res_wl["success"])
+        self.assertEqual(res_wl["config"]["watchlist"], ["SPY", "AAPL"])
+
+        handler = bte.LiveMarketDataHandler(["SPY", "BAD TICKER!"])
+        self.assertEqual(handler.symbol_list, ["SPY"])
+
+        self.assertEqual(bte._safe_int(float("inf"), -1), -1)
+        self.assertEqual(bte._safe_int(float("nan"), -1), -1)
+
+    def test_update_config_strict_validation_and_zero_slippage(self):
+        # Reject ambiguous percent values passed for decimal fields (do NOT silently clamp 15 -> 0.50)
+        rej_pct = self.eng.update_config({"maxPositionPct": 15, "dailyLossLimitPct": 3})
+        self.assertFalse(rej_pct["success"])
+        self.assertAlmostEqual(self.eng._config["maxPositionPct"], 0.15, places=4)
+        self.assertAlmostEqual(self.eng._config["dailyLossLimitPct"], 0.03, places=4)
+
+        for bad in (
+            {"maxPositionPct": float("nan")},
+            {"slippageBps": -10},
+            {"pollIntervalSec": "abc"},
+            {"pollIntervalSec": True},
+            {"watchlist": "SPY,AAPL"},
+            {"watchlist": ["BAD TICKER!"]},
+            {"strategyId": "unknown_strategy"},
+        ):
+            res = self.eng.update_config(bad)
+            self.assertFalse(res["success"], f"Expected rejection for {bad}: {res}")
+
+        # Valid 0 bps slippage and decimal risk limits must persist accurately
+        ok = self.eng.update_config(
+            {"slippageBps": 0, "maxPositionPct": 0.12, "dailyLossLimitPct": 0.04}
+        )
+        self.assertTrue(ok["success"], ok)
+        self.assertEqual(ok["config"]["slippageBps"], 0.0)
+        self.assertAlmostEqual(ok["config"]["maxPositionPct"], 0.12, places=4)
+        self.assertAlmostEqual(ok["config"]["dailyLossLimitPct"], 0.04, places=4)
+
+    def test_start_reset_kill_switch_resets_day_start_equity(self):
+        self.eng._config["dayStartDate"] = bte._utc_date_str()
+        self.eng._config["dayStartEquity"] = 100000.0
+        self.eng._config["cash"] = 90000.0
+        self.eng._config["killSwitchTriggered"] = True
+        self.eng._config["killSwitchReason"] = "Daily drawdown 10%"
+        self.eng._save_config()
+
+        # Starting without explicit reset must remain locked
+        locked = self.eng.start(reset_kill_switch=False)
+        self.assertFalse(locked["success"])
+        self.assertTrue(locked.get("killSwitchLocked"))
+
+        # Explicit reset on start must rebase dayStartEquity so next tick does not immediately re-lock
+        with mock.patch.object(bte.threading.Thread, "start", return_value=None):
+            unlocked = self.eng.start(reset_kill_switch=True)
+        self.assertTrue(unlocked["success"])
+        self.assertAlmostEqual(self.eng._config["dayStartEquity"], 90000.0, places=2)
+        with mock.patch.object(bte.qbd, "fetch_ohlcv_bars", return_value={"bars": [], "error": "none"}):
+            with mock.patch.object(
+                bte.micro,
+                "fetch_market_regime",
+                return_value={
+                    "regime": "NEUTRAL",
+                    "longSizeMult": 1.0,
+                    "shortSizeMult": 1.0,
+                    "session": {"allowNewEntries": True},
+                },
+            ):
+                tick = self.eng.run_tick()
+        self.assertFalse(tick["killSwitchTriggered"])
+        self.assertFalse(self.eng._config["killSwitchTriggered"])
+
+    def test_rapid_stop_start_does_not_spawn_duplicate_loop_threads(self):
+        import threading
+        import time
+
+        started_ev = threading.Event()
+        release_ev = threading.Event()
+        calls = [0]
+
+        def slow_tick(force_refresh=False):
+            calls[0] += 1
+            if calls[0] == 1:
+                started_ev.set()
+                release_ev.wait(timeout=2.0)
+            return {"success": True}
+
+        self.eng.run_tick = slow_tick  # type: ignore[method-assign]
+        self.eng._config["pollIntervalSec"] = 15
+        self.eng.start()
+        self.assertTrue(started_ev.wait(timeout=1.0))
+        old_thread = self.eng._thread
+        self.eng.stop()
+        self.eng.start()
+        new_thread = self.eng._thread
+        release_ev.set()
+        time.sleep(0.15)
+        self.assertIsNot(old_thread, new_thread)
+        self.assertFalse(old_thread.is_alive())
+        self.assertTrue(new_thread.is_alive())
+
+    def test_malformed_bars_rejected_in_live_handler_and_backtest(self):
+        handler = bte.LiveMarketDataHandler(["SPY"])
+        bad_bars = [{"date": "2026-12-29", "open": 100, "high": 101, "low": 99, "close": float("nan"), "volume": 1000}]
+        with mock.patch.object(bte.qbd, "fetch_ohlcv_bars", return_value={"bars": bad_bars, "source": "MOCK"}):
+            evs = handler.update_bars()
+        self.assertEqual(evs, [])
+        self.assertIn("SPY", handler.data_errors)
+
+        all_zero = [
+            {"date": f"2025-{(i // 28) + 1:02d}-{(i % 28) + 1:02d}", "open": None, "high": 0, "low": 0, "close": 0, "volume": 0}
+            for i in range(90)
+        ]
+        bt_zero = self.eng.run_backtest_validation("SPY", bars_override=all_zero)
+        self.assertFalse(bt_zero["success"])
+        self.assertEqual(bt_zero["dataMode"], "UNAVAILABLE")
+
+        # Valid bars missing adj_close must NOT crash with KeyError
+        no_adj = _make_synthetic_bars(90, 100.0)
+        for b in no_adj:
+            b.pop("adj_close", None)
+        bt_ok = self.eng.run_backtest_validation("SPY", bars_override=no_adj)
+        self.assertTrue(bt_ok["success"], bt_ok)
+
+    def test_manual_order_cash_short_limit_and_close_fallback(self):
+        self.eng._config["allowShort"] = False
+        self.eng._config["cash"] = 1000.0
+        good_bars = _make_synthetic_bars(30, 100.0)
+        for b in good_bars:
+            b["open"] = b["close"] = b["adj_close"] = 100.0
+            b["high"] = 101.0
+            b["low"] = 99.0
+
+        with mock.patch.object(bte.qbd, "fetch_ohlcv_bars", return_value={"bars": good_bars, "source": "MOCK"}):
+            b1 = self.eng.submit_manual_order({"symbol": "AAPL", "direction": "BUY", "quantity": 5})
+            self.assertTrue(b1["success"], b1)
+
+            # Scale-in exceeding remaining cash must be rejected (no negative cash)
+            b2 = self.eng.submit_manual_order({"symbol": "AAPL", "direction": "BUY", "quantity": 50})
+            self.assertFalse(b2["success"])
+            self.assertGreaterEqual(self.eng._config["cash"], 0.0)
+
+            # SELL without open position when allowShort=False must be rejected
+            s1 = self.eng.submit_manual_order({"symbol": "MSFT", "direction": "SELL", "quantity": 5})
+            self.assertFalse(s1["success"])
+            self.assertNotIn("MSFT", self.eng._positions)
+
+            # Unfillable limit BUY below market must be rejected honestly
+            lmt = self.eng.submit_manual_order(
+                {"symbol": "SPY", "direction": "BUY", "quantity": 1, "orderType": "LMT", "limitPrice": 50.0}
+            )
+            self.assertFalse(lmt["success"])
+
+        # close_position falls back to currentPrice when bar close is 0/NaN
+        with mock.patch.object(
+            bte.qbd,
+            "fetch_ohlcv_bars",
+            return_value={"bars": [{"date": "2026-12-29", "close": 0.0}], "source": "MOCK"},
+        ):
+            c_res = self.eng.close_position("AAPL")
+        self.assertTrue(c_res["success"], c_res)
+        self.assertNotIn("AAPL", self.eng._positions)
+
+    def test_position_risk_fields_persist_across_restart(self):
+        # Legacy table without the 5 new columns must migrate non-destructively
+        import sqlite3
+
+        legacy_db = str(Path(self.tmp.name) / "legacy.db")
+        conn = sqlite3.connect(legacy_db)
+        conn.execute(
+            """
+            CREATE TABLE bot_positions (
+                symbol TEXT PRIMARY KEY,
+                id TEXT NOT NULL,
+                side TEXT NOT NULL,
+                quantity INTEGER NOT NULL,
+                entry_price REAL NOT NULL,
+                current_price REAL NOT NULL,
+                entry_time TEXT NOT NULL,
+                strategy_id TEXT NOT NULL,
+                stop_loss REAL,
+                take_profit REAL,
+                commission_paid REAL NOT NULL DEFAULT 0.0,
+                mode TEXT NOT NULL DEFAULT 'PAPER',
+                updated_at TEXT NOT NULL
+            )
+            """
+        )
+        conn.execute(
+            "INSERT INTO bot_positions VALUES ('SPY','id1','LONG',5,500.0,502.0,'2026-12-01T00:00:00Z','composite_brain',490.0,520.0,1.3,'PAPER','2026-12-01T00:00:00Z')"
+        )
+        conn.commit()
+        conn.close()
+
+        migrated = QuantLedgerStore(legacy_db)
+        rows = migrated.list_bot_positions()
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["symbol"], "SPY")
+        self.assertEqual(rows[0]["sector"], "Equities")
+
+        # Save all 5 risk fields and verify round-trip reload
+        rows[0].update(
+            {
+                "tp1Price": 510.0,
+                "tp1Hit": True,
+                "highWaterMark": 512.5,
+                "entryAtr": 4.25,
+                "sector": "Index ETF",
+            }
+        )
+        migrated.upsert_bot_position(rows[0])
+        reloaded = migrated.list_bot_positions()[0]
+        self.assertAlmostEqual(reloaded["tp1Price"], 510.0, places=2)
+        self.assertTrue(reloaded["tp1Hit"])
+        self.assertAlmostEqual(reloaded["highWaterMark"], 512.5, places=2)
+        self.assertAlmostEqual(reloaded["entryAtr"], 4.25, places=2)
+        self.assertEqual(reloaded["sector"], "Index ETF")
+
+    def test_get_status_fetches_regime_outside_lock(self):
+        acquired_during_fetch = []
+
+        def fake_regime():
+            got = self.eng._lock.acquire(blocking=False)
+            if got:
+                self.eng._lock.release()
+            acquired_during_fetch.append(got)
+            return {"regime": "NEUTRAL", "longSizeMult": 1.0, "shortSizeMult": 1.0, "session": {"allowNewEntries": True}}
+
+        self.eng._last_regime = None
+        with mock.patch.object(bte.micro, "fetch_market_regime", side_effect=fake_regime):
+            st = self.eng.get_status()
+        self.assertTrue(st["success"])
+        self.assertEqual(acquired_during_fetch, [True])
+
+
 if __name__ == "__main__":
     unittest.main()

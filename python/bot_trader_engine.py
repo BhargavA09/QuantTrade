@@ -140,9 +140,17 @@ def _safe_float(val: Any, default: float = 0.0) -> float:
 
 def _safe_int(val: Any, default: int = 0) -> int:
     try:
-        return int(float(val))
-    except (TypeError, ValueError):
+        f = float(val)
+        return int(f) if math.isfinite(f) else default
+    except (TypeError, ValueError, OverflowError):
         return default
+
+
+def _try_sanitize_ticker(val: Any) -> str:
+    try:
+        return qbd.sanitize_ticker(val)
+    except (ValueError, TypeError):
+        return ""
 
 
 def _mean(vals: List[float]) -> float:
@@ -398,7 +406,7 @@ class LiveMarketDataHandler(DataHandler):
     """Fetches real cleaned OHLCV bars via quant_brain_diagnostics (120s TTL cache)."""
 
     def __init__(self, symbol_list: List[str], range_str: str = "1y", force_refresh: bool = False):
-        self.symbol_list = [qbd.sanitize_ticker(s) for s in symbol_list if qbd.sanitize_ticker(s)]
+        self.symbol_list = [s for s in (_try_sanitize_ticker(x) for x in symbol_list) if s]
         self.range_str = range_str
         self.force_refresh = force_refresh
         self.latest_symbol_data: Dict[str, List[Dict[str, Any]]] = {}
@@ -435,14 +443,19 @@ class LiveMarketDataHandler(DataHandler):
             if not bars:
                 self.data_errors[sym] = res.get("error") or "No bar data returned"
                 continue
-            self.latest_symbol_data[sym] = bars
-            last = bars[-1]
-            atr_val = qbd.compute_atr(bars, period=14)
+            valid_bars = [b for b in bars if _safe_float(b.get("close"), 0.0) > 0]
+            if not valid_bars:
+                self.data_errors[sym] = "Malformed bar data (non-positive or non-finite close price)"
+                continue
+            self.latest_symbol_data[sym] = valid_bars
+            last = valid_bars[-1]
+            last_close = _safe_float(last.get("close"), 0.0)
+            atr_val = qbd.compute_atr(valid_bars, period=14)
             events.append(
                 MarketEvent(
                     symbol=sym,
-                    price=_safe_float(last.get("close")),
-                    bar_date=str(last.get("date")),
+                    price=last_close,
+                    bar_date=str(last.get("date") or ""),
                     volume=_safe_float(last.get("volume")),
                     atr=atr_val,
                 )
@@ -950,7 +963,7 @@ class BotTraderEngine:
         wl = cfg.get("watchlist")
         if not isinstance(wl, list) or not wl:
             wl = list(DEFAULT_WATCHLIST)
-        cfg["watchlist"] = [s for s in (qbd.sanitize_ticker(x) for x in wl) if s][:20] or list(DEFAULT_WATCHLIST)
+        cfg["watchlist"] = [s for s in (_try_sanitize_ticker(x) for x in wl) if s][:20] or list(DEFAULT_WATCHLIST)
         cfg["pollIntervalSec"] = int(_clamp(_safe_float(cfg.get("pollIntervalSec"), 60), 15, 300))
         cfg["maxPositionPct"] = round(_clamp(_safe_float(cfg.get("maxPositionPct"), 0.15), 0.02, 0.50), 4)
         cfg["maxOpenPositions"] = int(_clamp(_safe_float(cfg.get("maxOpenPositions"), 4), 1, 20))
@@ -1436,6 +1449,9 @@ class BotTraderEngine:
                 ev = eq_queue.get()
                 if ev.type == "MARKET":
                     mkt_ev: MarketEvent = ev
+                    if not (math.isfinite(mkt_ev.price) and mkt_ev.price > 0):
+                        self._data_errors[mkt_ev.symbol] = "Invalid market price (non-positive or non-finite)"
+                        continue
                     latest_prices[mkt_ev.symbol] = mkt_ev.price
                     ledger_store.record_bot_event(mkt_ev.to_dict())
                     tick_events.append(mkt_ev.to_dict())
@@ -1853,15 +1869,15 @@ class BotTraderEngine:
                 "status": self.get_status(),
             }
 
-    def _loop(self) -> None:
-        while not self._stop_event.is_set():
+    def _loop(self, stop_event: threading.Event) -> None:
+        while not stop_event.is_set():
             try:
                 self.run_tick(force_refresh=False)
             except Exception as e:
                 with self._lock:
                     self._last_error = str(e)[:200]
             interval = _safe_int(self._config.get("pollIntervalSec"), 60)
-            if self._stop_event.wait(timeout=max(15, interval)):
+            if stop_event.wait(timeout=max(15, interval)):
                 break
 
     def reset_kill_switch(self) -> Dict[str, Any]:
@@ -1892,14 +1908,20 @@ class BotTraderEngine:
                         "killSwitchLocked": True,
                         "status": self.get_status(),
                     }
+                totals = self._compute_portfolio_totals()
                 self._config["killSwitchTriggered"] = False
                 self._config["killSwitchReason"] = ""
+                self._config["dayStartDate"] = _utc_date_str()
+                self._config["dayStartEquity"] = totals["equity"]
                 self._save_config()
             if self._running and self._thread and self._thread.is_alive():
                 return {"success": True, "message": "Bot is already running", "status": self.get_status()}
-            self._stop_event.clear()
+            # Use a fresh per-thread stop event so rapid stop->start cannot revive a previous loop thread
+            self._stop_event.set()
+            loop_stop_event = threading.Event()
+            self._stop_event = loop_stop_event
             self._running = True
-            self._thread = threading.Thread(target=self._loop, name="QuantBotLoop", daemon=True)
+            self._thread = threading.Thread(target=self._loop, args=(loop_stop_event,), name="QuantBotLoop", daemon=True)
             self._thread.start()
             ledger_store.record_bot_event(
                 {
@@ -1930,15 +1952,9 @@ class BotTraderEngine:
             return {"success": True, "message": "Simulated bot paused", "status": self.get_status()}
 
     def update_config(self, payload: Dict[str, Any]) -> Dict[str, Any]:
+        if not isinstance(payload, dict):
+            return {"success": False, "error": "Configuration payload must be a JSON object."}
         with self._lock:
-            if "watchlist" in payload and isinstance(payload["watchlist"], list):
-                cleaned = [s for s in (qbd.sanitize_ticker(x) for x in payload["watchlist"]) if s]
-                # deduplicate preserving order
-                dedup = list(dict.fromkeys(cleaned))[:20]
-                if dedup:
-                    self._config["watchlist"] = dedup
-            if "strategyId" in payload and payload["strategyId"] in SUPPORTED_STRATEGIES:
-                self._config["strategyId"] = payload["strategyId"]
             if "executionMode" in payload:
                 req_mode = str(payload["executionMode"]).upper()
                 if req_mode == "LIVE":
@@ -1947,50 +1963,75 @@ class BotTraderEngine:
                         "error": "Live brokerage execution has been permanently removed. Theoretical simulation only.",
                         "status": self.get_status(),
                     }
-                self._config["executionMode"] = "SIMULATION_PAPER_ONLY"
 
-            if "pollIntervalSec" in payload:
-                self._config["pollIntervalSec"] = int(_clamp(_safe_float(payload["pollIntervalSec"], 60), 15, 300))
-            if "maxPositionPct" in payload:
-                self._config["maxPositionPct"] = round(_clamp(_safe_float(payload["maxPositionPct"], 0.15), 0.02, 0.50), 4)
-            if "maxOpenPositions" in payload:
-                self._config["maxOpenPositions"] = int(_clamp(_safe_float(payload["maxOpenPositions"], 4), 1, 20))
-            if "dailyLossLimitPct" in payload:
-                self._config["dailyLossLimitPct"] = round(_clamp(_safe_float(payload["dailyLossLimitPct"], 0.03), 0.005, 0.25), 4)
-            if "stopAtrMult" in payload:
-                self._config["stopAtrMult"] = round(_clamp(_safe_float(payload["stopAtrMult"], 2.0), 0.5, 8.0), 2)
-            if "takeProfitAtrMult" in payload:
-                self._config["takeProfitAtrMult"] = round(_clamp(_safe_float(payload["takeProfitAtrMult"], 3.0), 0.5, 12.0), 2)
-            if "slippageBps" in payload:
-                self._config["slippageBps"] = round(_clamp(_safe_float(payload["slippageBps"], 5.0), 0.0, 100.0), 2)
-            if "allowShort" in payload:
-                self._config["allowShort"] = bool(payload["allowShort"])
-            if "autoLearningFeedback" in payload:
-                self._config["autoLearningFeedback"] = bool(payload["autoLearningFeedback"])
-            if "autoScanUniverse" in payload:
-                self._config["autoScanUniverse"] = bool(payload["autoScanUniverse"])
-            if "autoScanExcludePopular" in payload:
-                self._config["autoScanExcludePopular"] = bool(payload["autoScanExcludePopular"])
-            if "partialTpEnabled" in payload:
-                self._config["partialTpEnabled"] = bool(payload["partialTpEnabled"])
-            if "tp1AtrMult" in payload:
-                self._config["tp1AtrMult"] = round(_clamp(_safe_float(payload["tp1AtrMult"], 1.5), 0.5, 6.0), 2)
-            if "trailingStopEnabled" in payload:
-                self._config["trailingStopEnabled"] = bool(payload["trailingStopEnabled"])
-            if "sessionGuardEnabled" in payload:
-                self._config["sessionGuardEnabled"] = bool(payload["sessionGuardEnabled"])
-            if "eodFlattenEnabled" in payload:
-                self._config["eodFlattenEnabled"] = bool(payload["eodFlattenEnabled"])
-            if "regimeFilterEnabled" in payload:
-                self._config["regimeFilterEnabled"] = bool(payload["regimeFilterEnabled"])
-            if "maxPositionsPerSector" in payload:
-                self._config["maxPositionsPerSector"] = int(_clamp(_safe_float(payload["maxPositionsPerSector"], 2), 1, 10))
-            if "catalystVetoEnabled" in payload:
-                self._config["catalystVetoEnabled"] = bool(payload["catalystVetoEnabled"])
-            if "orderCooldownSec" in payload:
-                self._config["orderCooldownSec"] = int(_clamp(_safe_float(payload["orderCooldownSec"], 300), 30, 3600))
-            if "maxSpreadPct" in payload:
-                self._config["maxSpreadPct"] = round(_clamp(_safe_float(payload["maxSpreadPct"], 0.75), 0.05, 5.0), 2)
+            def _parse_num(field: str, lo: float, hi: float, hint: str = "") -> Tuple[Optional[float], Optional[str]]:
+                raw = payload[field]
+                if isinstance(raw, bool):
+                    return None, f"{field} must be a finite number between {lo} and {hi}."
+                try:
+                    val = float(raw)
+                except (TypeError, ValueError):
+                    return None, f"{field} must be a finite number between {lo} and {hi}."
+                if not math.isfinite(val):
+                    return None, f"{field} must be a finite number between {lo} and {hi}."
+                if val < lo or val > hi:
+                    suffix = f" {hint}" if hint else ""
+                    return None, f"{field} must be between {lo} and {hi}.{suffix}"
+                return val, None
+
+            # Validate all supplied fields BEFORE mutating self._config
+            updates: Dict[str, Any] = {}
+            if "watchlist" in payload:
+                if not isinstance(payload["watchlist"], list):
+                    return {"success": False, "error": "watchlist must be an array of ticker symbols.", "status": self.get_status()}
+                cleaned = [s for s in (_try_sanitize_ticker(x) for x in payload["watchlist"]) if s]
+                dedup = list(dict.fromkeys(cleaned))[:20]
+                if not dedup:
+                    return {"success": False, "error": "Watchlist must contain at least one valid ticker symbol.", "status": self.get_status()}
+                updates["watchlist"] = dedup
+            if "strategyId" in payload:
+                if payload["strategyId"] not in SUPPORTED_STRATEGIES:
+                    return {"success": False, "error": f"Unsupported strategyId: {payload['strategyId']}", "status": self.get_status()}
+                updates["strategyId"] = payload["strategyId"]
+            if "executionMode" in payload:
+                updates["executionMode"] = "SIMULATION_PAPER_ONLY"
+
+            numeric_specs = [
+                ("pollIntervalSec", 15, 300, True, ""),
+                ("maxPositionPct", 0.02, 0.50, False, "(decimal fraction, e.g. 0.15 for 15%)"),
+                ("maxOpenPositions", 1, 20, True, ""),
+                ("dailyLossLimitPct", 0.005, 0.25, False, "(decimal fraction, e.g. 0.03 for 3%)"),
+                ("stopAtrMult", 0.5, 8.0, False, ""),
+                ("takeProfitAtrMult", 0.5, 12.0, False, ""),
+                ("slippageBps", 0.0, 100.0, False, ""),
+                ("tp1AtrMult", 0.5, 6.0, False, ""),
+                ("maxPositionsPerSector", 1, 10, True, ""),
+                ("orderCooldownSec", 30, 3600, True, ""),
+                ("maxSpreadPct", 0.05, 5.0, False, "(percent, e.g. 0.75 for 0.75%)"),
+            ]
+            for field, lo, hi, as_int, hint in numeric_specs:
+                if field in payload:
+                    parsed, err = _parse_num(field, lo, hi, hint)
+                    if err is not None or parsed is None:
+                        return {"success": False, "error": err, "status": self.get_status()}
+                    updates[field] = int(round(parsed)) if as_int else round(parsed, 4 if field in ("maxPositionPct", "dailyLossLimitPct") else 2)
+
+            for bool_field in (
+                "allowShort",
+                "autoLearningFeedback",
+                "autoScanUniverse",
+                "autoScanExcludePopular",
+                "partialTpEnabled",
+                "trailingStopEnabled",
+                "sessionGuardEnabled",
+                "eodFlattenEnabled",
+                "regimeFilterEnabled",
+                "catalystVetoEnabled",
+            ):
+                if bool_field in payload:
+                    updates[bool_field] = bool(payload[bool_field])
+
+            self._config.update(updates)
             self._save_config()
             return {"success": True, "config": dict(self._config), "status": self.get_status()}
 
@@ -2003,7 +2044,7 @@ class BotTraderEngine:
     ) -> Dict[str, Any]:
         """Updates bot watchlist from live market-wide intraday scanner (or explicit picks)."""
         if custom_symbols:
-            picked = list(dict.fromkeys([s for s in (qbd.sanitize_ticker(x) for x in custom_symbols) if s]))[:20]
+            picked = list(dict.fromkeys([s for s in (_try_sanitize_ticker(x) for x in custom_symbols) if s]))[:20]
             scan_res: Dict[str, Any] = {"symbols": picked, "picks": [], "scanMeta": {"source": "custom_scan_picks"}}
         else:
             try:
@@ -2015,9 +2056,9 @@ class BotTraderEngine:
                 exclude_popular=bool(exclude_popular),
                 force_refresh=bool(force_refresh),
             )
-            picked = list(scan_res.get("symbols") or [])
+            picked = [s for s in (_try_sanitize_ticker(x) for x in (scan_res.get("symbols") or [])) if s]
             for pk in (scan_res.get("picks") or []):
-                tkr = qbd.sanitize_ticker(pk.get("ticker"))
+                tkr = _try_sanitize_ticker(pk.get("ticker"))
                 if tkr and pk.get("sector"):
                     self._symbol_sectors[tkr] = str(pk.get("sector"))
 
@@ -2079,12 +2120,16 @@ class BotTraderEngine:
             if order_type not in ("MKT", "LMT"):
                 order_type = "MKT"
             limit_price = _safe_float(payload.get("limitPrice"), 0.0) if order_type == "LMT" else None
+            if order_type == "LMT" and (limit_price is None or limit_price <= 0):
+                return {"success": False, "error": "Limit price must be a positive number for LMT orders."}
 
             res = qbd.fetch_ohlcv_bars(sym, range_str="3mo", cache_ttl=60.0)
             bars = res.get("bars") or []
             if not bars:
                 return {"success": False, "error": f"Unable to fetch live price for {sym}: {res.get('error') or 'no data'}"}
-            mkt_price = _safe_float(bars[-1].get("close"))
+            mkt_price = _safe_float(bars[-1].get("close"), 0.0)
+            if not (math.isfinite(mkt_price) and mkt_price > 0):
+                return {"success": False, "error": f"Invalid market price received for {sym}."}
             atr = qbd.compute_atr(bars, period=14) or (mkt_price * 0.02)
 
             exec_handler, exec_err = self._get_execution_handler()
@@ -2092,10 +2137,19 @@ class BotTraderEngine:
                 return {"success": False, "error": exec_err or "Execution handler unavailable."}
 
             existing = self._positions.get(sym)
-            if not existing and direction == "BUY":
+            existing_side = str(existing.get("side") or "LONG").upper() if existing else None
+            if direction == "BUY" and (existing is None or existing_side == "LONG"):
                 cash = _safe_float(self._config.get("cash"), 0.0)
-                if mkt_price * qty > cash:
-                    return {"success": False, "error": f"Insufficient cash (${cash:.2f}) for ~${mkt_price * qty:.2f} order."}
+                est_comm = calculate_ib_commission(qty)
+                if mkt_price * qty + est_comm > cash:
+                    return {"success": False, "error": f"Insufficient cash (${cash:.2f}) for ~${mkt_price * qty + est_comm:.2f} order."}
+            if direction == "SELL" and existing is None and not bool(self._config.get("allowShort", False)):
+                return {"success": False, "error": f"No open LONG position in {sym} to sell (enable Allow Short in Config to open simulated shorts)."}
+            if order_type == "LMT" and limit_price is not None:
+                if direction == "BUY" and mkt_price > limit_price:
+                    return {"success": False, "error": f"Limit BUY ${limit_price:.2f} is below current market ${mkt_price:.2f}; order not filled in instant paper simulator."}
+                if direction == "SELL" and mkt_price < limit_price:
+                    return {"success": False, "error": f"Limit SELL ${limit_price:.2f} is above current market ${mkt_price:.2f}; order not filled in instant paper simulator."}
 
             stop_mult = _safe_float(self._config.get("stopAtrMult"), 2.0)
             tp_mult = _safe_float(self._config.get("takeProfitAtrMult"), 3.0)
@@ -2126,13 +2180,18 @@ class BotTraderEngine:
 
     def close_position(self, symbol: str, reason: str = "MANUAL_CLOSE") -> Dict[str, Any]:
         with self._lock:
-            sym = qbd.sanitize_ticker(symbol)
+            sym = _try_sanitize_ticker(symbol)
+            if not sym:
+                return {"success": False, "error": "Invalid ticker symbol."}
             pos = self._positions.get(sym)
             if not pos:
                 return {"success": False, "error": f"No open bot position for {sym}."}
             res = qbd.fetch_ohlcv_bars(sym, range_str="1mo", cache_ttl=60.0)
             bars = res.get("bars") or []
-            mkt_price = _safe_float(bars[-1].get("close")) if bars else _safe_float(pos.get("currentPrice"), _safe_float(pos.get("entryPrice")))
+            bar_px = _safe_float(bars[-1].get("close"), 0.0) if bars else 0.0
+            mkt_price = bar_px if bar_px > 0 else _safe_float(pos.get("currentPrice"), _safe_float(pos.get("entryPrice"), 0.0))
+            if not (math.isfinite(mkt_price) and mkt_price > 0):
+                return {"success": False, "error": f"Invalid market price for {sym}."}
             exec_handler, exec_err = self._get_execution_handler()
             if exec_err or exec_handler is None:
                 return {"success": False, "error": exec_err or "Execution handler unavailable."}
@@ -2268,15 +2327,15 @@ class BotTraderEngine:
                     "error": f"Historical OHLCV unavailable for {sym}. No fabricated prices were substituted ({res.get('error') or 'empty series'}).",
                 }
 
-        if len(bars) < 80:
+        clean_bars = [b for b in bars if _safe_float(b.get("close"), 0.0) > 0]
+        if len(clean_bars) < 80:
             return {
                 "success": False,
                 "dataMode": "UNAVAILABLE",
-                "error": f"Need at least 80 real daily bars for {sym} replay (got {len(bars)}).",
+                "error": f"Need at least 80 valid real daily bars for {sym} replay (got {len(clean_bars)}).",
             }
 
-        validation = dqm.validate_ohlcv_series(bars, sym, max_age_days=14.0)
-        clean_bars = bars
+        validation = dqm.validate_ohlcv_series(clean_bars, sym, max_age_days=14.0)
 
         handler = HistoricalBarReplayHandler(sym, clean_bars)
         strategy = strategy_override if strategy_override is not None else _build_strategy(strategy_id, handler, allow_short=False)
@@ -2602,7 +2661,8 @@ class BotTraderEngine:
                 ],
             }
 
-            return {
+            cached_regime = self._last_regime
+            out_status = {
                 "success": True,
                 "running": bool(self._running and self._thread and self._thread.is_alive()),
                 "executionMode": "SIMULATION_PAPER_ONLY",
@@ -2662,8 +2722,18 @@ class BotTraderEngine:
                 "latestSignals": list(self._latest_signals.values()),
                 "equityCurve": eq_curve,
                 "recentClosedTrades": bot_closed[:25],
-                "marketRegime": self._last_regime or micro.fetch_market_regime(),
+                "marketRegime": cached_regime,
             }
+        # Fetch market regime outside self._lock so live network I/O cannot block ticks/controls
+        if out_status["marketRegime"] is None:
+            try:
+                fetched_regime = micro.fetch_market_regime()
+            except Exception:
+                fetched_regime = {"regime": "NEUTRAL", "longSizeMult": 1.0, "shortSizeMult": 1.0, "session": micro.get_market_session_status()}
+            with self._lock:
+                self._last_regime = fetched_regime
+            out_status["marketRegime"] = fetched_regime
+        return out_status
 
     def get_history(self, limit: int = 100, event_type: Optional[str] = None) -> Dict[str, Any]:
         with self._lock:

@@ -130,8 +130,14 @@ export const TradingTerminalDeltaGammaGauge: React.FC<TradingTerminalDeltaGammaG
 
   // Debounced Quantitative Calculation to prevent tick-chatter and 429 rate limit errors
   const loadSensitivity = useCallback(async () => {
+    if (!Number.isFinite(currentPrice) || currentPrice <= 0) {
+      setData(null);
+      setLoading(false);
+      setError('A valid positive spot price is required to compute Delta-Gamma sensitivity.');
+      return;
+    }
     setLoading(true);
-    const spotPrice = currentPrice > 0 ? currentPrice : 140.0;
+    const spotPrice = currentPrice;
     const params = {
       ticker: selectedTicker,
       spot: spotPrice,
@@ -183,24 +189,28 @@ export const TradingTerminalDeltaGammaGauge: React.FC<TradingTerminalDeltaGammaG
     return () => clearTimeout(timer);
   }, [loadSensitivity]);
 
-  // Execute Algorithmic Delta Hedge Order
+  // Execute Simulated Paper Delta Hedge
   const handleExecuteHedge = useCallback(() => {
     if (!data || data.hedgingRequirement.rebalanceShares === 0) return;
+    if (!Number.isFinite(currentPrice) || currentPrice <= 0) {
+      setError('Cannot simulate delta hedge without a valid positive spot price.');
+      return;
+    }
     setIsExecutingHedge(true);
     try {
       const record = quantTraderBrain.executeDeltaHedgeOrder({
         ticker: selectedTicker,
         sharesToTrade: data.hedgingRequirement.rebalanceShares,
-        currentPrice: currentPrice > 0 ? currentPrice : 140.0,
+        currentPrice,
         currentDelta: data.shockedGreeks.shockedDelta,
         targetDelta,
-        notes: `Dynamic Delta Rebalance: ${data.hedgingRequirement.rebalanceShares > 0 ? 'BUY' : 'SELL'} ${Math.abs(data.hedgingRequirement.rebalanceShares)} shs @ $${currentPrice.toFixed(2)}`
+        notes: `SIMULATED PAPER Delta Rebalance: ${data.hedgingRequirement.rebalanceShares > 0 ? 'BUY' : 'SELL'} ${Math.abs(data.hedgingRequirement.rebalanceShares)} shs @ $${currentPrice.toFixed(2)}`
       });
-      setHedgeFeedback(`Successfully executed ${record.hedgeAction} ${record.shares} shares of ${record.ticker} @ $${record.executionPrice.toFixed(2)} (Slippage: ${record.slippagePct}%). Delta realigned to ${record.postDelta}Δ`);
+      setHedgeFeedback(`Simulated paper ${record.hedgeAction} ${record.shares} shares of ${record.ticker} @ $${record.executionPrice.toFixed(2)} (Slippage: ${record.slippagePct}%). No real order placed. Delta realigned to ${record.postDelta}Δ`);
       setTimeout(() => setHedgeFeedback(null), 6000);
       loadSensitivity();
     } catch (err: any) {
-      setError(err?.message || 'Failed to execute delta hedge order');
+      setError(err?.message || 'Failed to simulate delta hedge');
     } finally {
       setIsExecutingHedge(false);
     }
@@ -1132,10 +1142,10 @@ export const TradingTerminalDeltaGammaGauge: React.FC<TradingTerminalDeltaGammaG
                   <Play className={`w-3.5 h-3.5 ${isExecutingHedge ? 'animate-spin' : ''}`} />
                   <span>
                     {isExecutingHedge
-                      ? 'Executing Hedge Order...'
+                      ? 'Simulating Paper Hedge...'
                       : data.hedgingRequirement.rebalanceShares === 0
                         ? 'Delta-Neutral: No Rebalance Needed'
-                        : `Execute Delta Hedge: ${data.hedgingRequirement.rebalanceShares > 0 ? 'BUY' : 'SELL'} ${Math.abs(data.hedgingRequirement.rebalanceShares)} Shs ${selectedTicker}`}
+                        : `Simulated Paper Hedge: ${data.hedgingRequirement.rebalanceShares > 0 ? 'BUY' : 'SELL'} ${Math.abs(data.hedgingRequirement.rebalanceShares)} Shs ${selectedTicker}`}
                   </span>
                 </button>
               </div>

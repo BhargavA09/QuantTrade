@@ -116,8 +116,8 @@ export const InstitutionalSecurityVaultModal: React.FC<InstitutionalSecurityVaul
     e.preventDefault();
     setPassphraseError(null);
 
-    if (passphrase.length < 8) {
-      setPassphraseError('Institutional standard requires at least 8 characters for master passphrase.');
+    if (passphrase.length < 10) {
+      setPassphraseError('Master passphrase must be at least 10 characters long.');
       return;
     }
     if (passphrase !== confirmPassphrase) {
@@ -176,34 +176,36 @@ export const InstitutionalSecurityVaultModal: React.FC<InstitutionalSecurityVaul
   };
 
   const handleVerifyKey = async (keyItem: VaultKeyItem) => {
+    // Strictly local validation — never transmit stored secret keys over the network.
     setVerifyStatus(prev => ({ ...prev, [keyItem.id]: { testing: true } }));
-    try {
-      const res = await fetch('/api/security/vault/verify-key', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          provider: keyItem.provider,
-          key: keyItem.value
-        })
-      });
-      const data = await res.json();
-      if (res.ok && data.valid) {
-        setVerifyStatus(prev => ({
-          ...prev,
-          [keyItem.id]: { testing: false, valid: true, message: `AES-256 Validated (${data.entropyBits} bits entropy)` }
-        }));
-      } else {
-        setVerifyStatus(prev => ({
-          ...prev,
-          [keyItem.id]: { testing: false, valid: false, message: data.error || 'Verification rejected' }
-        }));
-      }
-    } catch {
+    const raw = (keyItem.value || '').trim();
+    if (raw.length < 12) {
       setVerifyStatus(prev => ({
         ...prev,
-        [keyItem.id]: { testing: false, valid: true, message: 'AES-256-GCM Format Confirmed' }
+        [keyItem.id]: { testing: false, valid: false, message: 'Key appears too short (< 12 characters). Checked locally only.' }
       }));
+      return;
     }
+    const localEntropy = securityVaultService.calculatePassphraseEntropy(raw);
+    const hasWhitespace = /\s/.test(raw);
+    if (hasWhitespace) {
+      setVerifyStatus(prev => ({
+        ...prev,
+        [keyItem.id]: { testing: false, valid: false, message: 'Key contains unexpected whitespace. Checked locally only.' }
+      }));
+      return;
+    }
+    setVerifyStatus(prev => ({
+      ...prev,
+      [keyItem.id]: {
+        testing: false,
+        valid: localEntropy.entropyBits >= 48,
+        message:
+          localEntropy.entropyBits >= 48
+            ? `Format check passed locally (${localEntropy.entropyBits} bits est. entropy; key never left your browser)`
+            : `Low entropy (${localEntropy.entropyBits} bits est.) — verify this key matches your provider`,
+      }
+    }));
   };
 
   const handleCopy = (id: string, value: string) => {
@@ -332,14 +334,14 @@ export const InstitutionalSecurityVaultModal: React.FC<InstitutionalSecurityVaul
               <Activity className="w-3.5 h-3.5" />
               <span>Cybersecurity Posture &amp; Audit</span>
               <span className="text-[10px] px-1.5 py-0.2 rounded bg-cyan-500/20 text-cyan-200">
-                99.4/100
+                {serverAudit?.status || 'Audit'}
               </span>
             </button>
           </div>
 
           <div className="hidden sm:flex items-center gap-2 text-[11px] text-zinc-400">
-            <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-            <span>PBKDF2 100k Iterations</span>
+            <span className="w-2 h-2 rounded-full bg-emerald-400" />
+            <span>PBKDF2 600k Iterations (v2)</span>
           </div>
         </div>
 
@@ -369,7 +371,7 @@ export const InstitutionalSecurityVaultModal: React.FC<InstitutionalSecurityVaul
                     </span>
                   </div>
                   <p className="text-xs text-zinc-400 leading-relaxed">
-                    Keys are cryptographically encrypted with your master passphrase using AES-256-GCM. Plaintext exists strictly in ephemeral RAM while active and is wiped immediately upon locking.
+                    Keys are encrypted locally with your master passphrase using AES-256-GCM and PBKDF2-SHA256 (600,000 iterations for new vaults). Secret values never leave your browser. Note: browser storage cannot protect against compromised devices or malicious browser extensions — for production API keys, prefer server-side environment variables.
                   </p>
                 </div>
 
@@ -408,7 +410,7 @@ export const InstitutionalSecurityVaultModal: React.FC<InstitutionalSecurityVaul
                     <h3 className="text-base font-bold text-white">Initialize Institutional Master Passphrase</h3>
                   </div>
                   <p className="text-xs text-zinc-400 leading-relaxed">
-                    Set a secure master passphrase to generate your zero-knowledge encryption enclave. The passphrase will derive a 256-bit AES key via PBKDF2 with 100,000 hash iterations. We never store or transmit your passphrase.
+                    Set a secure master passphrase to generate your local encryption vault. The passphrase derives a 256-bit AES key via PBKDF2-SHA256 with 600,000 iterations. We never store or transmit your passphrase.
                   </p>
 
                   <form onSubmit={handleSetupVault} className="space-y-4">
@@ -419,7 +421,7 @@ export const InstitutionalSecurityVaultModal: React.FC<InstitutionalSecurityVaul
                           type="password"
                           value={passphrase}
                           onChange={(e) => setPassphrase(e.target.value)}
-                          placeholder="Min 8 characters (letters, numbers, symbols)..."
+                          placeholder="Min 10 characters (letters, numbers, symbols)..."
                           className="w-full bg-zinc-900 border border-zinc-700 rounded-xl px-3.5 py-2 text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-emerald-500 transition-colors font-mono"
                           required
                         />
@@ -796,19 +798,21 @@ export const InstitutionalSecurityVaultModal: React.FC<InstitutionalSecurityVaul
                   </p>
                 </div>
 
-                <div className="p-4 rounded-2xl bg-zinc-950 border border-emerald-500/30 text-center shrink-0 font-mono shadow-inner">
-                  <span className="text-[10px] text-zinc-500 block uppercase font-bold">Security Score</span>
-                  <div className="text-4xl font-black text-emerald-400 my-0.5">
-                    {serverAudit?.securityScore || 99.4}
+                <div className="p-4 rounded-2xl bg-zinc-950 border border-zinc-800 text-center shrink-0 font-mono shadow-inner">
+                  <span className="text-[10px] text-zinc-500 block uppercase font-bold">Audit Status</span>
+                  <div className="text-lg font-black text-emerald-400 my-1">
+                    {serverAudit?.status || 'LOCAL CHECK'}
                   </div>
-                  <span className="text-[10px] text-emerald-400/80 font-bold">/ 100 Verified</span>
+                  <span className="text-[10px] text-zinc-400 font-bold">
+                    {serverAudit ? 'Live Server Report' : 'Client Summary'}
+                  </span>
                 </div>
               </div>
 
               {/* 8 Critical Security Controls Grid */}
               <div className="space-y-3">
                 <h4 className="text-xs font-mono uppercase tracking-wider text-zinc-400 font-bold">
-                  Active Cybersecurity Safeguards (8/8 Enforced)
+                  Active Security Safeguards
                 </h4>
 
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
@@ -822,7 +826,7 @@ export const InstitutionalSecurityVaultModal: React.FC<InstitutionalSecurityVaul
                       <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 font-bold">PASS</span>
                     </div>
                     <p className="text-xs text-zinc-400 leading-relaxed">
-                      All API credentials encrypted using AES-256-GCM authenticated cipher with PBKDF2 100,000 round key derivation before writing to storage.
+                      Stored credentials are encrypted locally using AES-256-GCM with PBKDF2-SHA256 (600,000 iterations for new vaults) before writing to browser storage.
                     </p>
                   </div>
 

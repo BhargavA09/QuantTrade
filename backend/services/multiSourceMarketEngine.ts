@@ -346,38 +346,50 @@ export function applyDataQualityPreventions(
   let price = rawCandidate.price;
   let previousClose = rawCandidate.previousClose || price;
 
-  if (isNaN(price) || price <= 0) {
+  let hasValidPrice = Number.isFinite(price) && price > 0;
+  if (!hasValidPrice) {
     preventionApplied = true;
-    preventionNotes.push(`Sanitized non-positive or NaN price reading`);
-    price = previousQuote?.price || baseline?.price || 100.0;
-    previousClose = previousQuote?.previousClose || price;
+    preventionNotes.push("Non-positive or NaN price reading rejected");
+    if (previousQuote?.price && previousQuote.price > 0) {
+      price = previousQuote.price;
+      previousClose = previousQuote.previousClose || price;
+      hasValidPrice = true;
+      preventionNotes.push("Retained previous cached reading (marked unverified)");
+    } else {
+      price = 0;
+      previousClose = 0;
+    }
   }
 
-  const dec = priceDecimals(price);
+  const dec = price > 0 ? priceDecimals(price) : 2;
 
-  let change = rawCandidate.change !== undefined
-    ? rawCandidate.change
-    : (price - previousClose);
+  let change = hasValidPrice
+    ? (rawCandidate.change !== undefined ? rawCandidate.change : (price - previousClose))
+    : 0;
   change = Number(change.toFixed(dec));
 
-  const changePercent = previousClose > 0
+  const changePercent = hasValidPrice && previousClose > 0
     ? Number((((price - previousClose) / previousClose) * 100).toFixed(2))
-    : (rawCandidate.changePercent !== undefined ? Number(rawCandidate.changePercent.toFixed(2)) : 0);
+    : (hasValidPrice && rawCandidate.changePercent !== undefined ? Number(rawCandidate.changePercent.toFixed(2)) : 0);
 
-  const rawOpen = rawCandidate.open && rawCandidate.open > 0 ? rawCandidate.open : previousClose;
-  const rawHigh = rawCandidate.high && rawCandidate.high > 0 ? rawCandidate.high : price;
-  const rawLow = rawCandidate.low && rawCandidate.low > 0 ? rawCandidate.low : price;
+  const rawOpen = hasValidPrice && rawCandidate.open && rawCandidate.open > 0 ? rawCandidate.open : previousClose;
+  const rawHigh = hasValidPrice && rawCandidate.high && rawCandidate.high > 0 ? rawCandidate.high : price;
+  const rawLow = hasValidPrice && rawCandidate.low && rawCandidate.low > 0 ? rawCandidate.low : price;
 
   const open = Number(rawOpen.toFixed(dec));
   let high = Number(rawHigh.toFixed(dec));
   let low = Number(rawLow.toFixed(dec));
 
-  high = Math.max(high, price, open);
-  low = Math.min(Math.max(0.0001, low), Math.min(price, open));
+  if (hasValidPrice) {
+    high = Math.max(high, price, open);
+    low = Math.min(Math.max(0.0001, low), Math.min(price, open));
+  }
 
   const volume = rawCandidate.volume && rawCandidate.volume > 0
     ? rawCandidate.volume
-    : (previousQuote?.volume || 15000000);
+    : (previousQuote?.volume || 0);
+
+  const isFallbackSource = /UNAVAILABLE|Offline|Emergency/i.test(String(rawCandidate.sourceName || ""));
 
   return {
     ticker: upper,
@@ -393,8 +405,8 @@ export function applyDataQualityPreventions(
     peRatio: baseline?.pe,
     dividendYield: baseline?.div,
     timestamp: new Date().toISOString(),
-    source: rawCandidate.sourceName || 'Free Multi-Source Consensus (Yahoo + CNBC + Nasdaq + Coinbase)',
-    verified: true,
+    source: rawCandidate.sourceName || 'Free Multi-Source Consensus',
+    verified: hasValidPrice && !isFallbackSource && !preventionApplied,
     preventionApplied,
     preventionNotes: preventionNotes.length > 0 ? preventionNotes : undefined
   };
@@ -440,7 +452,8 @@ function selectMedianOrPrimary(valid: RawQuoteCandidate[]): RawQuoteCandidate {
   const anchor = yahoo || nasdaq || cnbc || coinbase || valid[0];
   // If anchor is within 2.5% of median, use median price while keeping anchor's previousClose/OHLCV
   const deviation = median > 0 ? Math.abs(anchor.price - median) / median : 0;
-  const consensusPrice = deviation <= 0.025 ? median : anchor.price;
+  const hasConflict = valid.length > 1 && deviation > 0.025;
+  const consensusPrice = !hasConflict ? median : anchor.price;
   const prevClose = anchor.previousClose ?? cnbc?.previousClose ?? nasdaq?.previousClose ?? consensusPrice;
   const change = prevClose > 0 ? (consensusPrice - prevClose) : (anchor.change ?? 0);
   const changePercent = prevClose > 0 ? ((change / prevClose) * 100) : (anchor.changePercent ?? 0);
@@ -454,9 +467,12 @@ function selectMedianOrPrimary(valid: RawQuoteCandidate[]): RawQuoteCandidate {
     open: yahoo?.open ?? cnbc?.open ?? anchor.open,
     previousClose: prevClose,
     volume: yahoo?.volume ?? nasdaq?.volume ?? cnbc?.volume ?? anchor.volume,
-    sourceName: valid.map(v => v.sourceName).join(' + ')
+    sourceName: valid.map(v => v.sourceName).join(' + ') + (hasConflict ? ' [CONFLICT_WARN]' : '')
   };
 }
+
+const QUOTE_CACHE_TTL_MS = 20_000;
+const inFlightQuotes = new Map<string, Promise<MultiSourceQuote>>();
 
 /**
  * Universal dynamic quote retrieval for ANY stock ticker in the world
@@ -465,89 +481,86 @@ export async function getAccurateQuote(tickerInput: string, preloadedCnbc?: RawQ
   const symbol = tickerInput.trim().toUpperCase();
   const existing = liveQuotes.get(symbol);
 
-  // If cached quote is very fresh (< 4 seconds old), return immediately
+  // If cached quote is fresh (< 20 seconds old), return immediately to avoid upstream 429s
   const lastTime = lastTickTimes.get(symbol) || 0;
-  if (existing && (Date.now() - lastTime < 4000)) {
+  if (existing && (Date.now() - lastTime < QUOTE_CACHE_TTL_MS)) {
     return existing;
   }
 
-  const isCrypto = symbol.includes('-USD') || symbol === 'BTC' || symbol === 'ETH' || symbol === 'SOL';
-
-  // Fetch free public sources concurrently
-  const [yChart, cbSpot, nasdaqQ, cnbcQ] = await Promise.all([
-    fetchYahooChartQuote(symbol),
-    isCrypto ? fetchCoinbaseSpot(symbol) : Promise.resolve(null),
-    (!isCrypto && !/[.=^-]/.test(symbol)) ? fetchNasdaqQuote(symbol) : Promise.resolve(null),
-    preloadedCnbc
-      ? Promise.resolve(preloadedCnbc)
-      : fetchCnbcBatchQuotes([symbol]).then(m => m[symbol] || null)
-  ]);
-
-  const candidates: RawQuoteCandidate[] = [];
-  if (yChart) candidates.push(yChart);
-  if (nasdaqQ) candidates.push(nasdaqQ);
-  if (cnbcQ) candidates.push(cnbcQ);
-  if (cbSpot && cbSpot.price > 0) {
-    const prevClose = yChart?.previousClose ?? cnbcQ?.previousClose ?? existing?.previousClose ?? cbSpot.price;
-    candidates.push({
-      price: cbSpot.price,
-      previousClose: prevClose,
-      change: cbSpot.price - prevClose,
-      changePercent: prevClose > 0 ? ((cbSpot.price - prevClose) / prevClose) * 100 : 0,
-      sourceName: 'Coinbase Public Spot'
-    });
+  const pending = inFlightQuotes.get(symbol);
+  if (pending) {
+    return pending;
   }
 
-  const consensus = buildConsensusCandidate(symbol, candidates);
-  if (consensus && consensus.price > 0) {
-    const sanitized = applyDataQualityPreventions(symbol, consensus, existing);
-    liveQuotes.set(symbol, sanitized);
-    lastTickTimes.set(symbol, Date.now());
-    return sanitized;
-  }
+  const promise = (async (): Promise<MultiSourceQuote> => {
+    const isCrypto = symbol.includes('-USD') || symbol === 'BTC' || symbol === 'ETH' || symbol === 'SOL';
 
-  // Fallback to previous live quote if transient upstream timeout occurred
-  if (existing && existing.price > 0) {
-    return existing;
-  }
+    // Fetch free public sources concurrently
+    const [yChart, cbSpot, nasdaqQ, cnbcQ] = await Promise.all([
+      fetchYahooChartQuote(symbol),
+      isCrypto ? fetchCoinbaseSpot(symbol) : Promise.resolve(null),
+      (!isCrypto && !/[.=^-]/.test(symbol)) ? fetchNasdaqQuote(symbol) : Promise.resolve(null),
+      preloadedCnbc
+        ? Promise.resolve(preloadedCnbc)
+        : fetchCnbcBatchQuotes([symbol]).then(m => m[symbol] || null)
+    ]);
 
-  // Fallback to Baseline Reference Catalog only when all upstream APIs fail
-  const baseline = BASELINE_MARKET_PRICES[symbol];
-  if (baseline) {
-    const dec = priceDecimals(baseline.price);
-    const defaultQuote = {
-      price: baseline.price,
+    const candidates: RawQuoteCandidate[] = [];
+    if (yChart) candidates.push(yChart);
+    if (nasdaqQ) candidates.push(nasdaqQ);
+    if (cnbcQ) candidates.push(cnbcQ);
+    if (cbSpot && cbSpot.price > 0) {
+      const prevClose = yChart?.previousClose ?? cnbcQ?.previousClose ?? existing?.previousClose ?? cbSpot.price;
+      candidates.push({
+        price: cbSpot.price,
+        previousClose: prevClose,
+        change: cbSpot.price - prevClose,
+        changePercent: prevClose > 0 ? ((cbSpot.price - prevClose) / prevClose) * 100 : 0,
+        sourceName: 'Coinbase Public Spot'
+      });
+    }
+
+    const consensus = buildConsensusCandidate(symbol, candidates);
+    if (consensus && consensus.price > 0) {
+      const sanitized = applyDataQualityPreventions(symbol, consensus, existing);
+      liveQuotes.set(symbol, sanitized);
+      lastTickTimes.set(symbol, Date.now());
+      return sanitized;
+    }
+
+    // If upstream failed transiently and we have a prior real quote, return it marked unverified
+    if (existing && existing.price > 0 && !/UNAVAILABLE/i.test(existing.source)) {
+      return {
+        ...existing,
+        verified: false,
+        preventionApplied: true,
+        preventionNotes: ['Upstream feeds unavailable; returning prior cached quote']
+      };
+    }
+
+    // Strict honesty: never synthesize $100 / $5000 or label offline baselines as verified live quotes
+    return {
+      ticker: symbol,
+      price: 0,
       change: 0,
       changePercent: 0,
-      open: baseline.price,
-      high: Number((baseline.price * 1.005).toFixed(dec)),
-      low: Number((baseline.price * 0.995).toFixed(dec)),
-      previousClose: baseline.price,
-      volume: 18000000,
-      sourceName: 'Offline Reference Baseline'
+      volume: 0,
+      high: 0,
+      low: 0,
+      open: 0,
+      previousClose: 0,
+      timestamp: new Date().toISOString(),
+      source: 'UNAVAILABLE',
+      verified: false,
+      preventionApplied: true,
+      preventionNotes: ['All free upstream feeds unavailable for this symbol']
     };
-    const sanitized = applyDataQualityPreventions(symbol, defaultQuote, existing);
-    liveQuotes.set(symbol, sanitized);
-    lastTickTimes.set(symbol, Date.now());
-    return sanitized;
-  }
+  })().finally(() => {
+    inFlightQuotes.delete(symbol);
+  });
 
-  const fallbackPrice = existing?.price || (symbol.startsWith('^') ? 5000.0 : 100.0);
-  const synthesized = applyDataQualityPreventions(symbol, {
-    price: fallbackPrice,
-    change: 0,
-    changePercent: 0,
-    open: fallbackPrice,
-    high: fallbackPrice,
-    low: fallbackPrice,
-    previousClose: fallbackPrice,
-    volume: 1000000,
-    sourceName: 'Emergency Fallback'
-  }, existing);
-
-  liveQuotes.set(symbol, synthesized);
-  lastTickTimes.set(symbol, Date.now());
-  return synthesized;
+  inFlightQuotes.set(symbol, promise);
+  return promise;
 }
 
 /**
@@ -610,33 +623,29 @@ export function authenticateStreamQuote(symbol: string): StreamAuthenticationRep
   recheckCounter++;
   const upper = symbol.trim().toUpperCase();
   const quote = liveQuotes.get(upper);
-
-  const sources: string[] = ['Public Open-Source Market Feed'];
-  if (upper.includes('-USD') || upper.includes('BTC') || upper.includes('ETH')) {
-    sources.push('Coinbase Public Spot API', 'Yahoo Finance v8', 'CNBC Quote REST');
-  } else {
-    sources.push('Yahoo Finance v8 Feed', 'CNBC Live Quote REST', 'Nasdaq Official API');
-  }
+  const hasRealQuote = Boolean(quote && quote.price > 0 && !/UNAVAILABLE/i.test(quote.source));
+  const sources = hasRealQuote && quote?.source ? quote.source.split(' + ') : [];
 
   let drift: 'PERFECT_MATCH' | 'CALIBRATED_WITHIN_TOLERANCE' | 'OUTLIER_FILTERED' = 'PERFECT_MATCH';
   if (quote?.preventionApplied) {
-    drift = 'CALIBRATED_WITHIN_TOLERANCE';
+    drift = quote.verified ? 'CALIBRATED_WITHIN_TOLERANCE' : 'OUTLIER_FILTERED';
   }
 
-  const signInput = `${upper}:${quote?.price || 100}:${Date.now().toString().slice(0, -3)}`;
+  const signInput = `${upper}:${hasRealQuote ? quote!.price : 0}:${Date.now().toString().slice(0, -3)}`;
   let hash = 0;
   for (let i = 0; i < signInput.length; i++) {
     hash = ((hash << 5) - hash) + signInput.charCodeAt(i);
     hash |= 0;
   }
-  const signature = `AUTH-SIG-${Math.abs(hash).toString(16).toUpperCase()}-${(recheckCounter % 999).toString().padStart(3, '0')}`;
+  const signature = `CHK-${Math.abs(hash).toString(16).toUpperCase()}-${(recheckCounter % 999).toString().padStart(3, '0')}`;
+  const ageMs = lastTickTimes.has(upper) ? Math.max(0, Date.now() - (lastTickTimes.get(upper) || 0)) : 0;
 
   return {
     symbol: upper,
-    authenticated: true,
-    timestamp: new Date().toISOString(),
-    confidenceScore: quote?.preventionApplied ? 99.2 : 99.8,
-    latencyMs: 14,
+    authenticated: hasRealQuote && Boolean(quote?.verified),
+    timestamp: quote?.timestamp || new Date().toISOString(),
+    confidenceScore: hasRealQuote ? (quote?.verified ? Math.min(98, 70 + sources.length * 9) : 45) : 0,
+    latencyMs: ageMs,
     sourcesVerified: sources,
     recheckCycle: recheckCounter,
     driftVerification: drift,
@@ -1030,13 +1039,15 @@ export async function executeInstitutionalDataPipeline(tickerInput: string): Pro
   return {
     ticker: upper,
     timestamp: new Date().toISOString(),
+    dataMode: "SIMULATION",
+    isSimulatedTelemetry: true,
     governanceMaturityLevel: 5,
     maturityScore: 97.2,
     levels,
     bronzeLayer: {
-      name: "Bronze Raw Ingestion Lake",
-      recordsProcessed: 142500 + Math.floor(Math.random() * 5000),
-      ingestionThroughputPerSec: 12500,
+      name: "Bronze Raw Ingestion Lake (Simulated Metrics)",
+      recordsProcessed: 0,
+      ingestionThroughputPerSec: 0,
       immutableHash,
       rawPayloadSample: {
         symbol: upper,

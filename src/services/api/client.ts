@@ -5,6 +5,8 @@
  * Follows Single Responsibility (SRP) and Dependency Inversion (DIP).
  */
 
+import { rateLimitBus } from './rateLimitBus';
+
 export class ApiClientError extends Error {
   public status?: number;
   public details?: any;
@@ -46,6 +48,8 @@ export class ApiClient {
   private baseUrl: string;
   private memoryCache: Map<string, CacheEntry<any>> = new Map();
   private pendingRequests: Map<string, Promise<any>> = new Map();
+  private circuitOpenUntil: Map<string, number> = new Map();
+  private failureCounts: Map<string, number> = new Map();
   private defaultTtlMs: number;
 
   constructor(
@@ -54,6 +58,40 @@ export class ApiClient {
   ) {
     this.baseUrl = baseUrl;
     this.defaultTtlMs = defaultTtlMs;
+  }
+
+  public resetCircuitBreakers(): void {
+    this.circuitOpenUntil.clear();
+    this.failureCounts.clear();
+  }
+
+  private getCircuitKey(url: string): string {
+    return url.split('?')[0];
+  }
+
+  private isCircuitOpen(key: string): boolean {
+    const until = this.circuitOpenUntil.get(key) || 0;
+    if (Date.now() < until) return true;
+    if (until > 0) this.circuitOpenUntil.delete(key);
+    return false;
+  }
+
+  private recordCircuitSuccess(key: string): void {
+    this.failureCounts.delete(key);
+    this.circuitOpenUntil.delete(key);
+  }
+
+  private recordCircuitFailure(key: string, status?: number, cooldownMs?: number): void {
+    if (status === 429) {
+      this.circuitOpenUntil.set(key, Date.now() + (cooldownMs ?? 30000));
+      return;
+    }
+    const next = (this.failureCounts.get(key) || 0) + 1;
+    this.failureCounts.set(key, next);
+    if (next >= 5) {
+      this.circuitOpenUntil.set(key, Date.now() + 10000);
+      this.failureCounts.delete(key);
+    }
   }
 
   public getBaseUrl(): string {
@@ -127,130 +165,186 @@ export class ApiClient {
   }
 
   /**
-   * Robust fetch wrapper with fast-fail on 400/404, configurable retry, and JSON error handling.
+   * Robust fetch wrapper with fast-fail on 400/404/429 (no auto-retry on 429) and JSON error handling.
    */
   public async fetchWithRetry<T = any>(
     url: string, 
     options: RequestOptions = {}
   ): Promise<T> {
     const { maxRetries = 2, timeoutMs = 12000, skipCache = false, ...fetchOptions } = options;
-    const maxAttempts = Math.max(1, maxRetries);
-    const fullUrl = `${this.baseUrl}${url}`;
-    let lastError: any;
+    const isGet = !fetchOptions.method || fetchOptions.method.toUpperCase() === 'GET';
+    const circuitKey = this.getCircuitKey(url);
 
-    for (let attempt = 0; attempt < maxAttempts; attempt++) {
-      const controller = new AbortController();
-      const timer = setTimeout(() => {
-        controller.abort(new Error(`Request timeout of ${timeoutMs}ms exceeded`));
-      }, timeoutMs);
-
-      const onCallerAbort = () => {
-        controller.abort(fetchOptions.signal?.reason || new Error("Operation aborted"));
-      };
-
-      if (fetchOptions.signal) {
-        if (fetchOptions.signal.aborted) {
-          controller.abort(fetchOptions.signal.reason);
-        } else {
-          fetchOptions.signal.addEventListener('abort', onCallerAbort, { once: true });
-        }
-      }
-
-      try {
-        const extraHeaders: Record<string, string> = {};
-        if (typeof window !== 'undefined' && url.startsWith('/api')) {
-          try {
-            const brokerSid = sessionStorage.getItem('qt_broker_session_id');
-            if (brokerSid) extraHeaders['X-Broker-Session'] = brokerSid;
-          } catch {
-            // ignore storage restrictions
-          }
-        }
-        const response = await fetch(fullUrl, {
-          ...fetchOptions,
-          headers: {
-            ...extraHeaders,
-            ...(fetchOptions.headers as Record<string, string> || {}),
-          },
-          signal: controller.signal
-        });
-        clearTimeout(timer);
-        if (fetchOptions.signal) {
-          fetchOptions.signal.removeEventListener('abort', onCallerAbort);
-        }
-
-        const contentType = response.headers.get('content-type') || '';
-
-        if (!response.ok) {
-          let errorData: any = {};
-          if (contentType.includes('application/json')) {
-            errorData = await response.json().catch(() => ({}));
-          }
-
-          if (response.status === 404) {
-            throw new ApiNotFoundError(url);
-          }
-          if (response.status === 400) {
-            throw new ApiClientError(errorData.error || `Bad Request: HTTP ${response.status}`, 400, errorData);
-          }
-          throw new ApiClientError(errorData.error || `HTTP error! status: ${response.status}`, response.status, errorData);
-        }
-
-        if (!contentType.includes('application/json')) {
-          throw new ApiClientError(`Expected JSON response but received ${contentType}`, response.status);
-        }
-
-        const jsonData = await response.json();
-        // Persist verified successful GET responses to the local offline vault
-        if (!fetchOptions.method || fetchOptions.method === 'GET') {
-          try {
-            localStorage.setItem('quant_offline_resp_' + url, JSON.stringify(jsonData));
-          } catch (storageErr) {
-            // Storage quota safety
-          }
-        }
-
-        return jsonData;
-      } catch (error: any) {
-        clearTimeout(timer);
-        if (fetchOptions.signal) {
-          fetchOptions.signal.removeEventListener('abort', onCallerAbort);
-        }
-        lastError = error;
-
-        // Immediately fail on non-retryable conditions
-        if (error instanceof ApiNotFoundError || (error instanceof ApiClientError && error.status === 400)) {
-          throw error;
-        }
-
-        if (attempt < maxAttempts - 1) {
-          // Exponential backoff with small jitter
-          const delay = 200 * Math.pow(1.5, attempt) + Math.random() * 50;
-          await new Promise(resolve => setTimeout(resolve, delay));
-        }
+    // Short TTL in-memory cache for GET requests to prevent burst re-fetches / 429 storms
+    if (isGet && !skipCache) {
+      const memHit = this.getMemoryCache<T>(`http_get_${url}`, 25000);
+      if (memHit !== null) {
+        return memHit;
       }
     }
 
-    // Offline / Minimal Internet Resilience Fallback:
-    // If network failed and this is a GET request, serve the latest verified cached response from the offline vault
-    if (!skipCache && (!fetchOptions.method || fetchOptions.method === 'GET')) {
-      try {
-        const cached = localStorage.getItem('quant_offline_resp_' + url);
-        if (cached) {
-          const parsed = JSON.parse(cached);
-          console.info(`[Offline Market Vault] Network offline or minimal internet: Serving cached response for ${url}`);
-          return {
-            ...parsed,
-            _isOfflineCached: true,
-            _cachedAt: Date.now()
-          };
+    const executeRequest = async (): Promise<T> => {
+      if (this.isCircuitOpen(circuitKey)) {
+        if (isGet && !skipCache) {
+          try {
+            const cached = localStorage.getItem('quant_offline_resp_' + url);
+            if (cached) {
+              return { ...JSON.parse(cached), _isOfflineCached: true, dataMode: 'CACHED', _cachedAt: Date.now() };
+            }
+          } catch {}
         }
-      } catch (vaultErr) {
-        console.warn("Offline vault lookup failed:", vaultErr);
+        throw new ApiClientError('Service temporarily throttled (circuit breaker open). Please retry shortly.', 429);
       }
-    }
 
-    throw lastError || new ApiNetworkError(`Request to ${url} failed after ${maxAttempts} attempts`);
+      const maxAttempts = Math.max(1, maxRetries);
+      const fullUrl = `${this.baseUrl}${url}`;
+      let lastError: any;
+
+      for (let attempt = 0; attempt < maxAttempts; attempt++) {
+        const controller = new AbortController();
+        const timer = setTimeout(() => {
+          controller.abort(new Error(`Request timeout of ${timeoutMs}ms exceeded`));
+        }, timeoutMs);
+
+        const onCallerAbort = () => {
+          controller.abort(fetchOptions.signal?.reason || new Error("Operation aborted"));
+        };
+
+        if (fetchOptions.signal) {
+          if (fetchOptions.signal.aborted) {
+            controller.abort(fetchOptions.signal.reason);
+          } else {
+            fetchOptions.signal.addEventListener('abort', onCallerAbort, { once: true });
+          }
+        }
+
+        try {
+          const response = await fetch(fullUrl, {
+            ...fetchOptions,
+            headers: {
+              ...(fetchOptions.headers as Record<string, string> || {}),
+            },
+            signal: controller.signal
+          });
+          clearTimeout(timer);
+          if (fetchOptions.signal) {
+            fetchOptions.signal.removeEventListener('abort', onCallerAbort);
+          }
+
+          const contentType = response.headers.get('content-type') || '';
+
+          if (!response.ok) {
+            let errorData: any = {};
+            if (contentType.includes('application/json')) {
+              errorData = await response.json().catch(() => ({}));
+            }
+
+            if (response.status === 404) {
+              throw new ApiNotFoundError(url);
+            }
+            if (response.status === 400 || response.status === 401 || response.status === 403 || response.status === 410) {
+              throw new ApiClientError(errorData.error || `Request rejected: HTTP ${response.status}`, response.status, errorData);
+            }
+            if (response.status === 429) {
+              const retryAfterRaw = response.headers.get('Retry-After');
+              const retryAfterSec = retryAfterRaw && /^\d+$/.test(retryAfterRaw.trim())
+                ? Math.min(300, Math.max(1, parseInt(retryAfterRaw.trim(), 10)))
+                : null;
+              const cooldownMs = retryAfterSec ? retryAfterSec * 1000 : 30000;
+              this.recordCircuitFailure(circuitKey, 429, cooldownMs);
+              rateLimitBus.reportRateLimit({
+                status: 429,
+                message: errorData.error || 'Rate limit exceeded. Auto-retries are paused — click Retry when ready.',
+                retryAfterSec,
+                endpoint: circuitKey,
+              });
+              // Serve cached response honestly labeled CACHED if available; NEVER auto-retry on 429
+              if (isGet && !skipCache) {
+                try {
+                  const cached = localStorage.getItem('quant_offline_resp_' + url);
+                  if (cached) {
+                    return { ...JSON.parse(cached), _isOfflineCached: true, dataMode: 'CACHED', _cachedAt: Date.now() };
+                  }
+                } catch {}
+              }
+              throw new ApiClientError(
+                errorData.error || 'Rate limit exceeded. Please click Retry shortly.',
+                429,
+                errorData
+              );
+            }
+            this.recordCircuitFailure(circuitKey, response.status);
+            throw new ApiClientError(errorData.error || `HTTP error! status: ${response.status}`, response.status, errorData);
+          }
+
+          if (!contentType.includes('application/json')) {
+            throw new ApiClientError(`Expected JSON response but received ${contentType}`, response.status);
+          }
+
+          const jsonData = await response.json();
+          this.recordCircuitSuccess(circuitKey);
+          rateLimitBus.clearRateLimit();
+
+          // Persist verified successful GET responses to memory + local offline vault
+          if (isGet) {
+            this.setMemoryCache(`http_get_${url}`, jsonData);
+            try {
+              localStorage.setItem('quant_offline_resp_' + url, JSON.stringify(jsonData));
+            } catch {
+              // Storage quota safety
+            }
+          }
+
+          return jsonData;
+        } catch (error: any) {
+          clearTimeout(timer);
+          if (fetchOptions.signal) {
+            fetchOptions.signal.removeEventListener('abort', onCallerAbort);
+          }
+          lastError = error;
+
+          // Immediately fail on caller abort or non-retryable client errors (including 429)
+          if (
+            fetchOptions.signal?.aborted ||
+            error instanceof ApiNotFoundError ||
+            (error instanceof ApiClientError && [400, 401, 403, 410, 429].includes(error.status || 0))
+          ) {
+            throw error;
+          }
+
+          if (attempt < maxAttempts - 1) {
+            const delay = 300 * Math.pow(2, attempt) + Math.random() * 150;
+            await new Promise(resolve => setTimeout(resolve, delay));
+          }
+        }
+      }
+
+      // Offline / Minimal Internet Resilience Fallback:
+      if (!skipCache && isGet) {
+        try {
+          const cached = localStorage.getItem('quant_offline_resp_' + url);
+          if (cached) {
+            const parsed = JSON.parse(cached);
+            return {
+              ...parsed,
+              _isOfflineCached: true,
+              dataMode: 'CACHED',
+              _cachedAt: Date.now()
+            };
+          }
+        } catch {
+          // ignore vault error
+        }
+      }
+
+      throw lastError || new ApiNetworkError(`Request to ${url} failed after ${maxAttempts} attempts`);
+    };
+
+    // Coalesce identical concurrent GET requests (unless caller passes custom AbortSignal)
+    if (isGet && !fetchOptions.signal) {
+      return this.deduplicate<T>(`GET:${url}`, executeRequest);
+    }
+    return executeRequest();
   }
 
   /**

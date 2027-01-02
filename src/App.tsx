@@ -16,20 +16,45 @@ import {
   Bot,
   AlertTriangle,
 } from 'lucide-react';
-import { TradingTerminalView } from './components/terminal/TradingTerminalView';
-import { InstitutionalSecurityVaultModal } from './components/security/InstitutionalSecurityVaultModal';
+import { ErrorBoundary } from './components/ErrorBoundary';
 
-const QuantAnalysisWorkspace = lazy(() => import('./components/quant/QuantAnalysisWorkspace').then(m => ({ default: m.QuantAnalysisWorkspace })));
-const AnalystSuiteWorkspace = lazy(() => import('./components/analyst/AnalystSuiteWorkspace').then(m => ({ default: m.AnalystSuiteWorkspace })));
-const IntradaySuggestiveTradeView = lazy(() => import('./components/terminal/IntradaySuggestiveTradeView').then(m => ({ default: m.IntradaySuggestiveTradeView })));
-const TraderBrainView = lazy(() => import('./components/terminal/TraderBrainView').then(m => ({ default: m.TraderBrainView })));
-const BotTraderView = lazy(() => import('./components/terminal/BotTraderView').then(m => ({ default: m.BotTraderView })));
-const NewsCatalystView = lazy(() => import('./components/terminal/NewsCatalystView').then(m => ({ default: m.NewsCatalystView })));
-const TradeJournalView = lazy(() => import('./components/terminal/TradeJournalView').then(m => ({ default: m.TradeJournalView })));
-const InstitutionalRiskTearSheet = lazy(() => import('./components/terminal/InstitutionalRiskTearSheet').then(m => ({ default: m.InstitutionalRiskTearSheet })));
-const TermsAndConditionsView = lazy(() => import('./components/legal/TermsAndConditionsView').then(m => ({ default: m.TermsAndConditionsView })));
-const DataValidationChecklistView = lazy(() => import('./components/validation/DataValidationChecklistView').then(m => ({ default: m.DataValidationChecklistView })));
-import { QuickCommandPalette } from './components/navigation/QuickCommandPalette';
+/**
+ * Dynamic-import wrapper without automatic retry storms on 429/rate-limit.
+ * Users can click Retry in the ErrorBoundary to reload a failed module once.
+ */
+function safeLazy<T extends React.ComponentType<any>>(
+  factory: () => Promise<{ default: T }>,
+  retries: number = 0
+): React.LazyExoticComponent<T> {
+  return lazy(async () => {
+    let lastError: unknown;
+    for (let attempt = 0; attempt <= retries; attempt++) {
+      try {
+        return await factory();
+      } catch (err) {
+        lastError = err;
+        if (attempt < retries) {
+          await new Promise((resolve) => setTimeout(resolve, 400 * Math.pow(2, attempt)));
+        }
+      }
+    }
+    throw lastError instanceof Error ? lastError : new Error('Module failed to load');
+  });
+}
+
+const TradingTerminalView = safeLazy(() => import('./components/terminal/TradingTerminalView').then(m => ({ default: m.TradingTerminalView })));
+const InstitutionalSecurityVaultModal = safeLazy(() => import('./components/security/InstitutionalSecurityVaultModal').then(m => ({ default: m.InstitutionalSecurityVaultModal })));
+const QuickCommandPalette = safeLazy(() => import('./components/navigation/QuickCommandPalette').then(m => ({ default: m.QuickCommandPalette })));
+const QuantAnalysisWorkspace = safeLazy(() => import('./components/quant/QuantAnalysisWorkspace').then(m => ({ default: m.QuantAnalysisWorkspace })));
+const AnalystSuiteWorkspace = safeLazy(() => import('./components/analyst/AnalystSuiteWorkspace').then(m => ({ default: m.AnalystSuiteWorkspace })));
+const IntradaySuggestiveTradeView = safeLazy(() => import('./components/terminal/IntradaySuggestiveTradeView').then(m => ({ default: m.IntradaySuggestiveTradeView })));
+const TraderBrainView = safeLazy(() => import('./components/terminal/TraderBrainView').then(m => ({ default: m.TraderBrainView })));
+const BotTraderView = safeLazy(() => import('./components/terminal/BotTraderView').then(m => ({ default: m.BotTraderView })));
+const NewsCatalystView = safeLazy(() => import('./components/terminal/NewsCatalystView').then(m => ({ default: m.NewsCatalystView })));
+const TradeJournalView = safeLazy(() => import('./components/terminal/TradeJournalView').then(m => ({ default: m.TradeJournalView })));
+const InstitutionalRiskTearSheet = safeLazy(() => import('./components/terminal/InstitutionalRiskTearSheet').then(m => ({ default: m.InstitutionalRiskTearSheet })));
+const TermsAndConditionsView = safeLazy(() => import('./components/legal/TermsAndConditionsView').then(m => ({ default: m.TermsAndConditionsView })));
+const DataValidationChecklistView = safeLazy(() => import('./components/validation/DataValidationChecklistView').then(m => ({ default: m.DataValidationChecklistView })));
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { OfflineConnectivityBanner } from './components/OfflineConnectivityBanner';
 import { ToastProvider, useToast } from './components/ui/ToastProvider';
@@ -107,6 +132,7 @@ function AppShell() {
   const [isVaultModalOpen, setIsVaultModalOpen] = useState(false);
   const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState(false);
   const [isMobileNavOpen, setIsMobileNavOpen] = useState(false);
+  const [routeRetryKey, setRouteRetryKey] = useState(0);
 
   const handleSelectTicker = useCallback((ticker: string) => {
     const clean = ticker.trim().toUpperCase();
@@ -397,6 +423,13 @@ function AppShell() {
 
         {/* Main Workspace Container */}
         <main className="flex-1 w-full max-w-[1440px] mx-auto px-3 sm:px-6 lg:px-8 py-5 min-w-0">
+          <ErrorBoundary
+            key={`${activeTab}-${routeRetryKey}`}
+            compact
+            scopeLabel={TAB_LABELS[activeTab]}
+            onRetry={() => setRouteRetryKey((k) => k + 1)}
+            onGoHome={() => navigateTo('terminal')}
+          >
           <Suspense
             fallback={
               <div className="min-h-[40vh] flex items-center justify-center text-xs font-mono text-zinc-400">
@@ -487,6 +520,7 @@ function AppShell() {
               <TermsAndConditionsView onNavigateToTerminal={() => navigateTo('terminal')} />
             )}
           </Suspense>
+          </ErrorBoundary>
         </main>
 
         {/* Quiet Institutional Footer */}
@@ -526,32 +560,42 @@ function AppShell() {
         </Suspense>
       )}
 
-      <InstitutionalSecurityVaultModal
-        isOpen={isVaultModalOpen}
-        onClose={() => setIsVaultModalOpen(false)}
-      />
+      {isVaultModalOpen && (
+        <Suspense fallback={null}>
+          <InstitutionalSecurityVaultModal
+            isOpen={isVaultModalOpen}
+            onClose={() => setIsVaultModalOpen(false)}
+          />
+        </Suspense>
+      )}
 
-      <QuickCommandPalette
-        isOpen={isCommandPaletteOpen}
-        onClose={() => setIsCommandPaletteOpen(false)}
-        onSelectTicker={handleSelectTicker}
-        onNavigateTab={(tab) => navigateTo(tab)}
-        onSelectTerminalSubTab={(subTab) => {
-          setPendingTerminalSubTab(subTab);
-          setActiveTab('terminal');
-          setIsMobileNavOpen(false);
-        }}
-        onOpenVault={() => setIsVaultModalOpen(true)}
-        onOpenTearSheet={() => setIsGlobalTearSheetOpen(true)}
-      />
+      {isCommandPaletteOpen && (
+        <Suspense fallback={null}>
+          <QuickCommandPalette
+            isOpen={isCommandPaletteOpen}
+            onClose={() => setIsCommandPaletteOpen(false)}
+            onSelectTicker={handleSelectTicker}
+            onNavigateTab={(tab) => navigateTo(tab)}
+            onSelectTerminalSubTab={(subTab) => {
+              setPendingTerminalSubTab(subTab);
+              setActiveTab('terminal');
+              setIsMobileNavOpen(false);
+            }}
+            onOpenVault={() => setIsVaultModalOpen(true)}
+            onOpenTearSheet={() => setIsGlobalTearSheetOpen(true)}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }
 
 export default function App() {
   return (
-    <ToastProvider>
-      <AppShell />
-    </ToastProvider>
+    <ErrorBoundary>
+      <ToastProvider>
+        <AppShell />
+      </ToastProvider>
+    </ErrorBoundary>
   );
 }

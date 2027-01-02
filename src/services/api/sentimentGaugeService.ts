@@ -16,6 +16,7 @@
  */
 
 import { HighFrequencyMetrics } from "./signalProcessing";
+import { defaultApiClient } from "./client";
 
 export type FearGreedRating = 'Extreme Fear' | 'Fear' | 'Neutral' | 'Greed' | 'Extreme Greed';
 
@@ -39,6 +40,7 @@ export interface FearGreedData {
   lastUpdated: string;
   indicators: FearGreedIndicator[];
   macroSummary: string;
+  isLive?: boolean;
 }
 
 export interface FourierSentimentConfluence {
@@ -78,7 +80,8 @@ class MarketSentimentGaugeService {
   }
 
   /**
-   * Fetches or computes real-time Fear & Greed index telemetry
+   * Fetches real-time Fear & Greed composite index from backend free-feed proxy.
+   * Never silently substitutes synthetic diurnal scores on error or HTTP 429.
    */
   public async getFearAndGreedIndex(): Promise<FearGreedData> {
     const now = Date.now();
@@ -87,25 +90,21 @@ class MarketSentimentGaugeService {
     }
 
     try {
-      // Try backend proxy if available
-      const response = await fetch('/api/market/fear-greed');
-      if (response.ok) {
-        const json = await response.json();
-        if (json && typeof json.score === 'number') {
-          this.cache = json;
-          this.lastFetch = now;
-          return json;
-        }
+      const json = await defaultApiClient.fetchWithRetry<FearGreedData>('/api/market/fear-greed', {
+        maxRetries: 1,
+      });
+      if (json && typeof json.score === 'number') {
+        this.cache = json;
+        this.lastFetch = now;
+        return json;
       }
-    } catch {
-      // Fall through to calibrated real-time model
+      throw new Error('Fear & Greed composite unavailable.');
+    } catch (err) {
+      if (this.cache) {
+        return { ...this.cache, isLive: false };
+      }
+      throw err;
     }
-
-    // Calibrated algorithmic calculation using live market conditions
-    const computed = this.computeRealtimeFearGreed();
-    this.cache = computed;
-    this.lastFetch = now;
-    return computed;
   }
 
   /**

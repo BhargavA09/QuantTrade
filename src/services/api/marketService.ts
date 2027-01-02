@@ -306,33 +306,84 @@ export interface ProjectionPercentilePoint {
   p95: number;
 }
 
+export interface FuzzyRuleTrigger {
+  id: string;
+  name: string;
+  strength: number;
+  driftTarget: number;
+  volMultTarget: number;
+  jumpMultTarget: number;
+}
+
+export interface FuzzyLogicSummary {
+  regime: string;
+  driftAdjustment: number;
+  driftAdjustmentPct: number;
+  volatilityMultiplier: number;
+  jumpIntensityMultiplier: number;
+  confidenceScore: number;
+  confidenceLabel?: string;
+  memberships?: Record<string, number>;
+  activeRules: FuzzyRuleTrigger[];
+  ruleCountEvaluated?: number;
+  ruleCountActive?: number;
+}
+
 export interface ProjectionCalibrationMeta {
-  dataSource: string;
-  barsSource: string;
+  dataSource?: string;
+  barsSource?: string;
   historicalBarCount: number;
   realizedVolAnnualPct: number;
   ewmaVolAnnualPct: number;
+  calibratedVolAnnualPct?: number;
+  effectiveVolAnnualPct?: number;
+  baseAnnualDriftPct?: number;
+  effectiveAnnualDriftPct?: number;
   annualDriftPct: number;
   rsi14: number;
   atrPct: number;
   ema20: number;
   ema50: number;
-  bid: number;
-  ask: number;
-  spreadBps: number;
+  trendSlope20dPct?: number;
+  relVolume20d?: number;
+  skewness?: number;
+  excessKurtosis?: number;
+  jumpIntensity?: number;
+  effectiveJumpIntensity?: number;
+  dominantCycles?: number[];
+  catalystBias?: number;
+  bid?: number;
+  ask?: number;
+  spreadBps?: number;
   vwap: number;
   reliabilityScore: number;
   simulationsCount: number;
+  mcSeed?: number;
 }
 
 export interface StockProjectionIntelligence {
   success: boolean;
+  engine?: string;
+  dataMode?: string;
   ticker: string;
   companyName: string;
+  currency?: string;
+  exchange?: string;
   currentPrice: number;
   previousClose?: number;
   change?: number;
   changePercent?: number;
+  quoteMeta?: {
+    source?: string;
+    dataMode?: string;
+    timestampUtc?: string;
+    exchangeTimezone?: string;
+    marketState?: string;
+    isStale?: boolean;
+    isCached?: boolean;
+    currency?: string;
+    exchange?: string;
+  };
   newsCount: number;
   newsEvents: Array<{
     id: string;
@@ -344,8 +395,10 @@ export interface StockProjectionIntelligence {
     trade_bias?: string;
   }>;
   insiderIntelligence: StockInsiderIntelligence;
+  fuzzyLogic?: FuzzyLogicSummary;
   monteCarloProjection: {
     daysAhead: number;
+    paths?: number;
     expectedPriceMedian: number;
     expectedReturnPct: number;
     probProfitPct: number;
@@ -356,6 +409,32 @@ export interface StockProjectionIntelligence {
     timeline: number[];
     percentileFan?: ProjectionPercentilePoint[];
     samplePaths: number[][];
+    convergence?: {
+      meanPrice: number;
+      mcStdErrorMean: number;
+      mcStdErrorMedian: number;
+      relativeStdErrorPct: number;
+      converged: boolean;
+    };
+    baselineComparison?: {
+      baselineMedian: number;
+      fuzzyMedian: number;
+      deltaUsd: number;
+      deltaPct: number;
+      baselineAnnualDriftPct: number;
+      effectiveAnnualDriftPct: number;
+      baselineAnnualVolPct: number;
+      effectiveAnnualVolPct: number;
+    };
+    sensitivity?: Array<{
+      scenario: string;
+      annualDriftPct: number;
+      annualVolPct: number;
+      p5: number;
+      p50: number;
+      p95: number;
+      probLossPct: number;
+    }>;
   };
   scenarioOverview: {
     baseCase: StockScenarioDetails;
@@ -364,20 +443,55 @@ export interface StockProjectionIntelligence {
   };
   catalysts: StockFutureCatalyst[];
   calibration?: ProjectionCalibrationMeta;
+  disclaimer?: string;
   executionTimestamp: string;
 }
 
+export interface ForecastQueryOptions {
+  days?: number;
+  simulations?: number;
+  range?: '1mo' | '3mo' | '6mo' | '1y' | '2y' | '5y';
+  seed?: number;
+}
+
 /**
- * Fetch free-feed multi-scenario projection for any searched stock,
- * combining Yahoo/Stooq historical OHLCV bars, news drift, insider sentiment, and seeded Monte Carlo simulation.
+ * Fetch free-feed multi-scenario projection for any global stock,
+ * powered by the Python Fuzzy Logic + Merton Jump-Diffusion Monte Carlo engine.
  */
 export const fetchStockProjectionIntelligence = async (
-  ticker: string
+  ticker: string,
+  options?: ForecastQueryOptions
 ): Promise<StockProjectionIntelligence> => {
   const clean = ticker.trim().toUpperCase();
+  const qs = new URLSearchParams();
+  if (options?.days) qs.set('days', String(options.days));
+  if (options?.simulations) qs.set('simulations', String(options.simulations));
+  if (options?.range) qs.set('range', options.range);
+  if (options?.seed !== undefined) qs.set('seed', String(options.seed));
+  const suffix = qs.toString() ? `?${qs.toString()}` : '';
   return defaultApiClient.fetchWithRetry<StockProjectionIntelligence>(
-    `/api/stock/projection/${encodeURIComponent(clean)}`,
-    { timeoutMs: 14000, maxRetries: 1, skipCache: true }
+    `/api/stock/projection/${encodeURIComponent(clean)}${suffix}`,
+    { timeoutMs: 28000, maxRetries: 1, skipCache: true }
+  );
+};
+
+/**
+ * Direct client for the unified global Fuzzy Logic + Monte Carlo backend forecast endpoint.
+ */
+export const fetchBackendForecast = async (
+  ticker: string,
+  options?: ForecastQueryOptions
+): Promise<StockProjectionIntelligence> => {
+  const clean = ticker.trim().toUpperCase();
+  const qs = new URLSearchParams();
+  if (options?.days) qs.set('days', String(options.days));
+  if (options?.simulations) qs.set('simulations', String(options.simulations));
+  if (options?.range) qs.set('range', options.range);
+  if (options?.seed !== undefined) qs.set('seed', String(options.seed));
+  const suffix = qs.toString() ? `?${qs.toString()}` : '';
+  return defaultApiClient.fetchWithRetry<StockProjectionIntelligence>(
+    `/api/forecast/${encodeURIComponent(clean)}${suffix}`,
+    { timeoutMs: 28000, maxRetries: 1, skipCache: true }
   );
 };
 

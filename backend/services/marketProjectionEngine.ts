@@ -468,9 +468,12 @@ export async function handleMarketLiveData(
   }
 
   const enrichedBars = computeBarTechnicals(baseBars);
-  const liveDataAvailable = liveSpot > 0 && pyQuote.isLive !== false;
+  const liveDataAvailable = liveSpot > 0 && pyQuote.isLive !== false && pyQuote.dataMode !== "UNAVAILABLE";
+  const rawMode = String(pyQuote.dataMode || "").toUpperCase();
   const dataMode = liveDataAvailable
-    ? (pyQuote.dataMode === "LIVE" ? "LIVE" : (pyQuote.isCached ? "CACHED" : "LIVE"))
+    ? (["LIVE", "CACHED", "STALE", "DELAYED"].includes(rawMode)
+        ? rawMode
+        : (pyQuote.isCached ? "CACHED" : (pyQuote.isStale ? "STALE" : "LIVE")))
     : "UNAVAILABLE";
 
   return res.json({
@@ -501,7 +504,7 @@ export async function handleMarketLiveData(
       isStale: Boolean(pyQuote.isStale),
       staleReason: pyQuote.staleReason || null,
       adjustedLabel: pyQuote.adjustedLabel || "UNADJUSTED_SPOT",
-      currency: pyQuote.currency || "USD",
+      currency: pyQuote.currency || (ticker.endsWith(".L") ? "GBp" : "USD"),
       exchange: pyQuote.exchange || "",
       isLive: liveDataAvailable,
       dataMode,
@@ -538,8 +541,9 @@ export async function handleMarketCorrection(
 }
 
 /**
- * Free-Feed Calibrated Simulation Forward Projection (/api/stock/projection/:ticker)
- * No brokerage connection; Monte Carlo outputs are explicitly labelled SIMULATION.
+ * Unified Global Fuzzy Logic + Monte Carlo Forward Projection (/api/stock/projection/:ticker)
+ * Delegates to the Python backend forecasting engine so /api/stock/projection and /api/forecast
+ * share one calibrated source of truth. No brokerage connection; outputs are SIMULATION only.
  */
 export async function handleMarketProjection(
   req: Request,
@@ -551,294 +555,54 @@ export async function handleMarketProjection(
     .toUpperCase()
     .slice(0, 40);
 
-  let ticker = rawTicker;
-
-  const loadForTicker = async (sym: string) =>
-    Promise.all([
-      callPythonJson("GET", `/api/stock/history/${encodeURIComponent(sym)}?range=6mo`, undefined, 6500).catch(() => ({
-        status: 502,
-        data: null,
-      })),
-      callPythonJson("GET", `/api/stock/quote/${encodeURIComponent(sym)}`, undefined, 6500).catch(() => ({
-        status: 502,
-        data: null,
-      })),
-      callPythonJson("GET", `/api/stock/insider/${encodeURIComponent(sym)}`, undefined, 3000).catch(() => ({
-        status: 502,
-        data: null,
-      })),
-      callPythonJson("GET", `/api/news?ticker=${encodeURIComponent(sym)}`, undefined, 3000).catch(() => ({
-        status: 502,
-        data: null,
-      })),
-    ]);
-
-  const resolveQueryToSymbol = async (q: string): Promise<string | null> => {
-    const searchRes = await callPythonJson(
-      "GET",
-      `/api/stock/search?q=${encodeURIComponent(q)}&limit=5&live=false`,
-      undefined,
-      3500
-    ).catch(() => ({
-      status: 502,
-      data: null,
-    }));
-    const list: any[] = Array.isArray(searchRes.data?.results)
-      ? searchRes.data.results
-      : Array.isArray(searchRes.data?.quotes)
-        ? searchRes.data.quotes
-        : [];
-    const qUpper = q.trim().toUpperCase();
-    const qTokens = qUpper.split(/[^A-Z0-9]+/).filter((t) => t.length >= 3);
-    const pool = list.filter((it) =>
-      ["EQUITY", "ETF", "INDEX", "CRYPTOCURRENCY"].includes(String(it?.quoteType || "EQUITY").toUpperCase())
-    );
-    for (const it of pool.length > 0 ? pool : list) {
-      const sym = String(it?.symbol || it?.ticker || "").trim().toUpperCase();
-      const nameU = String(it?.name || it?.shortName || it?.longName || "").trim().toUpperCase();
-      const mType = String(it?.matchType || "").toUpperCase();
-      const mScore = Number(it?.matchScore || 0);
-      if (!sym) continue;
-      const isStrongAlias = ["TYPO_FIX", "EXACT_ALIAS", "EXACT_SYMBOL"].includes(mType) && mScore >= 90;
-      const isExactSym = sym === qUpper || sym.split(".")[0] === qUpper;
-      const isNameMatch = qTokens.length > 0 && qTokens.every((tok) => nameU.includes(tok) || sym.includes(tok));
-      if (isStrongAlias || isExactSym || isNameMatch) {
-        return sym;
-      }
-    }
-    return null;
-  };
-
-  // Pre-resolve probable company names / phrases / long typos before hitting quote/history APIs
-  if (rawTicker.includes(" ") || (rawTicker.length >= 5 && !/[.\-=^]/.test(rawTicker))) {
-    const preResolved = await resolveQueryToSymbol(rawTicker);
-    if (preResolved) {
-      ticker = preResolved;
-    }
-  }
-
-  let [pyHistory, pyQuote, pyInsider, pyNews] = await loadForTicker(ticker);
-
-  const extractLiveSpot = (qObj: any): number => {
-    if (!qObj || qObj.isLive === false || qObj.dataMode === "UNAVAILABLE") return 0;
-    const candidate = Number(qObj?.currentPrice || qObj?.price || 0);
-    return Number.isFinite(candidate) && candidate > 0 ? candidate : 0;
-  };
-
-  let pyQData = pyQuote.status < 400 ? pyQuote.data : {};
-  let spot = extractLiveSpot(pyQData);
-
-  // If query returned no live price, auto-resolve to primary equity symbol via fast metadata search
-  if (!(spot > 0)) {
-    const bestSym = await resolveQueryToSymbol(rawTicker);
-    if (bestSym && bestSym !== ticker) {
-      ticker = bestSym;
-      [pyHistory, pyQuote, pyInsider, pyNews] = await loadForTicker(ticker);
-      pyQData = pyQuote.status < 400 ? pyQuote.data : {};
-      spot = extractLiveSpot(pyQData);
-    }
-  } else if (pyQData?.ticker && String(pyQData.ticker).toUpperCase() !== ticker) {
-    ticker = String(pyQData.ticker).toUpperCase();
-  }
-
-  if (!(spot > 0)) {
-    return res.status(503).json({
+  // Reject malformed / XSS-like inputs immediately without attempting lookup or substitution
+  if (!rawTicker || rawTicker.length > 40 || !/^[A-Za-z0-9.\-=^ ]+$/.test(rawTicker)) {
+    return res.status(400).json({
       success: false,
-      ticker,
+      ticker: "",
       dataMode: "UNAVAILABLE",
       isLive: false,
-      error: `Live price feed unavailable for ${ticker}. No mock or previous-ticker price was substituted.`,
+      error: "Invalid ticker format.",
     });
   }
 
-  let bars: BarPoint[] = [];
-  const barsSource = "Free Multi-Source Daily OHLCV (Yahoo Finance v8 / Stooq)";
-  if (pyHistory.status < 400 && Array.isArray(pyHistory.data?.history) && pyHistory.data.history.length > 0) {
-    bars = pyHistory.data.history
-      .filter((b: any) => Number(b.close ?? b.price) > 0)
-      .map((b: any) => {
-        const c = Number(b.close ?? b.price);
-        return {
-          date: String(b.date).split("T")[0],
-          open: Number(b.open ?? c),
-          high: Number(b.high ?? c),
-          low: Number(b.low ?? c),
-          close: c,
-          price: c,
-          volume: Number(b.volume || 0),
-        };
-      });
-  }
+  const rawDays = Number(req.query.days ?? req.query.daysAhead ?? 30);
+  const days = Number.isFinite(rawDays) ? Math.max(1, Math.min(365, Math.round(rawDays))) : 30;
+  const rawSims = Number(req.query.simulations ?? req.query.paths ?? 1000);
+  const simulations = Number.isFinite(rawSims) ? Math.max(100, Math.min(5000, Math.round(rawSims))) : 1000;
+  const rawRange = String(req.query.range || "6mo").trim().toLowerCase();
+  const allowedRanges = new Set(["1mo", "3mo", "6mo", "1y", "2y", "5y"]);
+  const range = allowedRanges.has(rawRange) ? rawRange : "6mo";
 
-  // Anchor last bar cleanly to live spot
-  if (bars.length > 0) {
-    const last = bars[bars.length - 1];
-    bars[bars.length - 1] = {
-      ...last,
-      close: spot,
-      price: spot,
-      high: Math.max(last.high, spot),
-      low: Math.min(last.low > 0 ? last.low : spot, spot),
-    };
-  }
-
-  const metrics = computeRealizedQuantMetrics(bars, spot);
-
-  // News & Insider signals
-  const newsEvents: any[] =
-    pyNews.status < 400 && Array.isArray(pyNews.data?.events) ? pyNews.data.events.slice(0, 8) : [];
-  const avgNewsSent =
-    newsEvents.length > 0
-      ? newsEvents.reduce((acc, e) => acc + Number(e.sentiment_score || 0), 0) / newsEvents.length
-      : 0;
-
-  const insiderData =
-    pyInsider.status < 400 && pyInsider.data
-      ? { ...pyInsider.data, currentPrice: spot }
-      : {
-          ticker,
-          currentPrice: spot,
-          insiderConviction: "NO_ACTIVE_DISCLOSURES",
-          netScore: 0,
-          netBuyingPercent: 0,
-          netCashFlow: 0,
-          totalBoughtCash: 0,
-          totalSoldCash: 0,
-          clusterBuyingDetected: false,
-          darkPoolSentiment: "NEUTRAL_ORDER_FLOW",
-          transactions: [],
-          institutionalWhales: [],
-        };
-
-  // RSI mean-reversion + Insider & News factor drift adjustment
-  const rsiPenalty = metrics.rsi14 > 72 ? -0.05 : metrics.rsi14 < 28 ? 0.06 : 0;
-  const insiderTilt = (Number(insiderData.netScore || 0) / 500) * 0.5;
-  const newsTilt = avgNewsSent * 0.05;
-
-  const adjustedDrift = clamp(metrics.annualDrift + rsiPenalty + insiderTilt + newsTilt, -0.35, 0.45);
-  // Blend long-term realized vol with EWMA volatility for responsive regime sensitivity
-  const calibratedAnnualVol = clamp(0.6 * metrics.ewmaVolAnnual + 0.4 * metrics.realizedVolAnnual, 0.1, 1.45);
-
-  const mcSim = runCalibratedMonteCarlo({
-    ticker,
-    spot,
-    annualDrift: adjustedDrift,
-    annualVol: calibratedAnnualVol,
-    daysAhead: 30,
-    numSimulations: 1000,
-    barCount: metrics.barCount,
+  const qs = new URLSearchParams({
+    days: String(days),
+    simulations: String(simulations),
+    range,
+    context: "true",
   });
 
-  const medianTarget = mcSim.expectedPriceMedian;
-  const targetHigh = mcSim.targetHigh95;
-  const targetLow = mcSim.targetLow95;
+  if (req.query.seed !== undefined && req.query.seed !== "") {
+    const parsedSeed = Number(req.query.seed);
+    if (Number.isFinite(parsedSeed) && parsedSeed >= 0) {
+      qs.set("seed", String(Math.floor(parsedSeed)));
+    }
+  }
 
-  // Dynamic regime-based scenario probabilities (explicitly heuristic weights, not calibrated probabilities)
-  const trendTilt = metrics.trendBias >= 0.01 ? 5 : metrics.trendBias <= -0.01 ? -5 : 0;
-  const insiderTiltProb = Number(insiderData.netScore || 0) >= 10 ? 3 : Number(insiderData.netScore || 0) <= -10 ? -3 : 0;
-  const bullProb = clamp(28 + trendTilt + insiderTiltProb, 15, 42);
-  const bearProb = clamp(22 - trendTilt - insiderTiltProb, 12, 38);
-  const baseProb = 100 - bullProb - bearProb;
-
-  const volPctLabel = `${(calibratedAnnualVol * 100).toFixed(1)}%`;
-  const driftPctLabel = `${adjustedDrift >= 0 ? "+" : ""}${(adjustedDrift * 100).toFixed(1)}%`;
-
-  const scenarioOverview = {
-    baseCase: {
-      name: `Base Case: Calibrated Drift (${driftPctLabel} ann., ${volPctLabel} EWMA Vol)`,
-      probabilityPct: baseProb,
-      targetPrice: medianTarget,
-      expectedReturnPct: Number((((medianTarget - spot) / spot) * 100).toFixed(2)),
-      thesis: `Anchored to free multi-source consensus (${spot.toFixed(2)}) across ${metrics.barCount} historical OHLCV bars. EMA-20 (${metrics.ema20.toFixed(2)}) vs EMA-50 (${metrics.ema50.toFixed(2)}) and RSI-14 (${metrics.rsi14}) support a simulated median 30D target of ${medianTarget.toFixed(2)}.`,
-      driver: `Realized ATR-14 (${metrics.atrPct}%), EWMA volatility clustering, and historical drift.`,
+  const pyRes = await callPythonJson(
+    "GET",
+    `/api/forecast/${encodeURIComponent(rawTicker)}?${qs.toString()}`,
+    undefined,
+    35000
+  ).catch(() => ({
+    status: 503,
+    data: {
+      success: false,
+      ticker: rawTicker,
+      dataMode: "UNAVAILABLE",
+      isLive: false,
+      error: `Forecasting engine temporarily unavailable for ${rawTicker}. No mock or previous-ticker price was substituted.`,
     },
-    bullCase: {
-      name: "Bull Case: Upper 95th Percentile Breakout",
-      probabilityPct: bullProb,
-      targetPrice: targetHigh,
-      expectedReturnPct: Number((((targetHigh - spot) / spot) * 100).toFixed(2)),
-      thesis: `Sustained upside momentum expansion above EMA-20 pushes ${ticker} toward the simulated 95th percentile envelope at ${targetHigh.toFixed(2)}.`,
-      driver:
-        avgNewsSent > 0.1
-          ? `Positive news sentiment (${avgNewsSent.toFixed(2)}) combined with upside vol expansion.`
-          : `Momentum continuation and upper confidence band breakout (${volPctLabel} annualized vol).`,
-    },
-    bearCase: {
-      name: "Bear Case: Lower 5th Percentile VaR Drawdown",
-      probabilityPct: bearProb,
-      targetPrice: targetLow,
-      expectedReturnPct: Number((((targetLow - spot) / spot) * 100).toFixed(2)),
-      thesis: `Volatility spike or risk-off rotation pulls ${ticker} toward its simulated 95% Value-at-Risk lower floor at ${targetLow.toFixed(2)}.`,
-      driver: `95% CVaR tail drawdown (${mcSim.cvar95Pct}%) and macro risk-off correlation expansion.`,
-    },
-  };
+  }));
 
-  // Honest data reliability calculation
-  const barScore = Math.min(45, Math.round((metrics.barCount / 60) * 45));
-  const feedScore = pyQData?.isStale ? 15 : 35;
-  const newsScore = newsEvents.length > 0 ? 15 : 5;
-  const reliabilityScore = Math.min(95, barScore + feedScore + newsScore);
-
-  // Illustrative recurring event categories only — never fabricate specific dates or volatility multipliers
-  const catalysts = [
-    { event: "Quarterly Earnings & Guidance Cycle", timeframe: "Varies by issuer", impactRating: "HIGH", expectedVolExpansion: "Check options IV (illustrative)", isIllustrative: true },
-    { event: "Monthly Options Expiration (OpEx)", timeframe: "3rd Friday monthly", impactRating: "MEDIUM", expectedVolExpansion: "Event-dependent (illustrative)", isIllustrative: true },
-    { event: "Central Bank / Macro Rate Releases", timeframe: "Scheduled macro calendar", impactRating: "HIGH", expectedVolExpansion: "Regime-dependent (illustrative)", isIllustrative: true },
-    { event: "SEC Form 4 / 13F Disclosure Filings", timeframe: "Ongoing regulatory filings", impactRating: "MEDIUM", expectedVolExpansion: "Filing-dependent (illustrative)", isIllustrative: true },
-  ];
-
-  const quoteMeta = {
-    source: pyQData?.source || "Free Multi-Source Consensus",
-    dataMode: pyQData?.dataMode || (pyQData?.isCached ? "CACHED" : "LIVE"),
-    timestampUtc: pyQData?.quoteTimestampUtc || pyQData?.timestamp || new Date().toISOString(),
-    exchangeTimezone: pyQData?.exchangeTimezone || "UTC",
-    marketState: pyQData?.marketState || "UNKNOWN",
-    dataAgeSec: typeof pyQData?.dataAgeSec === "number" ? pyQData.dataAgeSec : null,
-    isStale: Boolean(pyQData?.isStale),
-    staleReason: pyQData?.staleReason || null,
-    isCached: Boolean(pyQData?.isCached),
-    cacheAgeSec: Number(pyQData?.cacheAgeSec || 0),
-    currency: pyQData?.currency || "USD",
-    exchange: pyQData?.exchange || "",
-    adjustedLabel: pyQData?.adjustedLabel || "UNADJUSTED_SPOT",
-  };
-
-  return res.json({
-    success: true,
-    dataMode: "SIMULATION",
-    noBrokerNotice: "No brokerage connection — educational simulation only.",
-    ticker,
-    companyName: pyQData?.companyName || `${ticker}`,
-    currentPrice: roundPrice(spot, spot),
-    previousClose: Number(pyQData?.previousClose || spot),
-    change: Number(pyQData?.change || 0),
-    changePercent: Number(pyQData?.changePercent || 0),
-    quoteMeta,
-    newsCount: newsEvents.length,
-    newsEvents,
-    insiderIntelligence: insiderData,
-    monteCarloProjection: mcSim,
-    scenarioOverview,
-    catalysts,
-    probabilityNote: "Scenario percentages (Base/Bull/Bear) are heuristic regime weights, not calibrated probabilities. Empirical simulated tail frequencies (probAboveSpot, probGain10Pct, probLoss10Pct) come from the seeded 1,000-path SIMULATION distribution.",
-    disclaimer: "THEORETICAL / SIMULATED — educational and informational only, not financial advice. No brokerage connection; no real trades. Projections are probabilistic estimates derived from historical volatility and seeded simulation, not guarantees of future returns.",
-    calibration: {
-      dataSource: quoteMeta.source,
-      barsSource,
-      historicalBarCount: metrics.barCount,
-      realizedVolAnnualPct: Number((metrics.realizedVolAnnual * 100).toFixed(2)),
-      ewmaVolAnnualPct: Number((metrics.ewmaVolAnnual * 100).toFixed(2)),
-      annualDriftPct: Number((adjustedDrift * 100).toFixed(2)),
-      rsi14: metrics.rsi14,
-      atrPct: metrics.atrPct,
-      ema20: metrics.ema20,
-      ema50: metrics.ema50,
-      vwap: spot,
-      reliabilityScore,
-      simulationsCount: 1000,
-      mcSeed: mcSim.mcSeed,
-      dataMode: "SIMULATION",
-    },
-    executionTimestamp: new Date().toISOString(),
-  });
+  return res.status(pyRes.status || 503).json(pyRes.data);
 }

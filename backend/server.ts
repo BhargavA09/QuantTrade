@@ -16,8 +16,10 @@ import {
   aiLimiter,
   pythonRunLimiter,
   botMutationLimiter,
+  requireTrustedOrigin,
 } from "./config/appConfig";
 import { validateJsonPayload } from "./middleware/validation";
+import { createSwrCacheMiddleware } from "./middleware/swrCache";
 import { errorHandler } from "./middleware/errorHandler";
 import { WebSocketManager } from "./services/webSocketManager";
 import {
@@ -184,7 +186,14 @@ function proxyToPythonBackend(req: express.Request, res: express.Response) {
   });
 
   const proxyTimeoutMs =
-    targetPath.startsWith("/api/intraday/scan") || targetPath.startsWith("/api/analyst/")
+    targetPath.startsWith("/api/intraday/scan") ||
+    targetPath.startsWith("/api/analyst/") ||
+    targetPath.startsWith("/api/bot/tick") ||
+    targetPath.startsWith("/api/bot/auto-scan-watchlist") ||
+    targetPath.startsWith("/api/bot/backtest") ||
+    targetPath.startsWith("/api/predictions/evaluate") ||
+    targetPath.startsWith("/api/forecast") ||
+    targetPath.startsWith("/api/stock/projection")
       ? 45000
       : 20000;
   proxyReq.setTimeout(proxyTimeoutMs, () => {
@@ -199,10 +208,10 @@ function proxyToPythonBackend(req: express.Request, res: express.Response) {
   });
 
   proxyReq.on("error", (err) => {
+    console.error("[Proxy Error]", err.message);
     if (!res.headersSent && !res.destroyed) {
       res.status(timedOut ? 504 : 503).json({
-        error: timedOut ? "Python Backend timeout" : "Python Backend initializing",
-        details: err.message,
+        error: timedOut ? "Backend computation timed out" : "Backend service temporarily unavailable",
         engine: "Python-QuantLab-Core"
       });
     }
@@ -239,8 +248,8 @@ async function startServer() {
         scriptSrc: ["'self'", "'unsafe-inline'", "'unsafe-eval'"],
         styleSrc: ["'self'", "'unsafe-inline'", "https://fonts.googleapis.com"],
         fontSrc: ["'self'", "https://fonts.gstatic.com", "data:"],
-        imgSrc: ["'self'", "data:", "blob:", "https:", "http:"],
-        connectSrc: ["'self'", "ws:", "wss:", "http:", "https:", "https://query1.finance.yahoo.com", "https://*.google.com", "https://generativelanguage.googleapis.com", "https://londonstrategicedge.com"],
+        imgSrc: ["'self'", "data:", "blob:", "https:"],
+        connectSrc: ["'self'", "ws:", "wss:", "https://query1.finance.yahoo.com", "https://query2.finance.yahoo.com", "https://*.google.com", "https://generativelanguage.googleapis.com", "https://londonstrategicedge.com"],
         frameAncestors: ["'self'", "https://*.google.com", "https://*.run.app"],
         objectSrc: ["'none'"],
         baseUri: ["'self'"],
@@ -270,7 +279,8 @@ async function startServer() {
   app.use(express.urlencoded({ extended: true, limit: MAX_REQUEST_BODY_SIZE }));
   app.use(validateJsonPayload);
 
-  // Route-scoped rate limiting & brute-force protection
+  app.use("/api", requireTrustedOrigin);
+  app.use("/api", createSwrCacheMiddleware());
   app.use("/api/security/vault", vaultLimiter);
   app.use("/api/python/run", pythonRunLimiter);
   app.use("/api/bot", (req, res, next) => {
@@ -315,7 +325,8 @@ async function startServer() {
         aiEngine: aiResult.meta,
       });
     } catch (err: any) {
-      return res.status(502).json({ success: false, error: err?.message || "Analyst orchestration failure" });
+      console.error("[Analyst Earnings Error]", err?.message || err);
+      return res.status(502).json({ success: false, error: "Earnings analysis service temporarily unavailable." });
     }
   });
 
@@ -348,7 +359,8 @@ async function startServer() {
         aiEngine: geminiParse.meta,
       });
     } catch (err: any) {
-      return res.status(502).json({ success: false, error: err?.message || "Portfolio rebalance orchestration failure" });
+      console.error("[Analyst Rebalance Error]", err?.message || err);
+      return res.status(502).json({ success: false, error: "Portfolio rebalance service temporarily unavailable." });
     }
   });
 
@@ -380,7 +392,8 @@ async function startServer() {
         aiEngine: aiResult.meta,
       });
     } catch (err: any) {
-      return res.status(502).json({ success: false, error: err?.message || "Forensic audit orchestration failure" });
+      console.error("[Analyst Fraud Error]", err?.message || err);
+      return res.status(502).json({ success: false, error: "Forensic audit service temporarily unavailable." });
     }
   });
 

@@ -181,7 +181,10 @@ export const DataValidationChecklistView: React.FC = () => {
         fetch('/api/brain/optimization-report'),
       ]);
       if (!hRes.ok || !cRes.ok) {
-        throw new Error(`Validation API returned HTTP ${hRes.status}/${cRes.status}`);
+        const failedParts: string[] = [];
+        if (!hRes.ok) failedParts.push(`health check returned HTTP ${hRes.status}`);
+        if (!cRes.ok) failedParts.push(`math checks returned HTTP ${cRes.status}`);
+        throw new Error(`Validation API unavailable (${failedParts.join('; ')}).`);
       }
       const [hData, cData] = await Promise.all([hRes.json(), cRes.json()]);
       setHealth(hData);
@@ -228,15 +231,47 @@ export const DataValidationChecklistView: React.FC = () => {
     }
   }, []);
 
+  const calcValidationErrors = useMemo(() => {
+    const errors: Record<string, string> = {};
+    if (!Number.isFinite(wins) || !Number.isInteger(wins) || wins < 0) {
+      errors.wins = 'Wins must be a whole number ≥ 0.';
+    }
+    if (!Number.isFinite(losses) || !Number.isInteger(losses) || losses < 0) {
+      errors.losses = 'Losses must be a whole number ≥ 0.';
+    }
+    if (!Number.isFinite(avgWin) || avgWin <= 0) {
+      errors.avgWin = 'Avg win must be greater than 0.';
+    }
+    if (!Number.isFinite(avgLoss) || avgLoss <= 0) {
+      errors.avgLoss = 'Avg loss must be greater than 0.';
+    }
+    if (!Number.isFinite(priorAlpha) || priorAlpha <= 0) {
+      errors.priorAlpha = 'Prior α must be greater than 0.';
+    }
+    if (!Number.isFinite(priorBeta) || priorBeta <= 0) {
+      errors.priorBeta = 'Prior β must be greater than 0.';
+    }
+    if (!Number.isFinite(currentDrawdownPct) || currentDrawdownPct < 0 || currentDrawdownPct > 100) {
+      errors.currentDrawdownPct = 'Drawdown must be between 0% and 100%.';
+    }
+    return errors;
+  }, [wins, losses, avgWin, avgLoss, priorAlpha, priorBeta, currentDrawdownPct]);
+
+  const calcHasErrors = Object.keys(calcValidationErrors).length > 0;
+
   const calc = useMemo(() => {
-    const safeWins = Math.max(0, Math.round(Number(wins) || 0));
-    const safeLosses = Math.max(0, Math.round(Number(losses) || 0));
+    if (calcHasErrors) {
+      return null;
+    }
+
+    const safeWins = wins;
+    const safeLosses = losses;
     const n = safeWins + safeLosses;
-    const w = Math.max(0.01, Number(avgWin) || 0);
-    const l = Math.max(0.01, Number(avgLoss) || 0);
-    const a0 = Math.max(0.5, Number(priorAlpha) || 1);
-    const b0 = Math.max(0.5, Number(priorBeta) || 1);
-    const dd = Math.max(0, Math.min(100, Number(currentDrawdownPct) || 0));
+    const w = avgWin;
+    const l = avgLoss;
+    const a0 = priorAlpha;
+    const b0 = priorBeta;
+    const dd = currentDrawdownPct;
 
     // Posterior Beta-Binomial win rate
     const postA = a0 + safeWins;
@@ -290,7 +325,7 @@ export const DataValidationChecklistView: React.FC = () => {
       throttle,
       halted: dd >= ddLimit,
     };
-  }, [wins, losses, avgWin, avgLoss, priorAlpha, priorBeta, currentDrawdownPct]);
+  }, [calcHasErrors, wins, losses, avgWin, avgLoss, priorAlpha, priorBeta, currentDrawdownPct]);
 
   return (
     <div className="space-y-6 w-full min-w-0">
@@ -621,69 +656,140 @@ export const DataValidationChecklistView: React.FC = () => {
           <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 text-xs">
             <label className="space-y-1">
               <span className="text-[10px] text-zinc-400 block">Logged Wins</span>
-              <input type="number" min={0} value={wins} onChange={(e) => setWins(Number(e.target.value))} className="w-full px-2.5 py-1.5 bg-zinc-950 border border-zinc-800 rounded font-mono text-white" />
+              <input
+                type="number"
+                min={0}
+                step={1}
+                value={Number.isNaN(wins) ? '' : wins}
+                onChange={(e) => setWins(e.target.value === '' ? NaN : Number(e.target.value))}
+                aria-invalid={Boolean(calcValidationErrors.wins)}
+                className={`w-full px-2.5 py-1.5 bg-zinc-950 border rounded font-mono text-white ${calcValidationErrors.wins ? 'border-rose-500' : 'border-zinc-800'}`}
+              />
+              {calcValidationErrors.wins && <span className="text-[10px] text-rose-400 block">{calcValidationErrors.wins}</span>}
             </label>
             <label className="space-y-1">
               <span className="text-[10px] text-zinc-400 block">Logged Losses</span>
-              <input type="number" min={0} value={losses} onChange={(e) => setLosses(Number(e.target.value))} className="w-full px-2.5 py-1.5 bg-zinc-950 border border-zinc-800 rounded font-mono text-white" />
+              <input
+                type="number"
+                min={0}
+                step={1}
+                value={Number.isNaN(losses) ? '' : losses}
+                onChange={(e) => setLosses(e.target.value === '' ? NaN : Number(e.target.value))}
+                aria-invalid={Boolean(calcValidationErrors.losses)}
+                className={`w-full px-2.5 py-1.5 bg-zinc-950 border rounded font-mono text-white ${calcValidationErrors.losses ? 'border-rose-500' : 'border-zinc-800'}`}
+              />
+              {calcValidationErrors.losses && <span className="text-[10px] text-rose-400 block">{calcValidationErrors.losses}</span>}
             </label>
             <label className="space-y-1">
               <span className="text-[10px] text-zinc-400 block">Current DD (%)</span>
-              <input type="number" min={0} max={100} step={0.5} value={currentDrawdownPct} onChange={(e) => setCurrentDrawdownPct(Number(e.target.value))} className="w-full px-2.5 py-1.5 bg-zinc-950 border border-zinc-800 rounded font-mono text-white" />
+              <input
+                type="number"
+                min={0}
+                max={100}
+                step={0.5}
+                value={Number.isNaN(currentDrawdownPct) ? '' : currentDrawdownPct}
+                onChange={(e) => setCurrentDrawdownPct(e.target.value === '' ? NaN : Number(e.target.value))}
+                aria-invalid={Boolean(calcValidationErrors.currentDrawdownPct)}
+                className={`w-full px-2.5 py-1.5 bg-zinc-950 border rounded font-mono text-white ${calcValidationErrors.currentDrawdownPct ? 'border-rose-500' : 'border-zinc-800'}`}
+              />
+              {calcValidationErrors.currentDrawdownPct && <span className="text-[10px] text-rose-400 block">{calcValidationErrors.currentDrawdownPct}</span>}
             </label>
             <label className="space-y-1">
               <span className="text-[10px] text-zinc-400 block">Avg Win ($)</span>
-              <input type="number" min={1} value={avgWin} onChange={(e) => setAvgWin(Number(e.target.value))} className="w-full px-2.5 py-1.5 bg-zinc-950 border border-zinc-800 rounded font-mono text-white" />
+              <input
+                type="number"
+                min={0.01}
+                step={1}
+                value={Number.isNaN(avgWin) ? '' : avgWin}
+                onChange={(e) => setAvgWin(e.target.value === '' ? NaN : Number(e.target.value))}
+                aria-invalid={Boolean(calcValidationErrors.avgWin)}
+                className={`w-full px-2.5 py-1.5 bg-zinc-950 border rounded font-mono text-white ${calcValidationErrors.avgWin ? 'border-rose-500' : 'border-zinc-800'}`}
+              />
+              {calcValidationErrors.avgWin && <span className="text-[10px] text-rose-400 block">{calcValidationErrors.avgWin}</span>}
             </label>
             <label className="space-y-1">
               <span className="text-[10px] text-zinc-400 block">Avg Loss ($)</span>
-              <input type="number" min={1} value={avgLoss} onChange={(e) => setAvgLoss(Number(e.target.value))} className="w-full px-2.5 py-1.5 bg-zinc-950 border border-zinc-800 rounded font-mono text-white" />
+              <input
+                type="number"
+                min={0.01}
+                step={1}
+                value={Number.isNaN(avgLoss) ? '' : avgLoss}
+                onChange={(e) => setAvgLoss(e.target.value === '' ? NaN : Number(e.target.value))}
+                aria-invalid={Boolean(calcValidationErrors.avgLoss)}
+                className={`w-full px-2.5 py-1.5 bg-zinc-950 border rounded font-mono text-white ${calcValidationErrors.avgLoss ? 'border-rose-500' : 'border-zinc-800'}`}
+              />
+              {calcValidationErrors.avgLoss && <span className="text-[10px] text-rose-400 block">{calcValidationErrors.avgLoss}</span>}
             </label>
             <div className="grid grid-cols-2 gap-1.5">
               <label className="space-y-1">
                 <span className="text-[10px] text-zinc-400 block">Prior α</span>
-                <input type="number" min={0.5} step={0.5} value={priorAlpha} onChange={(e) => setPriorAlpha(Number(e.target.value))} className="w-full px-2 py-1.5 bg-zinc-950 border border-zinc-800 rounded font-mono text-white" />
+                <input
+                  type="number"
+                  min={0.1}
+                  step={0.5}
+                  value={Number.isNaN(priorAlpha) ? '' : priorAlpha}
+                  onChange={(e) => setPriorAlpha(e.target.value === '' ? NaN : Number(e.target.value))}
+                  aria-invalid={Boolean(calcValidationErrors.priorAlpha)}
+                  className={`w-full px-2 py-1.5 bg-zinc-950 border rounded font-mono text-white ${calcValidationErrors.priorAlpha ? 'border-rose-500' : 'border-zinc-800'}`}
+                />
+                {calcValidationErrors.priorAlpha && <span className="text-[10px] text-rose-400 block">{calcValidationErrors.priorAlpha}</span>}
               </label>
               <label className="space-y-1">
                 <span className="text-[10px] text-zinc-400 block">Prior β</span>
-                <input type="number" min={0.5} step={0.5} value={priorBeta} onChange={(e) => setPriorBeta(Number(e.target.value))} className="w-full px-2 py-1.5 bg-zinc-950 border border-zinc-800 rounded font-mono text-white" />
+                <input
+                  type="number"
+                  min={0.1}
+                  step={0.5}
+                  value={Number.isNaN(priorBeta) ? '' : priorBeta}
+                  onChange={(e) => setPriorBeta(e.target.value === '' ? NaN : Number(e.target.value))}
+                  aria-invalid={Boolean(calcValidationErrors.priorBeta)}
+                  className={`w-full px-2 py-1.5 bg-zinc-950 border rounded font-mono text-white ${calcValidationErrors.priorBeta ? 'border-rose-500' : 'border-zinc-800'}`}
+                />
+                {calcValidationErrors.priorBeta && <span className="text-[10px] text-rose-400 block">{calcValidationErrors.priorBeta}</span>}
               </label>
             </div>
           </div>
 
-          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 text-xs font-mono tabular-nums pt-2 border-t border-zinc-800">
-            <div className="bg-zinc-950 border border-zinc-800/80 rounded-lg p-2.5">
-              <div className="text-[10px] text-zinc-400 font-sans">Posterior Win Rate</div>
-              <div className="text-sm font-bold text-white mt-0.5">{(calc.postMean * 100).toFixed(1)}%</div>
-              <div className="text-[10px] text-zinc-500">Prior {(calc.priorMean * 100).toFixed(0)}% · n={calc.n}</div>
+          {!calc ? (
+            <div className="p-3 rounded-lg bg-rose-950/30 border border-rose-500/40 text-xs text-rose-200 flex items-center gap-2" role="alert">
+              <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />
+              <span>Invalid inputs detected — allocation disabled until all values are corrected.</span>
             </div>
-            <div className="bg-zinc-950 border border-zinc-800/80 rounded-lg p-2.5">
-              <div className="text-[10px] text-zinc-400 font-sans">Wilson 95% CI</div>
-              <div className="text-sm font-bold text-cyan-300 mt-0.5">
-                {(calc.wilsonLo * 100).toFixed(0)}–{(calc.wilsonHi * 100).toFixed(0)}%
+          ) : (
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 text-xs font-mono tabular-nums pt-2 border-t border-zinc-800">
+              <div className="bg-zinc-950 border border-zinc-800/80 rounded-lg p-2.5">
+                <div className="text-[10px] text-zinc-400 font-sans">Posterior Win Rate</div>
+                <div className="text-sm font-bold text-white mt-0.5">{(calc.postMean * 100).toFixed(1)}%</div>
+                <div className="text-[10px] text-zinc-500">Prior {(calc.priorMean * 100).toFixed(0)}% · n={calc.n}</div>
               </div>
-              <div className="text-[10px] text-zinc-500">Sample {(calc.sampleP * 100).toFixed(1)}%</div>
-            </div>
-            <div className="bg-zinc-950 border border-zinc-800/80 rounded-lg p-2.5">
-              <div className="text-[10px] text-zinc-400 font-sans">Expected Value</div>
-              <div className={`text-sm font-bold mt-0.5 ${calc.ev >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
-                {calc.ev >= 0 ? '+' : ''}${calc.ev.toFixed(2)}
+              <div className="bg-zinc-950 border border-zinc-800/80 rounded-lg p-2.5">
+                <div className="text-[10px] text-zinc-400 font-sans">Wilson 95% CI</div>
+                <div className="text-sm font-bold text-cyan-300 mt-0.5">
+                  {(calc.wilsonLo * 100).toFixed(0)}–{(calc.wilsonHi * 100).toFixed(0)}%
+                </div>
+                <div className="text-[10px] text-zinc-500">Sample {(calc.sampleP * 100).toFixed(1)}%</div>
               </div>
-              <div className="text-[10px] text-zinc-500">BE {(calc.breakeven * 100).toFixed(1)}%</div>
-            </div>
-            <div className="bg-zinc-950 border border-zinc-800/80 rounded-lg p-2.5 col-span-2 sm:col-span-3 flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <div className="text-[10px] text-zinc-400 font-sans">Capped Quarter-Kelly (20% hard cap, 15% DD guard)</div>
-                <div className={`text-sm font-bold mt-0.5 ${calc.halted ? 'text-rose-400' : 'text-emerald-400'}`}>
-                  {(calc.finalAllocation * 100).toFixed(2)}% of equity
+              <div className="bg-zinc-950 border border-zinc-800/80 rounded-lg p-2.5">
+                <div className="text-[10px] text-zinc-400 font-sans">Expected Value</div>
+                <div className={`text-sm font-bold mt-0.5 ${calc.ev >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+                  {calc.ev >= 0 ? '+' : ''}${calc.ev.toFixed(2)}
+                </div>
+                <div className="text-[10px] text-zinc-500">BE {(calc.breakeven * 100).toFixed(1)}%</div>
+              </div>
+              <div className="bg-zinc-950 border border-zinc-800/80 rounded-lg p-2.5 col-span-2 sm:col-span-3 flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <div className="text-[10px] text-zinc-400 font-sans">Capped Quarter-Kelly (20% hard cap, 15% DD guard)</div>
+                  <div className={`text-sm font-bold mt-0.5 ${calc.halted ? 'text-rose-400' : 'text-emerald-400'}`}>
+                    {(calc.finalAllocation * 100).toFixed(2)}% of equity
+                  </div>
+                </div>
+                <div className="text-[10px] text-zinc-400">
+                  Full {(calc.fullKelly * 100).toFixed(1)}% · DD Throttle {(calc.throttle * 100).toFixed(0)}%
+                  {calc.halted ? ' · HALTED' : ''}
                 </div>
               </div>
-              <div className="text-[10px] text-zinc-400">
-                Full {(calc.fullKelly * 100).toFixed(1)}% · DD Throttle {(calc.throttle * 100).toFixed(0)}%
-                {calc.halted ? ' · HALTED' : ''}
-              </div>
             </div>
-          </div>
+          )}
         </div>
       </div>
 

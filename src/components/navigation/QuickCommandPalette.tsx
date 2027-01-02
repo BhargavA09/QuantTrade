@@ -285,7 +285,25 @@ export const QuickCommandPalette: React.FC<QuickCommandPaletteProps> = ({
     const tickerMatches: CommandItem[] = [];
     const seenSymbols = new Set<string>();
 
-    // 1. Live global intelligent search results (covers any equity, ETF, ADR, crypto, typo, or theme)
+    // 1. Direct exact ticker lookup FIRST when input looks like a valid ticker symbol (never let fuzzy override)
+    const upperDirect = query.trim().toUpperCase();
+    if (/^[A-Z0-9.\-=^]{1,12}$/.test(upperDirect) && !seenSymbols.has(upperDirect)) {
+      seenSymbols.add(upperDirect);
+      tickerMatches.push({
+        id: `direct-${upperDirect}`,
+        category: 'TICKER',
+        title: `Look up "${upperDirect}" directly`,
+        subtitle: `Query quote for exact symbol ${upperDirect} (shows UNAVAILABLE if not found)`,
+        icon: <Sparkles className="w-4 h-4 text-emerald-400" />,
+        action: () => {
+          onSelectTicker(upperDirect);
+          onNavigateTab('terminal');
+          onClose();
+        }
+      });
+    }
+
+    // 2. Live global search results (explicitly selectable choices)
     liveResults.forEach((item) => {
       const sym = String(item.symbol || item.ticker || '').toUpperCase();
       if (!sym || seenSymbols.has(sym)) return;
@@ -293,10 +311,10 @@ export const QuickCommandPalette: React.FC<QuickCommandPaletteProps> = ({
       const priceVal = typeof item.currentPrice === 'number' ? item.currentPrice : item.price;
       const pct = typeof item.changePercent === 'number' ? item.changePercent : null;
       const priceLabel = priceVal && priceVal > 0
-        ? ` · $${priceVal.toFixed(priceVal < 1 ? 4 : 2)}${pct !== null ? ` (${pct >= 0 ? '+' : ''}${pct.toFixed(2)}%)` : ''}`
+        ? ` · ${priceVal.toFixed(priceVal < 1 ? 4 : 2)}${pct !== null ? ` (${pct >= 0 ? '+' : ''}${pct.toFixed(2)}%)` : ''}`
         : '';
       const exchLabel = item.exchange ? `${item.exchange} · ` : '';
-      const reason = item.matchReason || `${item.quoteType || 'EQUITY'} live lookup`;
+      const reason = item.matchReason || `${item.quoteType || 'EQUITY'} lookup`;
       tickerMatches.push({
         id: `live-${sym}`,
         category: 'TICKER',
@@ -311,28 +329,28 @@ export const QuickCommandPalette: React.FC<QuickCommandPaletteProps> = ({
       });
     });
 
-    // 2. Instant local fuzzy matches while live global results load (fixed 0–100% score scale)
-    const fuzzy = findNearestRelevantMatch(query.trim(), 5);
-    if (fuzzy && fuzzy.resolvedTicker && !seenSymbols.has(fuzzy.resolvedTicker)) {
-      const matchName = fuzzy.exactMatch?.name || fuzzy.didYouMean?.name || fuzzy.nearestMatches[0]?.item.name || fuzzy.resolvedTicker;
+    // 3. Local fuzzy suggestion (explicit "Did you mean?" choice only)
+    const fuzzy = findNearestRelevantMatch(query.trim(), 3);
+    const suggestion = fuzzy?.exactMatch || fuzzy?.didYouMean || null;
+    if (suggestion && !seenSymbols.has(suggestion.ticker)) {
       const rawScore = fuzzy.nearestMatches[0]?.similarityScore;
-      const simScore = rawScore != null ? Math.min(100, Math.round(rawScore)) : 100;
-      seenSymbols.add(fuzzy.resolvedTicker);
+      const simScore = rawScore != null ? Math.min(100, Math.round(rawScore)) : 0;
+      seenSymbols.add(suggestion.ticker);
       tickerMatches.push({
-        id: `ticker-${fuzzy.resolvedTicker}`,
+        id: `ticker-${suggestion.ticker}`,
         category: 'TICKER',
-        title: `${fuzzy.resolvedTicker} · ${matchName}`,
-        subtitle: `Open live chart & projections (${simScore}% match)`,
+        title: `${fuzzy.exactMatch ? '' : 'Did you mean: '}${suggestion.ticker} · ${suggestion.name}`,
+        subtitle: `${fuzzy.exactMatch ? 'Exact match' : `Suggestion (${simScore}% similar)`} — click to switch`,
         icon: <TrendingUp className="w-4 h-4 text-cyan-400" />,
         action: () => {
-          onSelectTicker(fuzzy.resolvedTicker);
+          onSelectTicker(suggestion.ticker);
           onNavigateTab('terminal');
           onClose();
         }
       });
     }
 
-    // 3. Matching quick popular tickers
+    // 4. Matching quick popular tickers
     POPULAR_TICKERS.forEach(t => {
       if (
         (t.symbol.toLowerCase().includes(q) || t.name.toLowerCase().includes(q)) &&
@@ -343,7 +361,7 @@ export const QuickCommandPalette: React.FC<QuickCommandPaletteProps> = ({
           id: `ticker-${t.symbol}`,
           category: 'TICKER',
           title: `${t.symbol} · ${t.name}`,
-          subtitle: `${t.sector} · Open live chart and quantitative models`,
+          subtitle: `${t.sector} · Open chart and quantitative models`,
           icon: <TrendingUp className="w-4 h-4 text-cyan-400" />,
           action: () => {
             onSelectTicker(t.symbol);
@@ -353,23 +371,6 @@ export const QuickCommandPalette: React.FC<QuickCommandPaletteProps> = ({
         });
       }
     });
-
-    // 4. Direct live ticker lookup passthrough for any brand-new or obscure symbol
-    const upperDirect = query.trim().toUpperCase();
-    if (/^[A-Z0-9.\-=^]{1,8}$/.test(upperDirect) && !seenSymbols.has(upperDirect)) {
-      tickerMatches.push({
-        id: `direct-${upperDirect}`,
-        category: 'TICKER',
-        title: `Open "${upperDirect}" live`,
-        subtitle: `Query live quotes & projections for ${upperDirect}`,
-        icon: <Sparkles className="w-4 h-4 text-emerald-400" />,
-        action: () => {
-          onSelectTicker(upperDirect);
-          onNavigateTab('terminal');
-          onClose();
-        }
-      });
-    }
 
     return [...tickerMatches, ...matchedCommands];
   }, [query, liveResults, baseCommands, onSelectTicker, onNavigateTab, onClose]);
@@ -429,7 +430,7 @@ export const QuickCommandPalette: React.FC<QuickCommandPaletteProps> = ({
               <span className="text-cyan-400">Searching global live equities…</span>
             )}
             {correctedHint && (
-              <span className="text-emerald-300">Auto-matched: {correctedHint}</span>
+              <span className="text-amber-300">Did you mean: {correctedHint} (select explicitly below)</span>
             )}
             {detectedThemes.map((theme) => (
               <span key={theme} className="px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">

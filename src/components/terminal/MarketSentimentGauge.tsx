@@ -39,16 +39,18 @@ export const MarketSentimentGauge: React.FC<MarketSentimentGaugeProps> = ({
 }) => {
   const [data, setData] = useState<FearGreedData | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<'gauge' | 'fourier_confluence' | 'factors'>('gauge');
   const [showTooltip, setShowTooltip] = useState<boolean>(false);
 
   const loadData = async () => {
     setIsLoading(true);
+    setLoadError(null);
     try {
       const result = await sentimentGaugeService.getFearAndGreedIndex();
       setData(result);
-    } catch (e) {
-      console.warn('Error loading Fear & Greed index:', e);
+    } catch (e: any) {
+      setLoadError(e?.message || 'Market sentiment composite is temporarily unavailable.');
     } finally {
       setIsLoading(false);
     }
@@ -56,8 +58,6 @@ export const MarketSentimentGauge: React.FC<MarketSentimentGaugeProps> = ({
 
   useEffect(() => {
     loadData();
-    const interval = setInterval(loadData, 30000); // 30s auto-refresh
-    return () => clearInterval(interval);
   }, []);
 
   // Compute Fourier & Sentiment Confluence
@@ -67,11 +67,26 @@ export const MarketSentimentGauge: React.FC<MarketSentimentGaugeProps> = ({
   }, [data, fourierMetrics, ticker]);
 
   if (!data) {
+    if (loadError) {
+      return (
+        <div className="p-6 rounded-2xl bg-zinc-900/60 border border-amber-500/30 flex flex-col items-center justify-center gap-3 min-h-[180px] text-center">
+          <p className="text-xs text-amber-200">{loadError}</p>
+          <button
+            type="button"
+            onClick={loadData}
+            className="px-3 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-xs font-medium text-white inline-flex items-center gap-1.5"
+          >
+            <RotateCw className="w-3.5 h-3.5" />
+            Retry
+          </button>
+        </div>
+      );
+    }
     return (
       <div className="p-6 rounded-2xl bg-zinc-900/60 border border-zinc-800 animate-pulse flex items-center justify-center min-h-[220px]">
         <div className="flex items-center gap-3 text-zinc-400 font-mono text-xs">
           <RotateCw className="w-4 h-4 animate-spin text-emerald-400" />
-          <span>Synchronizing Real-Time Market Sentiment & Fear/Greed Telemetry...</span>
+          <span>Loading Market Sentiment &amp; Fear/Greed Composite...</span>
         </div>
       </div>
     );

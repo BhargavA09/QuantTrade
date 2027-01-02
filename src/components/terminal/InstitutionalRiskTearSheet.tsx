@@ -115,7 +115,8 @@ export const InstitutionalRiskTearSheet: React.FC<InstitutionalRiskTearSheetProp
   // 1. Export CSV
   const handleExportCsv = () => {
     const rows = [
-      ['QUANTTRADE LABS - INSTITUTIONAL RISK TEAR SHEET'],
+      ['QUANTTRADE LABS - RISK TEAR SHEET (MODEL ESTIMATE / SIMULATED)'],
+      ['Notice', 'THEORETICAL / SIMULATED — parametric volatility, skewness, kurtosis, beta, and secondary Greeks are illustrative model estimates.'],
       ['Generated At', timestampIso],
       ['Portfolio NAV (USD)', riskMetrics.nav.toString()],
       ['Initial Capital (USD)', stats.initialCapital.toString()],
@@ -169,7 +170,14 @@ export const InstitutionalRiskTearSheet: React.FC<InstitutionalRiskTearSheetProp
       ])
     ];
 
-    const csvContent = rows.map(r => r.map(cell => `"${String(cell).replace(/"/g, '""')}"`).join(',')).join('\n');
+    const sanitizeCsvCell = (cell: unknown): string => {
+      const str = String(cell ?? '');
+      // Prefix spreadsheet formula triggers with apostrophe unless it is a plain numeric literal
+      const isPlainNumber = /^[+-]?\d+(\.\d+)?$/.test(str.trim());
+      const neutralized = !isPlainNumber && /^[=+\-@\t\r]/.test(str) ? `'${str}` : str;
+      return `"${neutralized.replace(/"/g, '""')}"`;
+    };
+    const csvContent = rows.map(r => r.map(sanitizeCsvCell).join(',')).join('\n');
     const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
@@ -287,14 +295,14 @@ export const InstitutionalRiskTearSheet: React.FC<InstitutionalRiskTearSheetProp
           <div className="border-b border-zinc-800 pb-5 print:border-zinc-300">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
               <div>
-                <span className="text-[10px] font-black uppercase tracking-widest text-emerald-400 font-mono print:text-emerald-700">
-                  QUANTTRADE LABS · RISK MANAGEMENT COMMITTEE
+                <span className="text-[10px] font-black uppercase tracking-widest text-amber-400 font-mono print:text-amber-700">
+                  QUANTTRADE LABS · MODEL ESTIMATE / SIMULATED (NO REAL MONEY)
                 </span>
                 <h1 className="text-2xl font-black text-white tracking-tight mt-0.5 print:text-black">
-                  Monthly Risk Tear Sheet & Sensitivity Profile
+                  Risk Tear Sheet &amp; Sensitivity Profile (Simulated)
                 </h1>
                 <p className="text-xs text-zinc-400 font-mono print:text-zinc-600">
-                  Mandate: Systematic Multi-Asset Statistical Arbitrage & Dynamic Delta-Hedging
+                  Parametric VaR, skewness, kurtosis, beta, and secondary Greeks use illustrative baseline model assumptions unless backed by live options data.
                 </p>
               </div>
 
@@ -362,7 +370,7 @@ export const InstitutionalRiskTearSheet: React.FC<InstitutionalRiskTearSheetProp
           <div className="space-y-3">
             <h3 className="text-xs font-bold text-white uppercase tracking-wider font-mono flex items-center gap-2 print:text-black">
               <ShieldCheck className="w-4 h-4 text-blue-400 print:text-blue-700" />
-              2. Downside Risk, Tail Convexity & Value-at-Risk (Hull Chapter 22)
+              2. Downside Risk &amp; Parametric VaR (Model Estimate · 1-Day Horizon · Normal Assumption)
             </h3>
 
             <div className="overflow-x-auto">
@@ -461,7 +469,7 @@ export const InstitutionalRiskTearSheet: React.FC<InstitutionalRiskTearSheetProp
             <div className="space-y-3">
               <h3 className="text-xs font-bold text-white uppercase tracking-wider font-mono flex items-center gap-2 print:text-black">
                 <Layers className="w-4 h-4 text-amber-400 print:text-amber-700" />
-                4. Aggregate Derivatives Greek Sensitivities
+                4. Derivatives Greek Sensitivities (Model Estimate / Simulated)
               </h3>
               <div className="p-4 rounded-xl bg-zinc-900/60 border border-zinc-800 space-y-2 font-mono text-xs print:bg-zinc-50 print:border-zinc-300">
                 <div className="flex justify-between items-center py-1 border-b border-zinc-800/40 print:border-zinc-200">
@@ -549,7 +557,7 @@ export const InstitutionalRiskTearSheet: React.FC<InstitutionalRiskTearSheetProp
               </div>
             </div>
             <div className="text-[10px] text-amber-400/80 print:text-zinc-600 font-sans">
-              <strong>Mandatory Notice:</strong> This tear sheet, Monte Carlo VaR projections, and stress simulations are for <strong>educational and quantitative research purposes only</strong>. Not registered investment, financial, or legal advice.
+              <strong>Mandatory Notice:</strong> This tear sheet, parametric VaR estimates, and stress simulations are <strong>THEORETICAL / SIMULATED</strong> for <strong>educational and quantitative research purposes only</strong>. No real money or brokerage orders are executed. Not investment, financial, or legal advice.
             </div>
           </div>
         </div>

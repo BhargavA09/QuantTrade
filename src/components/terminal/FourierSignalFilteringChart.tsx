@@ -66,45 +66,12 @@ export const FourierSignalFilteringChart: React.FC<FourierSignalFilteringChartPr
   });
   const [notification, setNotification] = useState<string | null>(null);
 
-  // Generate synthetic high-density intraday candles if fewer than 15 exchange bars provided
+  // Require at least 15 real exchange bars — never synthesize random candles.
+  const hasRealBars = Boolean(bars && bars.length >= 15 && Number.isFinite(currentPrice) && currentPrice > 0);
   const processedBars = useMemo(() => {
-    if (bars && bars.length >= 15) {
-      return bars;
-    }
-    // High-resolution synthetic intraday price path anchored to currentPrice
-    const count = 48;
-    const result: Array<{ date: string; open: number; high: number; low: number; price: number; volume: number }> = [];
-    let p = currentPrice * 0.985;
-    const now = new Date();
-    
-    for (let i = 0; i < count; i++) {
-      const timeOffsetMinutes = (count - i) * (timeframeResolution === '1m' ? 1 : (timeframeResolution === '5m' ? 5 : 15));
-      const t = new Date(now.getTime() - timeOffsetMinutes * 60000);
-      const timeStr = t.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-      
-      const wave = Math.sin(i * 0.35) * (currentPrice * 0.008) + Math.cos(i * 0.12) * (currentPrice * 0.012);
-      const noise = (Math.random() - 0.48) * (currentPrice * 0.005);
-      p = Number((p + wave * 0.3 + noise).toFixed(currentPrice < 5 ? 4 : 2));
-      const high = Number((p + Math.random() * (currentPrice * 0.004)).toFixed(currentPrice < 5 ? 4 : 2));
-      const low = Number((p - Math.random() * (currentPrice * 0.004)).toFixed(currentPrice < 5 ? 4 : 2));
-
-      result.push({
-        date: timeStr,
-        open: p,
-        high,
-        low,
-        price: p,
-        volume: Math.floor(15000 + Math.random() * 85000)
-      });
-    }
-    // Ensure last point aligns with verified live current price
-    if (result.length > 0) {
-      result[result.length - 1].price = currentPrice;
-      result[result.length - 1].high = Math.max(result[result.length - 1].high, currentPrice);
-      result[result.length - 1].low = Math.min(result[result.length - 1].low, currentPrice);
-    }
-    return result;
-  }, [bars, currentPrice, timeframeResolution]);
+    if (!hasRealBars) return [];
+    return bars;
+  }, [bars, hasRealBars]);
 
   // Compute Full Quantitative Fourier Signal Decomposition
   const fourierMetrics = useMemo<HighFrequencyMetrics>(() => {
@@ -168,16 +135,29 @@ export const FourierSignalFilteringChart: React.FC<FourierSignalFilteringChartPr
   const isExtremeOverbought = currentZ >= 1.8;
 
   const handleApplySignal = (type: 'BUY' | 'SELL') => {
+    if (!hasRealBars) return;
     const actionDesc = type === 'BUY'
-      ? `Fourier Low-Pass Oversold Scalp (-${Math.abs(currentZ).toFixed(2)}σ) triggered at $${currentPrice}`
-      : `Fourier Residual Overbought Exhaustion (+${currentZ.toFixed(2)}σ) triggered at $${currentPrice}`;
-    
+      ? `Fourier Low-Pass Oversold Scalp (-${Math.abs(currentZ).toFixed(2)}σ) simulated at ${currentPrice}`
+      : `Fourier Residual Overbought Exhaustion (+${currentZ.toFixed(2)}σ) simulated at ${currentPrice}`;
+
     if (onTradeSignal) {
       onTradeSignal(type, currentPrice, actionDesc);
     }
-    setNotification(`⚡ ${actionDesc}`);
+    setNotification(`Simulated paper trigger: ${actionDesc}`);
     setTimeout(() => setNotification(null), 4000);
   };
+
+  if (!hasRealBars) {
+    return (
+      <div className="rounded-2xl bg-zinc-900/80 border border-zinc-800 p-6 text-center space-y-2">
+        <Waves className="w-7 h-7 text-zinc-500 mx-auto" />
+        <h3 className="text-sm font-bold text-zinc-200">Insufficient Historical Bars for Fourier Analysis ({ticker})</h3>
+        <p className="text-xs text-zinc-400 max-w-md mx-auto">
+          At least 15 verified historical price bars are required to compute the Discrete Fourier Transform. Synthetic candles and recommendations are disabled when history is unavailable.
+        </p>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-4 rounded-2xl bg-gradient-to-br from-zinc-900 via-zinc-900/90 to-zinc-950 border border-zinc-800 p-5 shadow-2xl relative overflow-hidden">
@@ -579,7 +559,7 @@ export const FourierSignalFilteringChart: React.FC<FourierSignalFilteringChartPr
                   tickLine={false} 
                   domain={[-3.0, 3.0]}
                   ticks={[-2, -1, 0, 1, 2]}
-                  tickFormatter={v => `${v}&sigma;`}
+                  tickFormatter={v => `${v}σ`}
                 />
                 <Tooltip
                   contentStyle={{
@@ -641,10 +621,10 @@ export const FourierSignalFilteringChart: React.FC<FourierSignalFilteringChartPr
           </div>
           <p className="text-[11px] text-zinc-400 leading-relaxed font-sans">
             {isExtremeOversold
-              ? `Price is -${Math.abs(currentZ).toFixed(2)}σ below Fourier equilibrium. Mean-reversion probability to baseline is > 84%.`
+              ? `Price is -${Math.abs(currentZ).toFixed(2)}σ below Fourier equilibrium. Uncalibrated statistical mean-reversion signal (no guaranteed probability).`
               : (isExtremeOverbought
-                  ? `Price extended +${currentZ.toFixed(2)}σ above fundamental drift. High probability of statistical pullback.`
-                  : `Price is oscillating within normal ±1.8σ Gaussian boundaries around the Fourier baseline.`)}
+                  ? `Price extended +${currentZ.toFixed(2)}σ above Fourier baseline. Uncalibrated statistical exhaustion signal (no guaranteed probability).`
+                  : `Price is oscillating within normal ±1.8σ boundaries around the Fourier baseline.`)}
           </p>
         </div>
 
@@ -658,35 +638,43 @@ export const FourierSignalFilteringChart: React.FC<FourierSignalFilteringChartPr
             <span>{fourierMetrics.regime}</span>
           </div>
           <p className="text-[11px] text-zinc-400 leading-relaxed font-sans">
-            Dominant harmonic cycle is {fourierMetrics.dominantHfPeriod.toFixed(1)} bars. The filter isolates {fourierMetrics.hfEnergyPercent}% high-frequency noise from fundamental momentum.
+            Dominant harmonic cycle is {fourierMetrics.dominantHfPeriod.toFixed(1)} bars. The filter isolates {fourierMetrics.hfEnergyPercent}% high-frequency noise from trend ({processedBars.length} real bars).
           </p>
         </div>
 
-        {/* Box 3: One-Click Execution */}
+        {/* Box 3: One-Click Simulation Trigger */}
         <div className="p-3 rounded-xl bg-zinc-950/80 border border-zinc-800 flex flex-col justify-between space-y-2">
           <div className="text-[10px] uppercase font-bold text-zinc-500">
-            One-Click Terminal Order
+            Simulated Paper Trigger (No Real Orders)
           </div>
           <div className="flex items-center gap-2">
             <button
+              type="button"
               onClick={() => handleApplySignal('BUY')}
               disabled={isExtremeOverbought}
+              title={isExtremeOverbought ? 'Disabled: price is overbought (+1.8σ above baseline)' : 'Simulate paper buy'}
               className="flex-1 py-1.5 px-3 rounded-lg text-xs font-black font-mono bg-emerald-600 hover:bg-emerald-500 text-white flex items-center justify-center gap-1 transition-all shadow-md shadow-emerald-950/40 disabled:opacity-40"
             >
               <ArrowUpRight className="w-3.5 h-3.5" />
-              <span>Scalp Buy</span>
+              <span>Sim Buy</span>
             </button>
             <button
+              type="button"
               onClick={() => handleApplySignal('SELL')}
               disabled={isExtremeOversold}
+              title={isExtremeOversold ? 'Disabled: price is oversold (-1.8σ below baseline)' : 'Simulate paper sell'}
               className="flex-1 py-1.5 px-3 rounded-lg text-xs font-black font-mono bg-rose-600 hover:bg-rose-500 text-white flex items-center justify-center gap-1 transition-all shadow-md shadow-rose-950/40 disabled:opacity-40"
             >
               <ArrowDownRight className="w-3.5 h-3.5" />
-              <span>Scalp Sell</span>
+              <span>Sim Sell</span>
             </button>
           </div>
           <span className="text-[9px] text-zinc-500 font-mono text-center">
-            Targets Fourier Baseline S_LP: ${latestData?.fourierLowPass || currentPrice.toFixed(2)}
+            {isExtremeOversold
+              ? 'Sim Sell disabled while Z ≤ -1.8σ (oversold)'
+              : isExtremeOverbought
+                ? 'Sim Buy disabled while Z ≥ +1.8σ (overbought)'
+                : `Baseline S_LP: ${latestData?.fourierLowPass ?? currentPrice.toFixed(2)} · UNCALIBRATED`}
           </span>
         </div>
       </div>

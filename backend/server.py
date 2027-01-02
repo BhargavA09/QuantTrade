@@ -37,9 +37,89 @@ import urllib.parse
 import urllib.error
 
 _STDERR_LOCK = threading.Lock()
+_SSE_LOCK = threading.Lock()
+_ACTIVE_SSE_CLIENTS = 0
+MAX_SSE_CLIENTS = 20
 _DISCONNECT_ERRNOS = (errno.EPIPE, errno.ECONNRESET, errno.ECONNABORTED, errno.ETIMEDOUT)
 MAX_POST_BODY_BYTES = 2 * 1024 * 1024
 MAX_SANDBOX_ARGS = 8
+
+
+def _is_trusted_origin_py(origin: str) -> bool:
+    if not origin:
+        return False
+    try:
+        parsed = urllib.parse.urlparse(origin)
+        host = (parsed.hostname or "").lower()
+        if host in ("localhost", "127.0.0.1", "::1"):
+            return parsed.scheme in ("http", "https")
+        if parsed.scheme != "https":
+            return False
+        return host.endswith(".run.app") or host.endswith(".google.com") or host == "google.com"
+    except Exception:
+        return False
+
+
+def _is_valid_ticker_syntax(sym: str) -> bool:
+    if not sym or len(sym) > 20:
+        return False
+    return bool(re.match(r"^[A-Z0-9.\-=^]+$", sym))
+
+
+def _currency_for_symbol(sym: str, raw_curr: str = "") -> str:
+    if raw_curr:
+        return raw_curr
+    if sym.endswith(".L"):
+        return "GBp"
+    if sym.endswith((".TO", ".V")):
+        return "CAD"
+    if sym.endswith((".AS", ".PA", ".DE", ".MI", ".MC", ".BR", ".HE", ".VI", ".LS", ".IR", ".AT")):
+        return "EUR"
+    if sym.endswith(".T"):
+        return "JPY"
+    if sym.endswith(".HK"):
+        return "HKD"
+    if sym.endswith(".AX"):
+        return "AUD"
+    if sym.endswith((".NS", ".BO")):
+        return "INR"
+    if sym.endswith((".KS", ".KQ")):
+        return "KRW"
+    if sym.endswith(".SW"):
+        return "CHF"
+    if sym.endswith(".SA"):
+        return "BRL"
+    if sym.endswith(".SI"):
+        return "SGD"
+    if sym.endswith(".SR"):
+        return "SAR"
+    if sym.endswith((".TW", ".TWO")):
+        return "TWD"
+    if sym.endswith((".SS", ".SZ")):
+        return "CNY"
+    if sym.endswith(".MX"):
+        return "MXN"
+    if sym.endswith(".ST"):
+        return "SEK"
+    if sym.endswith(".CO"):
+        return "DKK"
+    if sym.endswith(".OL"):
+        return "NOK"
+    if sym.endswith(".NZ"):
+        return "NZD"
+    if sym.endswith(".JO"):
+        return "ZAR"
+    if sym.endswith(".JK"):
+        return "IDR"
+    if sym.endswith(".KL"):
+        return "MYR"
+    if sym.endswith(".BK"):
+        return "THB"
+    if sym.endswith(".WA"):
+        return "PLN"
+    if sym.endswith(".TA"):
+        return "ILS"
+    return "USD"
 ALLOWED_SANDBOX_SCRIPTS = frozenset({
     "main.py",
     "projection_engine.py",
@@ -79,7 +159,7 @@ if PYTHON_DIR not in sys.path:
 
 # Import domain calculation engines
 try:
-    from projection_engine import MonteCarloProjectionEngine
+    from projection_engine import MonteCarloProjectionEngine, sanitize_global_ticker
     from news_scanner import GlobalNewsScanner
     from supply_chain import SupplyChainEngine
     from options_pricing import BlackScholesEngine
@@ -104,7 +184,7 @@ try:
 except ImportError:
     # If run directly from backend folder
     sys.path.insert(0, os.path.join(BASE_DIR, "python"))
-    from projection_engine import MonteCarloProjectionEngine
+    from projection_engine import MonteCarloProjectionEngine, sanitize_global_ticker
     from news_scanner import GlobalNewsScanner
     from supply_chain import SupplyChainEngine
     from options_pricing import BlackScholesEngine
@@ -327,9 +407,9 @@ def fetch_cnbc_batch_quotes(tickers: list) -> dict:
                     'prev_close': prev_close,
                     'change': chg,
                     'changePercent': chg_pct,
-                    'volume': vol if vol > 0 else 15000000,
-                    'high': max(high, price) if high > 0 else price * 1.005,
-                    'low': min(low, price) if low > 0 else price * 0.995,
+                    'volume': vol if vol > 0 else 0,
+                    'high': max(high, price) if high > 0 else price,
+                    'low': min(low, price) if low > 0 else price,
                     'companyName': name,
                     'latency_ms': latency,
                     'status': 'HEALTHY'
@@ -357,10 +437,10 @@ class ContinuousDataCorrectionEngine:
         clean_ticker = ticker.strip().upper()
         now = time.time()
 
-        # Short 2.5-second hot cache for full multi-source reports only
+        # 15-second hot cache for multi-source reports to prevent upstream 429 rate-limit storms
         with self._lock:
             cached = self.cache.get(clean_ticker)
-            if cached and (now - cached['time'] < 2.5) and cached['data'].get('activeSources'):
+            if cached and (now - cached['time'] < 15.0) and cached['data'].get('activeSources'):
                 return cached['data']
 
         t0 = time.time()
@@ -700,7 +780,7 @@ class ContinuousDataCorrectionEngine:
             'activeSources': sources,
             'streamHealth': 'OPTIMAL' if reconciliation_score >= 98.0 else 'CALIBRATING',
             'companyName': meta_source.get('companyName', clean_ticker),
-            'currency': meta_source.get('currency') or 'USD',
+            'currency': _currency_for_symbol(clean_ticker, meta_source.get('currency') or ''),
             'exchange': meta_source.get('exchange') or '',
             'exchangeTimezone': meta_source.get('exchange_tz') or 'UTC',
             'marketState': freshness['marketState'],
@@ -753,11 +833,11 @@ def fetch_batch_live_quotes(tickers: list) -> dict:
     out = {}
     missing = []
 
-    # Reuse ultra-fresh (< 3s) cached telemetry from continuous engine
+    # Reuse fresh (< 15s) cached telemetry from continuous engine
     with continuous_correction_engine._lock:
         for s in clean_list:
             cached = continuous_correction_engine.cache.get(s)
-            if cached and (now - cached['time'] < 3.0) and cached['data'].get('currentPrice', 0) > 0:
+            if cached and (now - cached['time'] < 15.0) and cached['data'].get('currentPrice', 0) > 0:
                 out[s] = cached['data']
             else:
                 missing.append(s)
@@ -790,10 +870,10 @@ def fetch_batch_live_quotes(tickers: list) -> dict:
             'change': chg,
             'changePercent': chg_pct,
             'companyName': cdata.get('companyName') or sym,
-            'volume': cdata.get('volume') or 15000000,
+            'volume': int(cdata.get('volume') or 0),
             'high': round(max(float(cdata.get('high') or p), p), decimals),
             'low': round(min(float(cdata.get('low') or p), p), decimals),
-            'source': 'CNBC Live Tape',
+            'source': 'CNBC Public Quote',
             'sourcesCount': 1,
             'isLive': True,
             'timestamp': datetime.now(timezone.utc).isoformat()
@@ -820,55 +900,10 @@ _COMPANY_RESOLVE_LOCK = threading.Lock()
 
 
 def _resolve_company_to_ticker(raw_query: str) -> str:
-    """Resolves any company name, typo, theme, or ticker (e.g. 'boing', 'palantir stock price') to its primary live equity ticker."""
+    """Only resolves explicit multi-word company names via exact match; never auto-substitutes tickers or typos."""
     clean_q = (raw_query or "").strip()
-    if not clean_q:
+    if not clean_q or " " not in clean_q:
         return ""
-    cache_key = clean_q.upper()
-    now_t = time.time()
-    with _COMPANY_RESOLVE_LOCK:
-        cached = _COMPANY_RESOLVE_CACHE.get(cache_key)
-        if cached and (now_t - cached[1]) < 3600:
-            return cached[0]
-
-    try:
-        res = search_equities_intelligent(
-            raw_query=clean_q,
-            baseline_catalog=BASELINE_MARKET_PRICES,
-            fetch_batch_quotes=None,
-            lse_fallback_fn=lambda q_str, lim: london_strategic_edge_engine.search_instruments(q_str, lim),
-            limit=5,
-            enrich_live=False,
-            use_yahoo=True,
-        )
-        items = res.get("results") or []
-        preferred = [
-            it for it in items
-            if str(it.get("quoteType") or "EQUITY").upper() in ("EQUITY", "ETF", "INDEX", "CRYPTOCURRENCY")
-        ]
-        pick_list = preferred if preferred else items
-        if pick_list:
-            q_upper = clean_q.upper()
-            q_tokens = [tok for tok in re.split(r"[^A-Z0-9]+", q_upper) if len(tok) >= 3]
-            for cand in pick_list:
-                sym = str(cand.get("symbol") or "").strip().upper()
-                name_u = str(cand.get("name") or "").strip().upper()
-                m_type = str(cand.get("matchType") or "").upper()
-                m_score = float(cand.get("matchScore") or 0)
-                if not sym:
-                    continue
-                is_strong_alias = m_type in ("TYPO_FIX", "EXACT_ALIAS", "EXACT_SYMBOL") and m_score >= 90
-                is_exact_sym = sym == q_upper or sym.split(".")[0] == q_upper
-                is_name_match = bool(q_tokens) and all(tok in name_u or tok in sym for tok in q_tokens)
-                if is_strong_alias or is_exact_sym or is_name_match:
-                    with _COMPANY_RESOLVE_LOCK:
-                        _COMPANY_RESOLVE_CACHE[cache_key] = (sym, now_t)
-                    return sym
-    except Exception:
-        pass
-
-    with _COMPANY_RESOLVE_LOCK:
-        _COMPANY_RESOLVE_CACHE[cache_key] = ("", now_t)
     return ""
 
 
@@ -889,12 +924,11 @@ def fetch_live_yahoo_quote(ticker: str) -> dict:
             'volume': report['volume'],
             'high': report['high'],
             'low': report['low'],
-            'source': f"FreeMultiAPI_({report['sourcesCount']}_Sources)",
             'timestamp': report['timestamp'],
             'isContinuouslyCorrected': bool(report.get('isContinuouslyCorrected')),
             'isLive': bool(report.get('isLive')),
             'dataMode': report.get('dataMode', 'LIVE' if report.get('isLive') else 'UNAVAILABLE'),
-            'source': report.get('source', 'Free Multi-Source Consensus'),
+            'source': report.get('source', 'Unavailable'),
             'marketState': report.get('marketState', 'UNKNOWN'),
             'exchangeTimezone': report.get('exchangeTimezone', 'UTC'),
             'quoteTimestampUtc': report.get('quoteTimestampUtc', report['timestamp']),
@@ -905,7 +939,7 @@ def fetch_live_yahoo_quote(ticker: str) -> dict:
             'isStale': report.get('isStale', False),
             'staleReason': report.get('staleReason'),
             'adjustedLabel': report.get('adjustedLabel', 'UNADJUSTED_SPOT'),
-            'currency': report.get('currency', 'USD'),
+            'currency': _currency_for_symbol(clean_ticker, report.get('currency') or ''),
             'exchange': report.get('exchange', ''),
             'error': report.get('error'),
             'correctionDelta': report.get('correctionDelta', 0.0),
@@ -954,7 +988,7 @@ def fetch_live_yahoo_quote(ticker: str) -> dict:
 def fetch_historical_bars(ticker: str, range_str: str = "1mo") -> list:
     """Fetch OHLCV historical bars using free Yahoo v8 (query1 -> query2) and Stooq CSV fallback."""
     clean_ticker = str(ticker or "").strip().upper()
-    if not clean_ticker or not re.match(r"^[A-Z0-9.\-=^]{1,12}$", clean_ticker):
+    if not clean_ticker or not re.match(r"^[A-Z0-9.\-=^]{1,20}$", clean_ticker):
         return []
     allowed_ranges = {"5d", "1mo", "3mo", "6mo", "1y", "2y", "5y", "max", "ytd"}
     safe_range = range_str.strip().lower() if range_str else "1mo"
@@ -1114,19 +1148,26 @@ def compute_portfolio_risk_analytics(capital=105420.0, trades=None):
     if capital <= 0:
         capital = 100000.0
 
-    # Extract or synthesize realistic trade returns from recent history
-    if not trades or len(trades) < 4:
-        pnl_pcts = [1.85, -0.92, 2.40, -1.45, 1.15, 3.20, -0.65, 0.95, -1.80, 2.10, 1.45, -0.55, 2.80, -1.10, 1.65, 0.85, -2.15, 1.95, 2.60, -0.75, 1.35, 3.10, -1.25, 1.70]
-    else:
-        pnl_pcts = []
+    # Require real realized trade returns; never synthesize fake PnL series
+    pnl_pcts = []
+    if trades:
         for t in trades:
             if isinstance(t, dict) and 'pnlPct' in t:
                 try:
-                    pnl_pcts.append(float(t['pnlPct']))
+                    val = float(t['pnlPct'])
+                    if math.isfinite(val):
+                        pnl_pcts.append(val)
                 except Exception:
                     pass
-        if len(pnl_pcts) < 4:
-            pnl_pcts = [1.85, -0.92, 2.40, -1.45, 1.15, 3.20, -0.65, 0.95, -1.80, 2.10, 1.45, -0.55, 2.80]
+    if len(pnl_pcts) < 4:
+        return {
+            "success": False,
+            "dataMode": "UNAVAILABLE",
+            "insufficientData": True,
+            "sampleSize": len(pnl_pcts),
+            "capital": capital,
+            "error": "At least 4 closed realized trades are required to compute portfolio VaR and drawdown analytics."
+        }
 
     n = len(pnl_pcts)
     mean_ret = sum(pnl_pcts) / n
@@ -1533,7 +1574,7 @@ def generate_stock_insider_intelligence(ticker: str) -> dict:
     """
     clean = ticker.strip().upper()
     quote = fetch_live_yahoo_quote(clean)
-    spot = float(quote.get("currentPrice", 150.0))
+    spot = float(quote.get("currentPrice") or 0.0)
 
     real_txs = fetch_real_sec_form4_insiders(clean)
 
@@ -1601,112 +1642,286 @@ def generate_stock_insider_intelligence(ticker: str) -> dict:
         }
 
 
-def generate_stock_projection_intelligence(ticker: str) -> dict:
+def _resolve_exact_global_company(query_str: str) -> str | None:
+    """Resolve multi-word company names strictly via exact symbol/alias/full-token match (never fuzzy TYPO_FIX)."""
+    q = str(query_str or "").strip().upper()
+    if not q or " " not in q:
+        return None
+    try:
+        res = search_equities_intelligent(
+            raw_query=q,
+            baseline_catalog=BASELINE_MARKET_PRICES,
+            fetch_batch_quotes=None,
+            lse_fallback_fn=lambda qs, lim: london_strategic_edge_engine.search_instruments(qs, lim),
+            limit=5,
+            enrich_live=False,
+            use_yahoo=True,
+        )
+        items = res.get("results") or res.get("quotes") or []
+        tokens = [t for t in re.split(r"[^A-Z0-9]+", q) if len(t) >= 3]
+        preferred = [
+            it for it in items
+            if str(it.get("quoteType") or "EQUITY").upper() in ("EQUITY", "ETF", "INDEX", "CRYPTOCURRENCY")
+        ]
+        for it in (preferred or items):
+            sym = str(it.get("symbol") or it.get("ticker") or "").strip().upper()
+            name_u = str(it.get("name") or it.get("shortName") or it.get("longName") or "").strip().upper()
+            m_type = str(it.get("matchType") or "").upper()
+            m_score = float(it.get("matchScore") or 0)
+            if not sym or not _is_valid_ticker_syntax(sym):
+                continue
+            is_exact = m_type in ("EXACT_ALIAS", "EXACT_SYMBOL") and m_score >= 95
+            is_name = bool(tokens) and all(tok in name_u for tok in tokens)
+            if is_exact or is_name:
+                return sym
+    except Exception:
+        return None
+    return None
+
+
+def generate_global_forecast(
+    raw_ticker: str,
+    days_ahead: int = 30,
+    num_simulations: int = 1000,
+    range_str: str = "6mo",
+    seed: int | None = None,
+    include_context: bool = False,
+) -> tuple[int, dict]:
     """
-    Executes live Monte Carlo forward projection for any searched security,
-    synthesizing real live news wires, SEC Form 4 insider transactions,
-    and multi-scenario future impact modeling.
+    Unified global-ticker Fuzzy Logic + Monte Carlo forecasting pipeline.
+    Returns (http_status, payload). Never substitutes mock/previous-ticker prices.
     """
-    clean = ticker.strip().upper()
+    candidate = str(raw_ticker or "").strip().upper()[:40]
+    if not candidate or not re.match(r"^[A-Z0-9.\-=^ ]+$", candidate):
+        return 400, {
+            "success": False,
+            "ticker": "",
+            "dataMode": "UNAVAILABLE",
+            "isLive": False,
+            "error": "Invalid ticker format.",
+        }
+
+    if " " in candidate:
+        resolved = _resolve_exact_global_company(candidate)
+        if not resolved:
+            return 503, {
+                "success": False,
+                "ticker": candidate,
+                "dataMode": "UNAVAILABLE",
+                "isLive": False,
+                "error": f'No exact security matched "{candidate}". Select an explicit symbol from search suggestions.',
+            }
+        clean = resolved
+    else:
+        try:
+            clean = sanitize_global_ticker(candidate)
+        except ValueError:
+            return 400, {
+                "success": False,
+                "ticker": "",
+                "dataMode": "UNAVAILABLE",
+                "isLive": False,
+                "error": "Invalid ticker format.",
+            }
+
+    days = _clamp_int(days_ahead, 30, 1, 365)
+    sims = _clamp_int(num_simulations, 1000, 100, 5000)
+    allowed_ranges = {"1mo", "3mo", "6mo", "1y", "2y", "5y"}
+    safe_range = str(range_str or "6mo").strip().lower()
+    if safe_range not in allowed_ranges:
+        safe_range = "6mo"
+
     quote = fetch_live_yahoo_quote(clean)
-    spot = float(quote.get("currentPrice", 150.0))
-    comp_name = quote.get("companyName", f"{clean} Corporation")
+    spot = float(quote.get("currentPrice") or 0.0)
+    returned_ticker = str(quote.get("ticker") or "").strip().upper()
+    if spot > 0 and returned_ticker and returned_ticker != clean:
+        return 503, {
+            "success": False,
+            "ticker": clean,
+            "dataMode": "UNAVAILABLE",
+            "isLive": False,
+            "error": f"Requested symbol {clean} did not match upstream response ({returned_ticker}).",
+        }
+    if spot <= 0 or not quote.get("isLive", False) or quote.get("dataMode") == "UNAVAILABLE":
+        return 503, {
+            "success": False,
+            "ticker": clean,
+            "dataMode": "UNAVAILABLE",
+            "isLive": False,
+            "error": f"Live price feed unavailable for {clean}. No mock or previous-ticker price was substituted.",
+        }
 
-    # 1. Real Live News Wires for this specific ticker
-    scanner = GlobalNewsScanner()
-    news_events = scanner.scan_all(ticker=clean)[:6]
+    bars = fetch_historical_bars(clean, safe_range)
 
-    # Calculate sentiment bias from news
+    # Fetch optional news / insider catalyst tilt (defaults cleanly to neutral when unavailable)
+    news_events = []
     avg_news_sentiment = 0.0
-    if news_events:
-        avg_news_sentiment = sum(e.get("sentiment_score", 0.0) for e in news_events) / len(news_events)
-    
-    # 2. Inside Information & Form 4 Intelligence
-    insider_data = generate_stock_insider_intelligence(clean)
+    insider_data = {
+        "ticker": clean,
+        "currentPrice": spot,
+        "insiderConviction": "NO_ACTIVE_DISCLOSURES",
+        "netScore": 0,
+        "netBuyingPercent": 0,
+        "netCashFlow": 0,
+        "totalBoughtCash": 0,
+        "totalSoldCash": 0,
+        "clusterBuyingDetected": False,
+        "darkPoolSentiment": "NEUTRAL_ORDER_FLOW",
+        "transactions": [],
+        "institutionalWhales": [],
+    }
+    try:
+        scanner = GlobalNewsScanner()
+        news_events = scanner.scan_all(ticker=clean)[:8]
+        if news_events:
+            avg_news_sentiment = sum(float(e.get("sentiment_score") or 0.0) for e in news_events) / len(news_events)
+    except Exception:
+        news_events = []
 
-    # 3. Dynamic Monte Carlo Simulation factoring in Insider Intel & News Drift
-    drift_boost = (insider_data["netScore"] / 500.0) + (avg_news_sentiment * 0.04)
-    annual_drift = max(-0.15, min(0.35, 0.10 + drift_boost))
-    annual_vol = 0.24 if not ("=" in clean or "BTC" in clean) else 0.45
+    if "." not in clean and not clean.startswith("^") and "=" not in clean and "-USD" not in clean:
+        try:
+            insider_data = generate_stock_insider_intelligence(clean)
+            insider_data["currentPrice"] = spot
+        except Exception:
+            pass
 
-    mc_engine = MonteCarloProjectionEngine(seed=42)
-    mc_sim = mc_engine.run_simulation(
-        current_price=spot,
-        annual_drift=annual_drift,
-        annual_volatility=annual_vol,
-        days_ahead=30,
-        num_simulations=500
+    currency = _currency_for_symbol(clean, str(quote.get("currency") or ""))
+    exchange = str(quote.get("exchange") or "")
+    source = str(quote.get("source") or "Free Multi-Source Consensus")
+
+    mc_engine = MonteCarloProjectionEngine()
+    forecast = mc_engine.forecast_ticker(
+        ticker=clean,
+        spot=spot,
+        bars=bars,
+        days_ahead=days,
+        num_simulations=sims,
+        news_sentiment=avg_news_sentiment,
+        insider_net_score=float(insider_data.get("netScore") or 0.0),
+        currency=currency,
+        exchange=exchange,
+        source=source,
+        history_range=safe_range,
+        seed=seed,
     )
 
-    proj = mc_sim["projections"]
-    median_target = proj["expected_price_median"]
-    target_high = proj["target_high_95"]
-    target_low = proj["target_low_95"]
+    quote_meta = {
+        "source": source,
+        "dataMode": quote.get("dataMode", "CACHED" if quote.get("isCached") else "LIVE"),
+        "timestampUtc": quote.get("quoteTimestampUtc") or quote.get("timestamp") or datetime.now(timezone.utc).isoformat(),
+        "exchangeTimezone": quote.get("exchangeTimezone") or "UTC",
+        "marketState": quote.get("marketState") or "UNKNOWN",
+        "dataAgeSec": quote.get("dataAgeSec"),
+        "isStale": bool(quote.get("isStale")),
+        "staleReason": quote.get("staleReason"),
+        "isCached": bool(quote.get("isCached")),
+        "cacheAgeSec": float(quote.get("cacheAgeSec") or 0.0),
+        "currency": currency,
+        "exchange": exchange,
+        "adjustedLabel": quote.get("adjustedLabel") or "UNADJUSTED_SPOT",
+    }
 
-    # 4. Multi-Scenario Future Impact Modeling
-    base_case_prob = 52
-    bull_case_prob = 32 if insider_data["netScore"] >= 0 else 22
-    bear_case_prob = 100 - base_case_prob - bull_case_prob
+    forecast["companyName"] = quote.get("companyName") or clean
+    forecast["previousClose"] = float(quote.get("previousClose") or spot)
+    forecast["change"] = float(quote.get("change") or 0.0)
+    forecast["changePercent"] = float(quote.get("changePercent") or 0.0)
+    forecast["quoteMeta"] = quote_meta
+    forecast["noBrokerNotice"] = "No brokerage connection — educational simulation only."
 
-    scenarios = {
-        "baseCase": {
-            "name": "Base Case: Consensus Drift & Order Flow Absorption",
-            "probabilityPct": base_case_prob,
-            "targetPrice": round(median_target, 2),
-            "expectedReturnPct": round(((median_target / spot) - 1.0) * 100.0, 2),
-            "thesis": f"Market structure and {clean} institutional liquidity absorb regular flow. Drift model projects {median_target:.2f} within 30 days based on Kalman state continuity.",
-            "driver": "Continuous algorithmic liquidity alignment and steady factor momentum."
-        },
-        "bullCase": {
-            "name": "Bull Case: Catalyst Squeeze & Insider Accumulation Surge",
-            "probabilityPct": bull_case_prob,
-            "targetPrice": round(target_high, 2),
-            "expectedReturnPct": round(((target_high / spot) - 1.0) * 100.0, 2),
-            "thesis": f"Positive news catalysts and {insider_data['insiderConviction'].replace('_', ' ')} trigger a volatility expansion towards the 95th percentile upper bound.",
-            "driver": f"Form 4 C-suite net buying ({insider_data['netBuyingPercent']}%) and institutional dark pool whale accumulation."
-        },
-        "bearCase": {
-            "name": "Bear Case: Macro Liquidity Contraction & Volatility Shock",
-            "probabilityPct": bear_case_prob,
-            "targetPrice": round(target_low, 2),
-            "expectedReturnPct": round(((target_low / spot) - 1.0) * 100.0, 2),
-            "thesis": f"Macro risk-off shift or sector profit-taking pushes {clean} towards the lower VaR boundary at {target_low:.2f}.",
-            "driver": "Exogenous market correlation spike, higher discount rates, or options gamma dealer unwinding."
+    if include_context:
+        mc = forecast["monteCarloProjection"]
+        fz = forecast["fuzzyLogic"]
+        cal = forecast["calibration"]
+        median_target = mc["expectedPriceMedian"]
+        target_high = mc["targetHigh95"]
+        target_low = mc["targetLow95"]
+
+        trend_tilt = 5 if cal["trendSlope20dPct"] >= 1.5 else (-5 if cal["trendSlope20dPct"] <= -1.5 else 0)
+        insider_tilt_prob = 3 if float(insider_data.get("netScore") or 0) >= 10 else (-3 if float(insider_data.get("netScore") or 0) <= -10 else 0)
+        bull_prob = max(15, min(42, 28 + trend_tilt + insider_tilt_prob))
+        bear_prob = max(12, min(38, 22 - trend_tilt - insider_tilt_prob))
+        base_prob = 100 - bull_prob - bear_prob
+
+        vol_label = f"{cal['effectiveVolAnnualPct']:.1f}%"
+        drift_label = f"{cal['effectiveAnnualDriftPct']:+.1f}%"
+        forecast["newsCount"] = len(news_events)
+        forecast["newsEvents"] = news_events
+        forecast["insiderIntelligence"] = insider_data
+        forecast["scenarioOverview"] = {
+            "baseCase": {
+                "name": f"Base Case: Fuzzy-Adjusted Drift ({drift_label} ann., {vol_label} Vol)",
+                "probabilityPct": base_prob,
+                "targetPrice": median_target,
+                "expectedReturnPct": mc["expectedReturnPct"],
+                "thesis": (
+                    f"Anchored to {source} ({spot:.2f} {currency}) across {cal['historicalBarCount']} daily OHLCV bars. "
+                    f"Fuzzy regime '{fz['regime']}' applies {fz['driftAdjustmentPct']:+.2f}% drift, "
+                    f"{fz['volatilityMultiplier']:.2f}x vol, and {fz['jumpIntensityMultiplier']:.2f}x jump scaling "
+                    f"for a simulated {days}D median target of {median_target:.2f}."
+                ),
+                "driver": f"RSI-14 ({cal['rsi14']}), 20D trend ({cal['trendSlope20dPct']:+.1f}%), RVOL ({cal['relVolume20d']:.2f}x), and {fz['ruleCountActive']} active fuzzy rules.",
+            },
+            "bullCase": {
+                "name": f"Bull Case: Upper 95th Percentile Breakout ({days}D)",
+                "probabilityPct": bull_prob,
+                "targetPrice": target_high,
+                "expectedReturnPct": round(((target_high / spot) - 1.0) * 100.0, 2),
+                "thesis": f"Sustained upside momentum pushes {clean} toward the simulated 95th percentile envelope at {target_high:.2f} {currency}.",
+                "driver": (
+                    f"Positive news bias ({avg_news_sentiment:+.2f}) with fuzzy momentum expansion."
+                    if avg_news_sentiment > 0.1
+                    else f"Trend continuation and upper Merton jump-diffusion tail ({vol_label} effective vol)."
+                ),
+            },
+            "bearCase": {
+                "name": f"Bear Case: Lower 5th Percentile VaR Drawdown ({days}D)",
+                "probabilityPct": bear_prob,
+                "targetPrice": target_low,
+                "expectedReturnPct": round(((target_low / spot) - 1.0) * 100.0, 2),
+                "thesis": f"Volatility expansion or adverse shock pulls {clean} toward its simulated 95% VaR floor at {target_low:.2f} {currency}.",
+                "driver": f"95% CVaR tail drawdown ({mc['cvar95Pct']:.2f}%) with fuzzy volatility multiplier ({fz['volatilityMultiplier']:.2f}x).",
+            },
         }
-    }
+        forecast["catalysts"] = [
+            {"event": "Quarterly Earnings & Guidance Cycle", "timeframe": "Varies by issuer", "impactRating": "HIGH", "expectedVolExpansion": "Check options IV (illustrative)", "isIllustrative": True},
+            {"event": "Monthly Options Expiration (OpEx)", "timeframe": "3rd Friday monthly", "impactRating": "MEDIUM", "expectedVolExpansion": "Event-dependent (illustrative)", "isIllustrative": True},
+            {"event": "Central Bank / Macro Rate Releases", "timeframe": "Scheduled macro calendar", "impactRating": "HIGH", "expectedVolExpansion": "Regime-dependent (illustrative)", "isIllustrative": True},
+            {"event": "Regulatory / Insider Disclosure Filings", "timeframe": "Ongoing regulatory filings", "impactRating": "MEDIUM", "expectedVolExpansion": "Filing-dependent (illustrative)", "isIllustrative": True},
+        ]
+        forecast["probabilityNote"] = (
+            "Scenario percentages (Base/Bull/Bear) are heuristic regime weights, not calibrated probabilities. "
+            "Empirical simulated tail frequencies come from the seeded fuzzy-modulated Merton Monte Carlo distribution."
+        )
+        # Keep fields expected by StockSearchScenarioProjection calibration bar
+        bar_score = min(45, round((cal["historicalBarCount"] / 60.0) * 45))
+        feed_score = 15 if quote_meta["isStale"] else 35
+        news_score = 15 if news_events else 5
+        cal["dataSource"] = source
+        cal["barsSource"] = "Free Multi-Source Daily OHLCV (Yahoo Finance v8 / Stooq)"
+        cal["annualDriftPct"] = cal["effectiveAnnualDriftPct"]
+        cal["vwap"] = spot
+        cal["reliabilityScore"] = min(95, bar_score + feed_score + news_score)
 
-    # 5. Key Future Catalyst Roadmap
-    catalysts = [
-        {"event": "Quarterly Earnings & Guidance Release", "timeframe": "Next 18-35 Days", "impactRating": "HIGH", "expectedVolExpansion": "+38%"},
-        {"event": "Institutional Options Expiration (OpEx Pinning)", "timeframe": "Third Friday of Month", "impactRating": "MEDIUM", "expectedVolExpansion": "+15%"},
-        {"event": "Macro FOMC Interest Rate Decision & Fed Speeches", "timeframe": "Bi-Monthly Cycle", "impactRating": "HIGH", "expectedVolExpansion": "+25%"},
-        {"event": "SEC Form 4 Filing Disclosure Window", "timeframe": "Post-Earnings +2 Days", "impactRating": "MEDIUM", "expectedVolExpansion": "+12%"}
-    ]
+    return 200, forecast
 
-    return {
-        "success": True,
-        "ticker": clean,
-        "companyName": comp_name,
-        "currentPrice": spot,
-        "newsCount": len(news_events),
-        "newsEvents": news_events,
-        "insiderIntelligence": insider_data,
-        "monteCarloProjection": {
-            "daysAhead": 30,
-            "expectedPriceMedian": median_target,
-            "expectedReturnPct": proj["expected_return_pct"],
-            "probProfitPct": proj["prob_profit_pct"],
-            "var95Pct": proj["var_95_pct"],
-            "cvar95Pct": proj["cvar_95_pct"],
-            "targetHigh95": target_high,
-            "targetLow95": target_low,
-            "timeline": mc_sim["timeline"],
-            "samplePaths": mc_sim["sample_paths"]
-        },
-        "scenarioOverview": scenarios,
-        "catalysts": catalysts,
-        "executionTimestamp": datetime.now(timezone.utc).isoformat()
-    }
+
+def generate_stock_projection_intelligence(
+    ticker: str,
+    days_ahead: int = 30,
+    num_simulations: int = 1000,
+    range_str: str = "6mo",
+) -> dict:
+    """
+    Executes calibrated Fuzzy Logic + Monte Carlo forward projection for any global security.
+    """
+    _, payload = generate_global_forecast(
+        raw_ticker=ticker,
+        days_ahead=days_ahead,
+        num_simulations=num_simulations,
+        range_str=range_str,
+        include_context=True,
+    )
+    return payload
 
 
 class ThreadedHTTPServer(ThreadingMixIn, HTTPServer):
@@ -1766,6 +1981,7 @@ class QuantLabFullPythonHandler(BaseHTTPRequestHandler):
         return self._send_json({"error": "DELETE route not found"}, status=404)
 
     def do_GET(self):
+        global _ACTIVE_SSE_CLIENTS
         parsed = urllib.parse.urlparse(self.path)
         path = parsed.path
         query = urllib.parse.parse_qs(parsed.query)
@@ -1794,12 +2010,19 @@ class QuantLabFullPythonHandler(BaseHTTPRequestHandler):
         # -----------------------------------------------------------------
         # Finviz Live Stream (Server-Sent Events)
         if path in ["/api/finviz/stream", "/finviz/stream"]:
+            origin = self.headers.get("Origin", "")
+            with _SSE_LOCK:
+                if _ACTIVE_SSE_CLIENTS >= MAX_SSE_CLIENTS:
+                    return self._send_json({"error": "Stream connection limit reached. Please retry shortly."}, status=503)
+                _ACTIVE_SSE_CLIENTS += 1
             try:
                 self.send_response(200)
                 self.send_header("Content-Type", "text/event-stream")
                 self.send_header("Cache-Control", "no-cache")
                 self.send_header("Connection", "keep-alive")
-                self.send_header("Access-Control-Allow-Origin", "*")
+                if _is_trusted_origin_py(origin):
+                    self.send_header("Access-Control-Allow-Origin", origin)
+                    self.send_header("Vary", "Origin")
                 self.end_headers()
 
                 # Send initial full market snapshot
@@ -1811,9 +2034,9 @@ class QuantLabFullPythonHandler(BaseHTTPRequestHandler):
                 self.wfile.write(f"data: {init_msg}\n\n".encode("utf-8"))
                 self.wfile.flush()
 
-                # Stream continuous ticks and live market pulses
-                for _ in range(400):
-                    time.sleep(1.2)
+                # Stream capped live market pulses
+                for _ in range(120):
+                    time.sleep(3.0)
                     tick = finviz_engine.generate_stream_tick()
                     msg = json.dumps(tick)
                     self.wfile.write(f"data: {msg}\n\n".encode("utf-8"))
@@ -1823,6 +2046,9 @@ class QuantLabFullPythonHandler(BaseHTTPRequestHandler):
             except OSError as e:
                 if e.errno not in _DISCONNECT_ERRNOS:
                     raise
+            finally:
+                with _SSE_LOCK:
+                    _ACTIVE_SSE_CLIENTS = max(0, _ACTIVE_SSE_CLIENTS - 1)
             return
 
         # Finviz Overview & Live Signals
@@ -1979,7 +2205,9 @@ class QuantLabFullPythonHandler(BaseHTTPRequestHandler):
             except ValueError as e:
                 return self._send_json({"success": False, "error": str(e)}, status=400)
             except Exception as e:
-                return self._send_json({"success": False, "error": f"SEC EDGAR fetch error: {str(e)}"}, status=502)
+                with _STDERR_LOCK:
+                    sys.stderr.write(f"[SEC EDGAR Error] {ticker}: {e}\n")
+                return self._send_json({"success": False, "error": "Unable to retrieve SEC filing text right now."}, status=502)
 
         if path.startswith("/api/analyst/earnings-context"):
             ticker = query.get("ticker", ["NVDA"])[0]
@@ -2088,19 +2316,17 @@ class QuantLabFullPythonHandler(BaseHTTPRequestHandler):
         # 2a. Continuous Data Correction & Multi-Source Reconciliation Endpoint
         if path.startswith("/api/stock/continuous-correction/"):
             raw_ticker = urllib.parse.unquote(path.split("/")[-1]).strip().upper()
-            ticker = raw_ticker
-            report = continuous_correction_engine.correct_ticker_data(ticker)
+            if not _is_valid_ticker_syntax(raw_ticker):
+                return self._send_json({"success": False, "dataMode": "UNAVAILABLE", "error": "Invalid ticker symbol format."}, status=400)
+            report = continuous_correction_engine.correct_ticker_data(raw_ticker)
             if float(report.get("correctedPrice") or 0) <= 0:
-                resolved = _resolve_company_to_ticker(raw_ticker)
-                if resolved and resolved != ticker:
-                    ticker = resolved
-                    report = continuous_correction_engine.correct_ticker_data(ticker)
-            return self._send_json({"success": True, "ticker": ticker, **report})
+                return self._send_json({"success": False, "ticker": raw_ticker, **report}, status=503)
+            return self._send_json({"success": True, "ticker": raw_ticker, **report})
 
         # 2a-2. Continuous Data Correction Batch Endpoint
         if path in ["/api/stock/continuous-correction-batch", "/api/market/continuous-correction-batch"]:
             tickers_param = query.get("tickers", [""])[0]
-            ticker_list = [t.strip().upper() for t in tickers_param.split(",") if t.strip()]
+            ticker_list = [t.strip().upper() for t in tickers_param.split(",") if _is_valid_ticker_syntax(t.strip().upper())]
             if not ticker_list:
                 ticker_list = ["AAPL", "NVDA", "TSLA", "GLD", "USO", "BTC-USD"]
             batch_corrections = {}
@@ -2108,14 +2334,12 @@ class QuantLabFullPythonHandler(BaseHTTPRequestHandler):
                 batch_corrections[t] = continuous_correction_engine.correct_ticker_data(t)
             return self._send_json({"success": True, "corrections": batch_corrections})
 
-        # 2. Stock Quote (Live with Continuous Correction — 503 if unavailable, never fake/mock)
+        # 2. Stock Quote (Live with Continuous Correction — 503 if unavailable, never fake/mock or fuzzy substituted)
         if path.startswith("/api/stock/quote/"):
             raw_ticker = urllib.parse.unquote(path.split("/")[-1]).strip().upper()
+            if not _is_valid_ticker_syntax(raw_ticker):
+                return self._send_json({"success": False, "type": "INVALID_TICKER", "dataMode": "UNAVAILABLE", "error": "Invalid ticker symbol format."}, status=400)
             quote = fetch_live_yahoo_quote(raw_ticker)
-            if float(quote.get("currentPrice") or 0) <= 0 or not quote.get("isLive", False):
-                resolved = _resolve_company_to_ticker(raw_ticker)
-                if resolved and resolved != raw_ticker:
-                    quote = fetch_live_yahoo_quote(resolved)
             if float(quote.get("currentPrice") or 0) <= 0 or not quote.get("isLive", False):
                 return self._send_json(
                     {"success": False, "type": "PRICE_UNAVAILABLE", **quote},
@@ -2126,12 +2350,12 @@ class QuantLabFullPythonHandler(BaseHTTPRequestHandler):
         # 2b. Full Live Asset Package (Live Spot Quote + Real Historical Daily Candles + EMAs)
         if path.startswith("/api/stock/live-data/"):
             raw_ticker = urllib.parse.unquote(path.split("/")[-1]).strip().upper()
+            if not _is_valid_ticker_syntax(raw_ticker):
+                return self._send_json({"success": False, "dataMode": "UNAVAILABLE", "error": "Invalid ticker symbol format."}, status=400)
             data = fetch_live_chart_data(raw_ticker)
             q_price = float((data.get("quote") or {}).get("currentPrice") or 0)
             if q_price <= 0:
-                resolved = _resolve_company_to_ticker(raw_ticker)
-                if resolved and resolved != raw_ticker:
-                    data = fetch_live_chart_data(resolved)
+                return self._send_json({"success": False, "dataMode": "UNAVAILABLE", **data}, status=503)
             return self._send_json(data)
 
         # 2c. Global Market Universe Live Batch Quotes
@@ -2157,7 +2381,7 @@ class QuantLabFullPythonHandler(BaseHTTPRequestHandler):
                 prev = float(quote.get("prev_close") or quote.get("previousClose") or p_clean)
                 chg = float(quote.get("change")) if quote.get("change") is not None else round(p_clean - prev, decimals)
                 pct = float(quote.get("changePercent")) if quote.get("changePercent") is not None else (round(((p_clean - prev) / prev) * 100, 2) if prev > 0 else 0.0)
-                curr = "CAD" if sym.endswith(".TO") else ("GBP" if sym.endswith(".L") else ("EUR" if sym.endswith(".AS") or sym.endswith(".PA") or sym.endswith(".DE") else ("JPY" if sym.endswith(".T") else ("HKD" if sym.endswith(".HK") else ("AUD" if sym.endswith(".AX") else "USD")))))
+                curr = _currency_for_symbol(sym, quote.get("currency") or "")
                 exch = "TSX" if sym.endswith(".TO") else ("LSE" if sym.endswith(".L") else ("AMS" if sym.endswith(".AS") else ("TSE" if sym.endswith(".T") else "US")))
                 ticks.append({
                     "ticker": sym,
@@ -2166,38 +2390,46 @@ class QuantLabFullPythonHandler(BaseHTTPRequestHandler):
                     "previousClose": round(prev, decimals),
                     "change": round(chg, decimals),
                     "changePercent": round(pct, 2),
-                    "volume": int(quote.get("volume") or 15000000),
+                    "volume": int(quote.get("volume") or 0),
                     "high": round(max(float(quote.get("high") or p_clean), p_clean), decimals),
                     "low": round(min(float(quote.get("low") or p_clean), p_clean), decimals),
                     "currency": curr,
                     "exchange": exch,
-                    "source": quote.get("source") or "Free Multi-API Live Feed",
-                    "latencyMs": int(quote.get("executionTimeMs") or 42),
-                    "timestamp": datetime.now(timezone.utc).isoformat()
+                    "source": quote.get("source") or "Free Multi-API Feed",
+                    "latencyMs": int(quote.get("executionTimeMs") or 0),
+                    "timestamp": quote.get("quoteTimestampUtc") or datetime.now(timezone.utc).isoformat()
                 })
 
             return self._send_json({"success": True, "count": len(ticks), "ticks": ticks})
 
         # 2e. Server-Sent Events (SSE) Live Price Stream for ALL global markets
         if path.startswith("/api/market/stream"):
+            origin = self.headers.get("Origin", "")
             tickers_param = query.get("tickers", [""])[0]
-            ticker_list = [t.strip().upper() for t in tickers_param.split(",") if t.strip()]
+            ticker_list = [t.strip().upper() for t in tickers_param.split(",") if _is_valid_ticker_syntax(t.strip().upper())]
             if not ticker_list:
-                ticker_list = ["NVDA", "AAPL", "MSFT", "TSLA", "PLUG", "SNDL", "PSEC", "SHOP.TO", "SPY", "QQQ"]
+                ticker_list = ["NVDA", "AAPL", "MSFT", "TSLA", "SPY", "QQQ"]
+
+            with _SSE_LOCK:
+                if _ACTIVE_SSE_CLIENTS >= MAX_SSE_CLIENTS:
+                    return self._send_json({"error": "Stream connection limit reached. Please retry shortly."}, status=503)
+                _ACTIVE_SSE_CLIENTS += 1
 
             try:
                 self.send_response(200)
                 self.send_header("Content-Type", "text/event-stream")
                 self.send_header("Cache-Control", "no-cache, no-transform")
                 self.send_header("Connection", "keep-alive")
-                self.send_header("Access-Control-Allow-Origin", "*")
+                if _is_trusted_origin_py(origin):
+                    self.send_header("Access-Control-Allow-Origin", origin)
+                    self.send_header("Vary", "Origin")
                 self.end_headers()
 
                 handshake = json.dumps({
                     "type": "STREAM_CONNECTED",
-                    "tickers": ticker_list,
+                    "tickers": ticker_list[:20],
                     "serverTime": datetime.now(timezone.utc).isoformat(),
-                    "apiSources": ["Yahoo Finance v8", "CNBC Live Quote REST", "Nasdaq Official Tape", "Coinbase Spot"]
+                    "apiSources": ["Yahoo Finance v8", "CNBC Quote REST", "Nasdaq Public Tape", "Coinbase Spot"]
                 })
                 self.wfile.write(f"data: {handshake}\n\n".encode("utf-8"))
                 self.wfile.flush()
@@ -2216,7 +2448,7 @@ class QuantLabFullPythonHandler(BaseHTTPRequestHandler):
                         prev = float(quote.get("prev_close") or quote.get("previousClose") or p_clean)
                         chg = float(quote.get("change")) if quote.get("change") is not None else round(p_clean - prev, decimals)
                         pct = float(quote.get("changePercent")) if quote.get("changePercent") is not None else (round(((p_clean - prev) / prev) * 100, 2) if prev > 0 else 0.0)
-                        curr = "CAD" if sym.endswith(".TO") else ("GBP" if sym.endswith(".L") else ("EUR" if sym.endswith(".AS") or sym.endswith(".PA") or sym.endswith(".DE") else "USD"))
+                        curr = _currency_for_symbol(sym, quote.get("currency") or "")
                         exch = "TSX" if sym.endswith(".TO") else ("LSE" if sym.endswith(".L") else "US")
                         tick = {
                             "type": "PRICE_TICK",
@@ -2231,30 +2463,32 @@ class QuantLabFullPythonHandler(BaseHTTPRequestHandler):
                             "volume": int(quote.get("volume") or 0),
                             "currency": curr,
                             "exchange": exch,
-                            "latencyMs": int(quote.get("executionTimeMs") or 35),
-                            "timestamp": datetime.now(timezone.utc).isoformat()
+                            "latencyMs": int(quote.get("executionTimeMs") or 0),
+                            "timestamp": quote.get("quoteTimestampUtc") or datetime.now(timezone.utc).isoformat()
                         }
                         self.wfile.write(f"data: {json.dumps(tick)}\n\n".encode("utf-8"))
                     self.wfile.flush()
 
-                # Immediately push exact live quotes for all subscribed tickers
-                _emit_batch(ticker_list[:25])
-                for _ in range(300):
-                    time.sleep(3.0)
-                    _emit_batch(ticker_list[:25])
+                _emit_batch(ticker_list[:20])
+                for _ in range(90):
+                    time.sleep(10.0)
+                    _emit_batch(ticker_list[:20])
             except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
                 pass
             except OSError as e:
                 if e.errno not in _DISCONNECT_ERRNOS:
                     raise
+            finally:
+                with _SSE_LOCK:
+                    _ACTIVE_SSE_CLIENTS = max(0, _ACTIVE_SSE_CLIENTS - 1)
             return
 
         # 3. Batch Quotes (/api/stock/quotes, /api/market/quotes, /api/quotes)
         if path in ["/api/stock/quotes", "/api/market/quotes", "/api/quotes"]:
             tickers_param = query.get("tickers", [""])[0].strip()
-            ticker_list = [t.strip().upper() for t in tickers_param.split(",") if t.strip()]
+            ticker_list = [t.strip().upper() for t in tickers_param.split(",") if _is_valid_ticker_syntax(t.strip().upper())]
             if not ticker_list:
-                ticker_list = ["NVDA", "AAPL", "MSFT", "TSLA", "SPY", "QQQ", "PLUG", "SNDL", "SHOP.TO"]
+                ticker_list = ["NVDA", "AAPL", "MSFT", "TSLA", "SPY", "QQQ", "SHOP.TO"]
 
             live_batch = fetch_batch_live_quotes(ticker_list[:35])
             quotes = {}
@@ -2270,9 +2504,10 @@ class QuantLabFullPythonHandler(BaseHTTPRequestHandler):
                         "previousClose": q.get("previousClose", p),
                         "change": float(q.get("change", 0.0)),
                         "changePercent": float(q.get("changePercent", 0.0)),
-                        "volume": int(q.get("volume") or 15000000),
+                        "volume": int(q.get("volume") or 0),
                         "high": float(q.get("high") or p),
                         "low": float(q.get("low") or p),
+                        "currency": _currency_for_symbol(t, q.get("currency") or ""),
                         "source": q.get("source", "FreeMultiAPI")
                     }
             return self._send_json({"success": True, "quotes": quotes})
@@ -2284,10 +2519,39 @@ class QuantLabFullPythonHandler(BaseHTTPRequestHandler):
             bars = fetch_historical_bars(ticker, range_val)
             return self._send_json({"ticker": ticker, "history": bars, "range": range_val, "count": len(bars)})
 
-        # 4a. Stock Projection & Multi-Scenario Intelligence (Search + Insider Info + Real News + Future Scenarios)
+        # 4a. Unified Global Fuzzy Logic + Monte Carlo Forecast
+        if path.startswith("/api/forecast/"):
+            raw_sym = urllib.parse.unquote(path[len("/api/forecast/"):]).strip()
+            days_q = _clamp_int(query.get("days", query.get("daysAhead", ["30"]))[0], 30, 1, 365)
+            sims_q = _clamp_int(query.get("simulations", query.get("paths", ["1000"]))[0], 1000, 100, 5000)
+            rng_q = query.get("range", ["6mo"])[0]
+            seed_raw = query.get("seed", [None])[0]
+            seed_q = _clamp_int(seed_raw, 42, 0, 2**31 - 1) if seed_raw not in (None, "") else None
+            inc_ctx = str(query.get("context", ["false"])[0]).strip().lower() in ("1", "true", "yes")
+            status_code, fc_payload = generate_global_forecast(
+                raw_ticker=raw_sym,
+                days_ahead=days_q,
+                num_simulations=sims_q,
+                range_str=rng_q,
+                seed=seed_q,
+                include_context=inc_ctx,
+            )
+            return self._send_json(fc_payload, status=status_code)
+
+        # 4a. Stock Projection & Multi-Scenario Intelligence (Fuzzy Monte Carlo + Insider + Real News + Scenarios)
         if path.startswith("/api/stock/projection/"):
-            ticker = path.split("/")[-1].upper()
-            return self._send_json(generate_stock_projection_intelligence(ticker))
+            raw_sym = urllib.parse.unquote(path[len("/api/stock/projection/"):]).strip()
+            days_q = _clamp_int(query.get("days", query.get("daysAhead", ["30"]))[0], 30, 1, 365)
+            sims_q = _clamp_int(query.get("simulations", query.get("paths", ["1000"]))[0], 1000, 100, 5000)
+            rng_q = query.get("range", ["6mo"])[0]
+            status_code, proj_payload = generate_global_forecast(
+                raw_ticker=raw_sym,
+                days_ahead=days_q,
+                num_simulations=sims_q,
+                range_str=rng_q,
+                include_context=True,
+            )
+            return self._send_json(proj_payload, status=status_code)
 
         # 4b. Stock SEC Form 4 Insider Intelligence & Whale Accumulation
         if path.startswith("/api/stock/insider/"):
@@ -2312,9 +2576,13 @@ class QuantLabFullPythonHandler(BaseHTTPRequestHandler):
 
         # 6. Options Chain & Greeks (Nasdaq Live Listed Chain + Honest BSM Fallback)
         if path.startswith("/api/stock/options/"):
-            ticker = path.split("/")[-1].upper()
+            ticker = urllib.parse.unquote(path.split("/")[-1]).strip().upper()
+            if not _is_valid_ticker_syntax(ticker):
+                return self._send_json({"error": "Invalid ticker symbol format."}, status=400)
             quote = fetch_live_yahoo_quote(ticker)
-            spot = float(quote.get('currentPrice', 100.0))
+            spot = float(quote.get('currentPrice') or 0.0)
+            if spot <= 0:
+                return self._send_json({"error": f"Live price unavailable for {ticker}.", "dataMode": "UNAVAILABLE"}, status=503)
             requested_date = query.get("date", [None])[0] if query and "date" in query else None
             try:
                 chain_payload = nasdaq_options_engine.fetch_authentic_options_chain(
@@ -2356,9 +2624,13 @@ class QuantLabFullPythonHandler(BaseHTTPRequestHandler):
 
         # 8b. Intraday Buy Recommendation & Empirical 60-Day ATR Backtest (/api/stock/recommendation/<ticker>)
         if path.startswith("/api/stock/recommendation/"):
-            ticker = path.split("/")[-1].upper()
+            ticker = urllib.parse.unquote(path.split("/")[-1]).strip().upper()
+            if not _is_valid_ticker_syntax(ticker):
+                return self._send_json({"success": False, "dataMode": "UNAVAILABLE", "error": "Invalid ticker symbol format."}, status=400)
             quote = fetch_live_yahoo_quote(ticker)
-            spot = float(quote.get('currentPrice', 25.0))
+            spot = float(quote.get('currentPrice') or 0.0)
+            if spot <= 0 or not quote.get("isLive", False):
+                return self._send_json({"success": False, "ticker": ticker, "dataMode": "UNAVAILABLE", "error": f"Live price unavailable for {ticker}. Recommendation gated."}, status=503)
             bars = fetch_historical_bars(ticker, "3mo")
             is_penny = spot < 5.0
             decimals = 4 if spot < 1.0 else (3 if is_penny else 2)
@@ -2424,8 +2696,11 @@ class QuantLabFullPythonHandler(BaseHTTPRequestHandler):
             win_rate_pct = round((wins / sample_trades) * 100.0, 1) if sample_trades > 0 else None
             avg_ret_pct = round(sum(returns_pct) / len(returns_pct), 2) if returns_pct else None
             profit_factor = round(gross_win / gross_loss, 2) if gross_loss > 0 else (2.0 if gross_win > 0 else None)
-            score = int(round(max(45, min(96, (win_rate_pct or 65.0) * 0.85 + 22.0))))
-            rec_label = "STRONG_BUY" if (win_rate_pct or 0) >= 60.0 and (avg_ret_pct or 0) > 0 else ("BUY_ON_PULLBACK" if (avg_ret_pct or 0) >= -0.2 else "HOLD_NEUTRAL")
+            score = int(round(max(0, min(96, win_rate_pct * 0.85 + 10.0)))) if win_rate_pct is not None else None
+            rec_label = (
+                "INSUFFICIENT_DATA" if win_rate_pct is None else
+                ("STRONG_BUY" if win_rate_pct >= 60.0 and (avg_ret_pct or 0) > 0 else ("BUY_ON_PULLBACK" if (avg_ret_pct or 0) >= -0.2 else "HOLD_NEUTRAL"))
+            )
             today_str = datetime.now(timezone.utc).strftime("%b %d, %Y")
 
             return self._send_json({
@@ -2546,12 +2821,16 @@ class QuantLabFullPythonHandler(BaseHTTPRequestHandler):
         if path in ["/api/market/globalstate", "/api/market/global-state"]:
             sc = SupplyChainEngine.get_full_supply_chain_state()
             scanner = GlobalNewsScanner()
+            vix_q = fetch_live_yahoo_quote("^VIX")
+            tnx_q = fetch_live_yahoo_quote("^TNX")
+            live_vix = float(vix_q.get("currentPrice") or 0.0)
+            live_tnx = float(tnx_q.get("currentPrice") or 0.0)
             state = {
                 "success": True,
                 "timestamp": datetime.now(timezone.utc).isoformat(),
                 "macroRegime": "Adaptive Dynamic Equilibrium",
-                "vix": 16.8,
-                "interestRate": 4.75,
+                "vix": round(live_vix, 2) if live_vix > 0 else None,
+                "interestRate": round(live_tnx, 2) if live_tnx > 0 else None,
                 "logistics": {
                     "shipping": [
                         {
@@ -2711,43 +2990,42 @@ class QuantLabFullPythonHandler(BaseHTTPRequestHandler):
         if path in ["/api/security/audit", "/api/security/posture"]:
             return self._send_json({
                 "status": "hardened",
-                "securityScore": 99.4,
-                "framework": "SOC-2-Type-II / ISO-27001-Compliant",
+                "securityScore": None,
+                "note": "Client-side vault is protected against casual inspection; it cannot defend against XSS or compromised browser extensions.",
                 "controls": {
                     "dataAtRest": {
-                        "status": "PASS",
+                        "status": "CONFIGURED",
                         "cipher": "AES-256-GCM",
-                        "kdf": "PBKDF2-SHA256 (100k rounds)",
+                        "kdf": "PBKDF2-SHA256 (600k rounds for new vaults)",
                         "zeroPlaintextMemory": True,
-                        "description": "Zero plaintext key exposure. Keys encrypted client-side prior to storage."
+                        "description": "API keys are encrypted in the browser prior to localStorage persistence and never transmitted to /api/security/vault/verify-key."
                     },
                     "dataInTransit": {
-                        "status": "PASS",
-                        "tls": "Enforced TLS 1.3 / HTTPS",
+                        "status": "CONFIGURED",
+                        "tls": "HTTPS/TLS enforced at deployment ingress",
                         "hsts": "max-age=31536000; includeSubDomains",
-                        "description": "Transport layer encrypted with HSTS and strict origin validation."
+                        "description": "Transport headers enforce HSTS and trusted-origin checks on mutating API routes."
                     },
                     "contentSecurityPolicy": {
-                        "status": "PASS",
-                        "mode": "Active Whitelist with Frame Isolation",
+                        "status": "CONFIGURED",
+                        "mode": "Active policy with explicit connect-src allowlist",
                         "frameAncestors": "Authorized Google Cloud & AI Studio Parent Domains",
-                        "description": "Prevents unauthorized iframe clickjacking and malicious script injection."
+                        "description": "Restricts script, object, and frame embedding origins."
                     },
                     "subprocessSandboxing": {
-                        "status": "PASS",
+                        "status": "CONFIGURED",
                         "directoryTraversalGuard": "Canonical Path Containment",
-                        "commandInjectionGuard": "Whitelisted Script Registry",
+                        "commandInjectionGuard": "Allowlisted Script Registry",
                         "timeoutCap": "15.0 seconds maximum execution ceiling"
                     },
                     "rateLimiting": {
-                        "status": "PASS",
-                        "antiBruteForce": "Active Token Bucket & Express Limiter",
-                        "description": "Protects against credential stuffing and distributed denial-of-service."
+                        "status": "CONFIGURED",
+                        "antiBruteForce": "Express route-scoped rate limiters",
+                        "description": "Applies request ceilings across general, AI, bot, script, and vault routes."
                     },
-                    "tamperResistance": {
-                        "status": "PASS",
-                        "integrityChecksum": "Cryptographic HMAC / SHA-256",
-                        "memoryAutoWipe": "Zero-latency purge on vault lock or inactivity timeout"
+                    "brokerageIsolation": {
+                        "status": "ENFORCED",
+                        "description": "Paper simulation only — zero brokerage credentials or live order execution paths."
                     }
                 },
                 "timestamp": datetime.now(timezone.utc).isoformat(),
@@ -2830,7 +3108,9 @@ class QuantLabFullPythonHandler(BaseHTTPRequestHandler):
                         else:
                             mc_report = {"status": "UNAVAILABLE", "dataMode": "UNAVAILABLE", "ticker": sym, "error": bar_res.get("error") or "Insufficient OHLCV history (<20 bars)"}
                     except Exception as exc:
-                        mc_report = {"status": "ERROR", "dataMode": "UNAVAILABLE", "ticker": sym, "error": str(exc)}
+                        with _STDERR_LOCK:
+                            sys.stderr.write(f"[Brain Optimization MC Error] {sym}: {exc}\n")
+                        mc_report = {"status": "ERROR", "dataMode": "UNAVAILABLE", "ticker": sym, "error": "Monte Carlo diagnostics temporarily unavailable."}
 
             return self._send_json({
                 "generatedAtUtc": datetime.now(timezone.utc).isoformat(),
@@ -2868,7 +3148,9 @@ class QuantLabFullPythonHandler(BaseHTTPRequestHandler):
                 res = quant_brain_diagnostics.analyze_ticker(sym, portfolio_value=pv, range_str=range_str)
                 return self._send_json(res)
             except Exception as e:
-                return self._send_json({"error": str(e)}, status=502)
+                with _STDERR_LOCK:
+                    sys.stderr.write(f"[Brain Diagnostics Error] {sym}: {e}\n")
+                return self._send_json({"success": False, "dataMode": "UNAVAILABLE", "error": "Diagnostics service temporarily unavailable."}, status=502)
 
         # 22. Event-Driven Bot Trader Status & History
         if path in ["/api/bot/status"]:
@@ -2917,20 +3199,26 @@ class QuantLabFullPythonHandler(BaseHTTPRequestHandler):
                 )
                 return self._send_json(result)
             except Exception as e:
-                return self._send_json({"success": False, "error": str(e), "picks": []}, status=500)
+                with _STDERR_LOCK:
+                    sys.stderr.write(f"[Intraday Scan Error] {e}\n")
+                return self._send_json({"success": False, "error": "Intraday scanner temporarily unavailable.", "picks": []}, status=500)
 
         if path == "/api/intraday/regime":
             force_refresh = str(query.get("refresh", ["false"])[0]).lower() in ("1", "true", "yes")
             try:
                 return self._send_json({"success": True, **intraday_microstructure.fetch_market_regime(force_refresh=force_refresh)})
             except Exception as e:
-                return self._send_json({"success": False, "error": str(e)}, status=500)
+                with _STDERR_LOCK:
+                    sys.stderr.write(f"[Intraday Regime Error] {e}\n")
+                return self._send_json({"success": False, "error": "Market regime feed temporarily unavailable."}, status=500)
 
         if path in ("/api/intraday/outcomes", "/api/predictions/log"):
             try:
                 return self._send_json({"success": True, **scan_outcome_tracker.get_outcomes_summary()})
             except Exception as e:
-                return self._send_json({"success": False, "error": str(e)}, status=500)
+                with _STDERR_LOCK:
+                    sys.stderr.write(f"[Outcomes Log Error] {e}\n")
+                return self._send_json({"success": False, "error": "Outcomes log temporarily unavailable."}, status=500)
 
         # Route Not Found
         return self._send_json({"error": f"Route not found: {path}"}, status=404)
@@ -2956,15 +3244,87 @@ class QuantLabFullPythonHandler(BaseHTTPRequestHandler):
         except Exception:
             payload = {}
 
-        # 1. Quantitative Monte Carlo Projection
+        # 1a. Unified Global Fuzzy Logic + Monte Carlo Forecast (by ticker OR pure compute)
+        if path == "/api/forecast/compute":
+            raw_ticker = str(payload.get("ticker", "")).strip()
+            spot = _clamp_num(payload.get("spot", 0.0), 0.0, 0.0, 10_000_000.0)
+            if spot <= 0.0:
+                return self._send_json({"success": False, "dataMode": "UNAVAILABLE", "error": "spot must be positive and finite."}, status=400)
+            bars = payload.get("bars") if isinstance(payload.get("bars"), list) else []
+            days = _clamp_int(payload.get("daysAhead", payload.get("days", 30)), 30, 1, 365)
+            sims = _clamp_int(payload.get("simulations", payload.get("paths", 1000)), 1000, 100, 5000)
+            news_sent = _clamp_num(payload.get("newsSentiment", 0.0), 0.0, -1.0, 1.0)
+            insider_score = _clamp_num(payload.get("insiderNetScore", 0.0), 0.0, -100.0, 100.0)
+            seed_raw = payload.get("seed")
+            seed_val = _clamp_int(seed_raw, 42, 0, 2**31 - 1) if seed_raw not in (None, "") else None
+            try:
+                engine = MonteCarloProjectionEngine()
+                result = engine.forecast_ticker(
+                    ticker=raw_ticker,
+                    spot=spot,
+                    bars=bars[:1000],
+                    days_ahead=days,
+                    num_simulations=sims,
+                    news_sentiment=news_sent,
+                    insider_net_score=insider_score,
+                    currency=str(payload.get("currency", "USD"))[:10],
+                    exchange=str(payload.get("exchange", ""))[:24],
+                    source=str(payload.get("source", "Free Multi-Source Consensus"))[:80],
+                    history_range=str(payload.get("historyRange", "6mo"))[:10],
+                    seed=seed_val,
+                )
+                return self._send_json(result)
+            except ValueError as exc:
+                return self._send_json({"success": False, "dataMode": "UNAVAILABLE", "error": str(exc)}, status=400)
+
+        if path == "/api/forecast":
+            raw_ticker = str(payload.get("ticker", payload.get("symbol", ""))).strip()
+            if not raw_ticker:
+                return self._send_json({"success": False, "dataMode": "UNAVAILABLE", "error": "Ticker symbol is required."}, status=400)
+            days = _clamp_int(payload.get("daysAhead", payload.get("days", 30)), 30, 1, 365)
+            sims = _clamp_int(payload.get("simulations", payload.get("paths", 1000)), 1000, 100, 5000)
+            rng = str(payload.get("range", "6mo"))
+            seed_raw = payload.get("seed")
+            seed_val = _clamp_int(seed_raw, 42, 0, 2**31 - 1) if seed_raw not in (None, "") else None
+            inc_ctx = bool(payload.get("includeContext", False))
+            status_code, fc_payload = generate_global_forecast(
+                raw_ticker=raw_ticker,
+                days_ahead=days,
+                num_simulations=sims,
+                range_str=rng,
+                seed=seed_val,
+                include_context=inc_ctx,
+            )
+            return self._send_json(fc_payload, status=status_code)
+
+        # 1. Quantitative Monte Carlo + Fuzzy Logic Projection
         if path in ["/api/stock/projection", "/api/projection"]:
+            ticker_arg = str(payload.get("ticker", "")).strip()
+            has_raw_price = "currentPrice" in payload or "price" in payload
+            if ticker_arg and not has_raw_price:
+                days = _clamp_int(payload.get("daysAhead", payload.get("days", 30)), 30, 1, 365)
+                sims = _clamp_int(payload.get("simulations", 1000), 1000, 100, 5000)
+                rng = str(payload.get("range", "6mo"))
+                status_code, proj_payload = generate_global_forecast(
+                    raw_ticker=ticker_arg,
+                    days_ahead=days,
+                    num_simulations=sims,
+                    range_str=rng,
+                    include_context=True,
+                )
+                return self._send_json(proj_payload, status=status_code)
+
             price = _clamp_num(payload.get("currentPrice", payload.get("price", 220.0)), 220.0, 0.01, 1_000_000.0)
             days = _clamp_int(payload.get("daysAhead", payload.get("days", 30)), 30, 1, 365)
-            sims = _clamp_int(payload.get("simulations", 1000), 1000, 50, 5000)
-            drift = _clamp_num(payload.get("annualDrift", 0.08), 0.08, -1.0, 2.0)
-            vol = _clamp_num(payload.get("annualVolatility", 0.22), 0.22, 0.01, 5.0)
+            sims = _clamp_int(payload.get("simulations", 1000), 1000, 100, 5000)
+            drift = _clamp_num(payload.get("annualDrift", 0.08), 0.08, -0.8, 0.8)
+            vol = _clamp_num(payload.get("annualVolatility", 0.22), 0.22, 0.04, 2.2)
             rsi = _clamp_num(payload.get("rsi", 54.0), 54.0, 0.0, 100.0)
             trend = _clamp_num(payload.get("trendSlope", 1.8), 1.8, -50.0, 50.0)
+            rvol = _clamp_num(payload.get("relVolume", 1.0), 1.0, 0.1, 10.0)
+            cat_bias = _clamp_num(payload.get("catalystBias", 0.0), 0.0, -1.0, 1.0)
+            seed_raw = payload.get("seed")
+            seed_val = _clamp_int(seed_raw, 42, 0, 2**31 - 1) if seed_raw not in (None, "") else None
 
             engine = MonteCarloProjectionEngine()
             result = engine.run_simulation(
@@ -2974,7 +3334,10 @@ class QuantLabFullPythonHandler(BaseHTTPRequestHandler):
                 annual_drift=drift,
                 annual_volatility=vol,
                 rsi=rsi,
-                trend_slope=trend
+                trend_slope=trend,
+                rel_volume=rvol,
+                catalyst_bias=cat_bias,
+                seed=seed_val,
             )
             return self._send_json(result)
 
@@ -3119,32 +3482,27 @@ class QuantLabFullPythonHandler(BaseHTTPRequestHandler):
             }
             return self._send_json(neural_result)
 
-        # 5. Multimodal AI Pattern Scan
+        # 5. Multimodal AI Pattern Scan (honest unavailable state — no hardcoded chart analysis)
         if path in ["/api/ai/scan"]:
-            scan_result = {
-                "pattern": "Ascending Triangle Breakout with Volume Expansion",
-                "confidence": 0.89,
-                "sentiment": "Bullish",
-                "support": 218.50,
-                "resistance": 234.00,
-                "suggestedAction": "Accumulate on Pullback to $224 support",
-                "indicators": {
-                    "rsi": 58.4,
-                    "macdSignal": "Bullish Crossover",
-                    "volumeSurge": True
-                }
-            }
-            return self._send_json(scan_result)
+            return self._send_json({
+                "success": False,
+                "dataMode": "UNAVAILABLE",
+                "error": "Automated chart image pattern scanning is not enabled in zero-key mode. Use live OHLCV indicators instead."
+            }, status=501)
 
-        # 6. AI Ticker Resolution
+        # 6. AI Ticker Resolution (no silent SPY fallback)
         if path in ["/api/ai/resolve-ticker"]:
-            query_str = payload.get("query", "").strip().upper()
+            query_str = str(payload.get("query", "")).strip().upper()
             resolved = None
-            for sym, data in BASELINE_MARKET_PRICES.items():
-                if query_str in sym or query_str.lower() in data["name"].lower():
-                    resolved = sym
-                    break
-            return self._send_json({"ticker": resolved or query_str or "SPY"})
+            if query_str:
+                if query_str in BASELINE_MARKET_PRICES:
+                    resolved = query_str
+                else:
+                    for sym, data in BASELINE_MARKET_PRICES.items():
+                        if query_str.lower() == data["name"].lower():
+                            resolved = sym
+                            break
+            return self._send_json({"ticker": resolved, "found": bool(resolved)})
 
         # 7. Global News Instant Scan & Custom Headline Analyzer
         if path in ["/api/market/global-news-scan/instant-scan"]:
@@ -3226,14 +3584,18 @@ class QuantLabFullPythonHandler(BaseHTTPRequestHandler):
                 )
                 return self._send_json(res)
             except Exception as e:
-                return self._send_json({"error": str(e)}, status=502)
+                with _STDERR_LOCK:
+                    sys.stderr.write(f"[Pairs Test Error] {e}\n")
+                return self._send_json({"error": "Pairs cointegration service temporarily unavailable."}, status=502)
 
         if path == "/api/brain/autopsy":
             try:
                 res = continuous_learning_engine.record_trade_autopsy(payload or {})
                 return self._send_json(res)
             except Exception as e:
-                return self._send_json({"error": str(e)}, status=400)
+                with _STDERR_LOCK:
+                    sys.stderr.write(f"[Autopsy Error] {e}\n")
+                return self._send_json({"error": "Invalid trade autopsy payload."}, status=400)
 
         # 7c. Event-Driven Bot Trader Control Endpoints
         if path == "/api/bot/start":
@@ -3247,12 +3609,16 @@ class QuantLabFullPythonHandler(BaseHTTPRequestHandler):
             try:
                 return self._send_json(bot_trader_engine.run_tick(force_refresh=force_refresh))
             except Exception as e:
-                return self._send_json({"error": str(e)}, status=500)
+                with _STDERR_LOCK:
+                    sys.stderr.write(f"[Bot Tick Error] {e}\n")
+                return self._send_json({"error": "Bot simulation tick failed."}, status=500)
         if path == "/api/bot/config":
             try:
                 return self._send_json(bot_trader_engine.update_config(payload or {}))
             except Exception as e:
-                return self._send_json({"error": str(e)}, status=400)
+                with _STDERR_LOCK:
+                    sys.stderr.write(f"[Bot Config Error] {e}\n")
+                return self._send_json({"error": "Invalid bot configuration."}, status=400)
         if path == "/api/bot/auto-scan-watchlist":
             try:
                 max_syms = int((payload or {}).get("maxSymbols", 8))
@@ -3271,20 +3637,26 @@ class QuantLabFullPythonHandler(BaseHTTPRequestHandler):
                     )
                 )
             except Exception as e:
-                return self._send_json({"success": False, "error": str(e)}, status=500)
+                with _STDERR_LOCK:
+                    sys.stderr.write(f"[Bot Watchlist Error] {e}\n")
+                return self._send_json({"success": False, "error": "Watchlist scan temporarily unavailable."}, status=500)
         if path in ("/api/intraday/outcomes/evaluate", "/api/predictions/evaluate"):
             try:
                 max_syms = int(payload.get("maxSymbols", 20)) if isinstance(payload, dict) else 20
                 return self._send_json({"success": True, **scan_outcome_tracker.evaluate_open_outcomes(max_symbols=max_syms)})
             except Exception as e:
-                return self._send_json({"success": False, "error": str(e)}, status=500)
+                with _STDERR_LOCK:
+                    sys.stderr.write(f"[Outcomes Eval Error] {e}\n")
+                return self._send_json({"success": False, "error": "Outcome evaluation failed."}, status=500)
         if path == "/api/bot/order":
             try:
                 res = bot_trader_engine.submit_manual_order(payload or {})
                 status = 200 if res.get("success", True) else 400
                 return self._send_json(res, status=status)
             except Exception as e:
-                return self._send_json({"error": str(e)}, status=400)
+                with _STDERR_LOCK:
+                    sys.stderr.write(f"[Bot Order Error] {e}\n")
+                return self._send_json({"error": "Invalid simulated order request."}, status=400)
         if path == "/api/bot/close":
             symbol = str(payload.get("symbol", ""))
             reason = str(payload.get("reason", "MANUAL_CLOSE"))
@@ -3293,13 +3665,17 @@ class QuantLabFullPythonHandler(BaseHTTPRequestHandler):
                 status = 200 if res.get("success", True) else 400
                 return self._send_json(res, status=status)
             except Exception as e:
-                return self._send_json({"error": str(e)}, status=400)
+                with _STDERR_LOCK:
+                    sys.stderr.write(f"[Bot Close Error] {e}\n")
+                return self._send_json({"error": "Unable to close simulated position."}, status=400)
         if path == "/api/bot/flatten":
             reason = str(payload.get("reason", "FLATTEN_ALL"))
             try:
                 return self._send_json(bot_trader_engine.flatten_all(reason=reason))
             except Exception as e:
-                return self._send_json({"error": str(e)}, status=500)
+                with _STDERR_LOCK:
+                    sys.stderr.write(f"[Bot Flatten Error] {e}\n")
+                return self._send_json({"error": "Unable to flatten simulated positions."}, status=500)
         if path == "/api/bot/reset":
             try:
                 init_cap = float(payload.get("initialCapital", 100000.0))
@@ -3308,12 +3684,14 @@ class QuantLabFullPythonHandler(BaseHTTPRequestHandler):
             try:
                 return self._send_json(bot_trader_engine.reset_paper_account(initial_capital=init_cap))
             except Exception as e:
-                return self._send_json({"error": str(e)}, status=400)
+                with _STDERR_LOCK:
+                    sys.stderr.write(f"[Bot Reset Error] {e}\n")
+                return self._send_json({"error": "Unable to reset simulated account."}, status=400)
         if path == "/api/bot/backtest":
             try:
                 sym = quant_brain_diagnostics.sanitize_ticker(payload.get("symbol", "SPY"))
-            except ValueError as e:
-                return self._send_json({"success": False, "dataMode": "UNAVAILABLE", "error": str(e)}, status=400)
+            except ValueError:
+                return self._send_json({"success": False, "dataMode": "UNAVAILABLE", "error": "Invalid ticker symbol"}, status=400)
             if not sym:
                 return self._send_json({"success": False, "dataMode": "UNAVAILABLE", "error": "Invalid ticker symbol"}, status=400)
             strategy_id = str(payload.get("strategyId", "composite_brain"))
@@ -3337,7 +3715,9 @@ class QuantLabFullPythonHandler(BaseHTTPRequestHandler):
                     )
                 )
             except Exception as e:
-                return self._send_json({"error": str(e)}, status=502)
+                with _STDERR_LOCK:
+                    sys.stderr.write(f"[Bot Backtest Error] {sym}: {e}\n")
+                return self._send_json({"error": "Backtest service temporarily unavailable."}, status=502)
 
         # 8. Python Code Execution (Hardened Sandboxed Runner)
         if path in ["/api/python/run"]:
@@ -3411,23 +3791,12 @@ class QuantLabFullPythonHandler(BaseHTTPRequestHandler):
                     sys.stderr.flush()
                 return self._send_json({"success": False, "error": "Script execution failed"}, status=500)
 
-        # 9. Institutional Security Vault - Key Verification Proxy
+        # 9. Deprecated Key Verification Proxy — keys are validated strictly client-side and never sent to the server
         if path in ["/api/security/vault/verify-key"]:
-            provider = payload.get("provider", "").lower()
-            test_key = str(payload.get("key", "")).strip()
-            if not test_key or len(test_key) < 8:
-                return self._send_json({"valid": False, "error": "Key format too short or missing"}, status=400)
-
-            # Return verification metadata without logging or exposing raw key
-            masked = f"{test_key[:4]}••••••••{test_key[-4:]}" if len(test_key) >= 12 else "••••••••"
             return self._send_json({
-                "valid": True,
-                "provider": provider,
-                "masked": masked,
-                "cipherValidation": "AES-256-GCM Hardware-Accelerated Enclave",
-                "entropyBits": round(len(test_key) * 5.2, 1),
-                "verifiedAt": datetime.now(timezone.utc).isoformat()
-            })
+                "valid": False,
+                "error": "Server-side key verification is disabled. Validate optional keys locally in the browser vault."
+            }, status=410)
 
         # Unknown POST
         return self._send_json({"error": f"POST route not found: {path}"}, status=404)

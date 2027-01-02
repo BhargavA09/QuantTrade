@@ -377,8 +377,6 @@ export const COMMON_TICKER_MAP: Readonly<Record<string, string>> = Object.freeze
   'BITFARMS': 'BITF'
 });
 
-import { findNearestRelevantMatch } from '../../utils/intelligentSearch';
-
 /**
  * Resolves a potentially mistyped ticker or natural language company name to its standard symbol.
  * Handles TSX / TSE prefixes (e.g. "TSX:SHOP" -> "SHOP.TO", "TSE:RY" -> "RY.TO", "SHOP-TO" -> "SHOP.TO").
@@ -388,8 +386,9 @@ import { findNearestRelevantMatch } from '../../utils/intelligentSearch';
  * @returns Clean uppercase market ticker symbol
  */
 export const resolveTickerSymbol = (input: string): string => {
-  if (!input) return 'SPY';
+  if (!input) return '';
   let normalized = input.trim().toUpperCase();
+  if (!normalized) return '';
 
   // Strip common prefix/suffix variants used by Canadian investors
   // e.g. TSX:SHOP -> SHOP.TO, TSE:SHOP -> SHOP.TO, TSXV:XYZ -> XYZ.V
@@ -408,18 +407,12 @@ export const resolveTickerSymbol = (input: string): string => {
     normalized = normalized.replace(/-V$/, '.V');
   }
 
-  if (COMMON_TICKER_MAP[normalized]) {
+  // Only allow exact alias/company mapping — never silently substitute fuzzy/nearest guesses.
+  if (Object.prototype.hasOwnProperty.call(COMMON_TICKER_MAP, normalized)) {
     return COMMON_TICKER_MAP[normalized];
   }
 
-  // Only accept very high-confidence fuzzy alias matches locally; otherwise let live exchange search resolve
-  try {
-    const fuzzy = findNearestRelevantMatch(normalized, 1);
-    if (fuzzy.didYouMean && fuzzy.nearestMatches.length > 0 && fuzzy.nearestMatches[0].similarityScore >= 88) {
-      return fuzzy.didYouMean.ticker;
-    }
-  } catch {}
-
   return normalized;
 };
+
 
